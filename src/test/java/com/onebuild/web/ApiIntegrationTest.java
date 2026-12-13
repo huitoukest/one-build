@@ -124,11 +124,20 @@ class ApiIntegrationTest {
                             .content("{\"projectId\":" + project.getId()
                                     + ",\"sourceBranches\":[\"a1\"]}"))
                     .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value(4001))
                     .andExpect(jsonPath("$.data.taskId").value(999));
         } finally {
             projectLockRepository.deleteById(project.getId());
             projectRepository.deleteById(project.getId());
         }
+    }
+
+    @Test
+    @WithMockUser(username = "admin", roles = "ADMIN")
+    void missingTaskReturns404WithIntCode() throws Exception {
+        mockMvc.perform(get("/api/tasks/999999999"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value(404));
     }
 
     @Test

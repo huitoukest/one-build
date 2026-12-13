@@ -1,0 +1,79 @@
+/* 任务域页面私有样式（M4）；共享外壳/组件样式见 app.css */
+
+.tk-view { display: block; }
+
+/* 列表：提示条 / 筛选 chips / 表格 / 分页 */
+.tk-hint-bar {
+    display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+    padding: 10px 14px; margin-bottom: 14px; border-radius: 6px;
+    background: #CFE2FF; color: var(--ob-text); font-size: var(--fs-sm);
+}
+.tk-hint-bar code { font-weight: 600; font-size: var(--fs-base); }
+.tk-search { width: 100%; margin-bottom: 10px; }
+.tk-filter-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 8px 0; }
+.tk-filter-label { color: var(--ob-muted); font-size: var(--fs-sm); }
+.tk-chips { display: flex; gap: 8px; flex-wrap: wrap; }
+.tk-chip {
+    padding: 5px 14px; min-width: 72px; border: 1px solid var(--ob-border);
+    border-radius: 16px; background: #fff; color: var(--ob-muted);
+    font-size: var(--fs-sm); cursor: pointer;
+}
+.tk-chip:hover { border-color: var(--ob-primary); color: var(--ob-primary); }
+.tk-chip.active { background: var(--ob-primary); border-color: var(--ob-primary); color: #fff; }
+
+.tk-table { margin-top: 12px; }
+.tk-table th { font-size: var(--fs-sm); }
+.tk-table td { font-size: var(--fs-base); vertical-align: middle; }
+.tk-table .tk-id { font-family: Consolas, "Courier New", monospace; }
+.tk-row-actions { white-space: nowrap; }
+.tk-row-actions button { font-size: var(--fs-sm); padding: 4px 10px; }
+.tk-pager { margin-top: 12px; justify-content: flex-end; }
+
+/* 详情：标题 / 摘要 KV / 步骤时间线卡片 / 实时日志 / 规则卡 */
+.tk-detail-head { display: flex; flex-direction: column; gap: 8px; }
+.tk-title-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.tk-title-row h2 { font-size: var(--fs-title); margin: 0; }
+.tk-detail-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.tk-detail-actions button { font-size: var(--fs-sm); }
+
+.tk-summary {
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px 16px; padding: 12px; margin: 12px 0;
+    background: var(--ob-bg); border-radius: 6px;
+}
+.tk-kv-item { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.tk-k { color: var(--ob-muted); font-size: var(--fs-sm); }
+.tk-v { font-size: var(--fs-base); word-break: break-all; }
+
+.tk-section-title { font-size: var(--fs-section); margin: 16px 0 8px; }
+.tk-steps { display: flex; flex-direction: column; gap: 12px; }
+.tk-step-card {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 14px 16px; background: #fff; border: 1px solid var(--ob-border); border-radius: 6px;
+}
+.tk-step-head { min-width: 0; }
+.tk-step-head h4 { font-size: var(--fs-base); margin: 0 0 6px; }
+.tk-step-meta { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.tk-log-btn { flex: none; font-size: var(--fs-sm); padding: 5px 12px; }
+
+.tk-live { margin-top: 16px; }
+.tk-live-head { color: var(--ob-muted); font-size: var(--fs-sm); margin-bottom: 6px; }
+.tk-live-log { max-height: 320px; white-space: pre-wrap; word-break: break-all; }
+
+.tk-rules {
+    margin-top: 16px; padding: 12px 16px; background: var(--ob-bg);
+    border: 1px solid var(--ob-border); border-radius: 6px;
+}
+.tk-rules-title { font-size: var(--fs-sm); font-weight: 600; color: var(--ob-text); margin-bottom: 8px; }
+.tk-rules ul { margin: 0; padding-left: 18px; }
+.tk-rules li { font-size: var(--fs-sm); color: var(--ob-muted); line-height: 1.7; }
+
+/* 窄屏：摘要降列、步骤卡纵向排列，避免横向溢出 */
+@media (max-width: 1200px) {
+    .tk-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 760px) {
+    .tk-summary { grid-template-columns: minmax(0, 1fr); }
+    .tk-step-card { flex-direction: column; align-items: flex-start; }
+    .tk-log-btn { align-self: flex-start; }
+}

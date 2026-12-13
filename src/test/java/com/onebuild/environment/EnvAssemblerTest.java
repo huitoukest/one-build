@@ -22,21 +22,50 @@ class EnvAssemblerTest {
     }
 
     @Test
-    void stepEnvOverridesEnvironmentDefault() {
+    void personalEnvOverridesEnvironmentDefault() {
         Environment environment = new Environment();
         environment.setName("测试环境");
         environment.setEnvKey("test1");
         environment.setEnvJson("{\"A\":\"env\",\"B\":\"env\",\"C\":\"env\"}");
-        Map<String, String> stepEnv = new LinkedHashMap<>();
-        stepEnv.put("A", "step");
-        stepEnv.put("B", "step");
+        Map<String, String> personal = new LinkedHashMap<>();
+        personal.put("A", "personal");
+        personal.put("B", "personal");
 
-        Map<String, String> result = assembler.assemble(project(), environment, stepEnv,
+        Map<String, String> result = assembler.assemble(project(), environment, personal,
                 "auto_merge/a1_x", "a1", 1L, Paths.get("/ws"), "sha", "2");
 
-        assertEquals("step", result.get("A"));
-        assertEquals("step", result.get("B"));
+        assertEquals("personal", result.get("A"));
+        assertEquals("personal", result.get("B"));
         assertEquals("env", result.get("C"));
+    }
+
+    @Test
+    void personalEnvOverridesInjectedEnvKey() {
+        Environment environment = new Environment();
+        environment.setEnvKey("test1");
+        environment.setEnvJson("{}");
+
+        Map<String, String> result = assembler.assemble(project(), environment, Map.of("env", "personal"),
+                null, "", 1L, Paths.get("/ws"), "", "1");
+
+        assertEquals("personal", result.get("env"));
+    }
+
+    @Test
+    void obVariablesWinOverPersonal() {
+        Environment environment = new Environment();
+        environment.setName("测试环境");
+        environment.setEnvKey("test1");
+        environment.setEnvJson("{}");
+
+        Map<String, String> personal = new LinkedHashMap<>();
+        personal.put("OB_PROJECT", "personal");
+        personal.put("OB_TASK_ID", "777");
+        Map<String, String> result = assembler.assemble(project(), environment, personal,
+                "auto_merge/a1_x", "a1", 9L, Paths.get("/ws"), "sha", "1");
+
+        assertEquals("demo", result.get("OB_PROJECT"));
+        assertEquals("9", result.get("OB_TASK_ID"));
     }
 
     @Test
@@ -54,6 +83,32 @@ class EnvAssemblerTest {
         assertEquals("demo", result.get("OB_PROJECT"));
         assertEquals("auto_merge/a1_x", result.get("OB_AUTO_BRANCH"));
         assertEquals("9", result.get("OB_TASK_ID"));
+        assertEquals("", result.get("OB_TARGET_HOST"));
+        assertEquals("22", result.get("OB_TARGET_PORT"));
+        assertEquals("", result.get("OB_TARGET_USER"));
+        assertEquals("", result.get("OB_KNOWN_HOSTS"));
+        assertEquals("", result.get("OB_SSH_KEY_PATH"));
+    }
+
+    @Test
+    void injectsObTargetKeysFromEnvironment() {
+        Environment environment = new Environment();
+        environment.setName("远程环境");
+        environment.setEnvKey("remote");
+        environment.setEnvJson("{}");
+        environment.setTargetHost("deploy.example.com");
+        environment.setTargetPort(2222);
+        environment.setTargetUser("deployer");
+        environment.setKnownHostsPolicy("accept-new");
+
+        Map<String, String> result = assembler.assemble(project(), environment, Map.of(),
+                "auto_merge/a1_x", "a1", 1L, Paths.get("/ws"), "sha", "1");
+
+        assertEquals("deploy.example.com", result.get("OB_TARGET_HOST"));
+        assertEquals("2222", result.get("OB_TARGET_PORT"));
+        assertEquals("deployer", result.get("OB_TARGET_USER"));
+        assertEquals("accept-new", result.get("OB_KNOWN_HOSTS"));
+        assertEquals("", result.get("OB_SSH_KEY_PATH"));
     }
 
     @Test

@@ -11,9 +11,12 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.io.BufferedReader;
+import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -27,6 +30,7 @@ public class ScriptExecutor {
     private final TaskRuntime taskRuntime;
     private final TaskStepRepository taskStepRepository;
     private final int excerptMaxChars;
+    private final Path tempDir;
 
     public ScriptExecutor(TaskLogWriter logWriter, TaskRuntime taskRuntime,
                           TaskStepRepository taskStepRepository, AppProperties props) {
@@ -34,6 +38,10 @@ public class ScriptExecutor {
         this.taskRuntime = taskRuntime;
         this.taskStepRepository = taskStepRepository;
         this.excerptMaxChars = Math.max(2000, props.getStep().getExcerptMaxChars());
+        String home = props.getHome();
+        this.tempDir = (home == null || home.isBlank())
+                ? Paths.get(System.getProperty("java.io.tmpdir")).resolve("one-build").resolve("tmp")
+                : Paths.get(home).resolve("tmp");
     }
 
     public record AttemptResult(int exitCode, boolean timedOut, boolean cancelled, String excerpt) {
@@ -44,8 +52,19 @@ public class ScriptExecutor {
                                  Map<String, String> env) {
         int stepIndex = taskStep.getStepIndex();
         Process process = null;
+        Path script = null;
         try {
             List<String> cmd = OsShellResolver.resolve(shell, command);
+            if (OsShellResolver.isCmd(shell) && command != null
+                    && (command.indexOf('\n') >= 0 || command.indexOf('\r') >= 0)) {
+                // cmd /c 不会执行参数中的换行脚本：落临时 .cmd 后执行，保证多行命令逐步运行
+                Files.createDirectories(tempDir);
+                script = Files.createTempFile(tempDir, "step-", ".cmd");
+                String normalized = command.replace("\r\n", "\n").replace("\n", "\r\n");
+                Files.writeString(script, "@echo off\r\n@chcp 65001 >nul\r\n" + normalized + "\r\n",
+                        StandardCharsets.UTF_8);
+                cmd = List.of("cmd", "/c", "\"" + script + "\"");
+            }
             ProcessBuilder pb = new ProcessBuilder(cmd);
             pb.directory(workDir.toFile());
             pb.redirectErrorStream(true);
@@ -89,6 +108,13 @@ public class ScriptExecutor {
             logWriter.log(taskId, stepIndex, stepName, "ERROR", "执行异常: " + e.getMessage());
             return new AttemptResult(-1, false, false, Masking.mask(e.getMessage()));
         } finally {
+            if (script != null) {
+                try {
+                    Files.deleteIfExists(script);
+                } catch (IOException ignored) {
+                    // 临时脚本清理失败不影响任务结果
+                }
+            }
             taskRuntime.unregister(taskId, process);
             if (taskId != null && taskId > 0) {
                 taskStep.setPid(null);

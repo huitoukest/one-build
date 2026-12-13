@@ -25,6 +25,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -33,6 +34,14 @@ public class TaskService {
 
     private static final Set<String> TERMINAL = Set.of(
             "MERGED", "SUCCESS", "FAILED", "TIMEOUT", "CONFLICT", "CANCELLED", "INTERRUPTED");
+
+    /** result 分组别名：status 参数存在时优先，不走分组。 */
+    private static final Map<String, Set<String>> RESULT_GROUPS = Map.of(
+            "RUNNING", Set.of("PENDING", "MERGING", "PUSHING", "MERGED",
+                    "PREPARING", "EXECUTING", "VERIFYING"),
+            "SUCCESS", Set.of("SUCCESS"),
+            "FAILED", Set.of("FAILED", "TIMEOUT", "CONFLICT", "INTERRUPTED"),
+            "CANCELLED", Set.of("CANCELLED"));
 
     private final ProjectRepository projectRepository;
     private final EnvironmentRepository environmentRepository;
@@ -71,7 +80,7 @@ public class TaskService {
 
     public Map<String, Object> createMergeTask(Long projectId, List<String> sources) {
         Project project = requireProject(projectId);
-        List<String> normalized = validateSources(project, sources);
+        List<String> normalized = validateSources(project, sources, false);
         String autoBranch = branchNamingService.compute(project, normalized);
         MergeTask task = new MergeTask();
         task.setTaskType(TaskEnums.TaskType.MERGE.name());
@@ -114,8 +123,11 @@ public class TaskService {
                 throw ApiException.badRequest("Sprint1 仅支持 SCRIPT 步骤");
             }
         }
-        List<String> normalized = validateSources(project, sources);
-        String autoBranch = branchNamingService.compute(project, normalized);
+        // 来源为空表示直接部署基分支（master）；仅触发允许为空，纯合并任务仍要求至少一个来源
+        List<String> normalized = validateSources(project, sources, true);
+        String autoBranch = normalized.isEmpty()
+                ? project.getBaseBranch()
+                : branchNamingService.compute(project, normalized);
         MergeTask task = new MergeTask();
         task.setTaskType(TaskEnums.TaskType.TRIGGER.name());
         task.setProjectId(projectId);
@@ -146,7 +158,7 @@ public class TaskService {
     }
 
     public PageResult<Map<String, Object>> list(Long projectId, Long environmentId, String type,
-                                                String status, String keyword, String branch,
+                                                String status, String result, String keyword, String branch,
                                                 int page, int size) {
         List<Long> keywordProjectIds = null;
         if (keyword != null && !keyword.isBlank()) {
@@ -173,6 +185,12 @@ public class TaskService {
             }
             if (status != null && !status.isBlank()) {
                 predicates.add(cb.equal(root.get("status"), status));
+            } else if (result != null && !result.isBlank()) {
+                Set<String> statuses = RESULT_GROUPS.get(result.trim().toUpperCase(Locale.ROOT));
+                if (statuses == null) {
+                    return cb.disjunction();
+                }
+                predicates.add(root.get("status").in(statuses));
             }
             if (branch != null && !branch.isBlank()) {
                 String like = "%" + branch.trim() + "%";
@@ -182,11 +200,11 @@ public class TaskService {
             }
             return cb.and(predicates.toArray(new Predicate[0]));
         };
-        Page<MergeTask> result = taskRepository.findAll(spec,
+        Page<MergeTask> pageResult = taskRepository.findAll(spec,
                 PageRequest.of(Math.max(0, page), Math.max(1, size),
                         Sort.by(Sort.Direction.DESC, "createdAt")));
-        return new PageResult<>(result.getTotalElements(), page, size,
-                result.getContent().stream().map(this::view).toList());
+        return new PageResult<>(pageResult.getTotalElements(), page, size,
+                pageResult.getContent().stream().map(this::view).toList());
     }
 
     public Map<String, Object> detail(Long taskId) {
@@ -233,10 +251,13 @@ public class TaskService {
         return project;
     }
 
-    private List<String> validateSources(Project project, List<String> sources) {
+    private List<String> validateSources(Project project, List<String> sources, boolean allowEmpty) {
         List<String> normalized = branchNamingService.normalize(sources == null ? List.of() : sources);
         if (normalized.isEmpty()) {
-            throw ApiException.badRequest("至少选择一个来源分支");
+            if (!allowEmpty) {
+                throw ApiException.badRequest("至少选择一个来源分支");
+            }
+            return normalized;
         }
         if (normalized.size() > props.getMerge().getMaxBranches()) {
             throw ApiException.badRequest("来源分支数量超过上限: " + props.getMerge().getMaxBranches());
@@ -277,6 +298,9 @@ public class TaskService {
         map.put("taskType", task.getTaskType());
         map.put("projectId", task.getProjectId());
         map.put("environmentId", task.getEnvironmentId());
+        map.put("environmentName", task.getEnvironmentId() == null ? null
+                : environmentRepository.findById(task.getEnvironmentId())
+                        .map(Environment::getName).orElse(null));
         map.put("baseBranch", task.getBaseBranch());
         map.put("sourceBranches", task.getSourceBranches());
         map.put("autoBranch", task.getAutoBranch());

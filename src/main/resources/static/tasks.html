@@ -5,73 +5,102 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>任务 - one-build</title>
     <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="/vendor/bootstrap/5.3/bootstrap.min.css">
     <link rel="stylesheet" href="/css/app.css">
+    <link rel="stylesheet" href="/css/tasks.css">
 </head>
-<body>
-<header class="top">
-    <div class="brand">one-build</div>
-    <nav>
-        <a href="/index.html#/projects">项目</a>
-        <a href="/tasks.html#/tasks" class="active">任务</a>
-        <a href="/admin.html#/environments">管理</a>
-        <a href="#" id="logoutLink">退出</a>
+<body data-page="tasks">
+<header class="top navbar fixed-top ob-topbar">
+    <a class="brand navbar-brand ob-brand" href="index.html#/projects">one-build</a>
+    <nav class="ob-topbar-nav" aria-label="主导航">
+        <a data-nav="projects" class="ob-tab" href="index.html#/projects">项目</a>
+        <a data-nav="tasks" class="ob-tab" href="tasks.html#/tasks">任务</a>
+        <a data-nav="steps" class="ob-tab" href="steps.html#/steps">步骤</a>
+        <a data-nav="environments" class="ob-tab" href="environments.html#/environments">环境</a>
+        <a data-nav="credentials" class="ob-tab" href="credentials.html#/credentials">凭证</a>
     </nav>
+    <div class="ob-topbar-right">
+        <a data-nav="settings" class="ob-tab" href="settings.html#/settings">个人设置</a>
+        <span class="ob-user" id="obUserName"></span>
+        <a href="#" id="logoutLink" class="ob-logout">退出</a>
+    </div>
 </header>
-<main class="layout" id="listLayout">
-    <section class="panel" style="flex:1">
-        <h2>任务</h2>
-        <div class="toolbar">
-            <select id="typeFilter">
-                <option value="">全部类型</option>
-                <option value="MERGE">自动合并（MERGE）</option>
-                <option value="TRIGGER">手动步骤（TRIGGER）</option>
-            </select>
-            <select id="statusFilter">
-                <option value="">全部状态</option>
-                <option>PENDING</option><option>MERGING</option><option>PUSHING</option>
-                <option>MERGED</option><option>PREPARING</option><option>EXECUTING</option>
-                <option>SUCCESS</option><option>FAILED</option><option>TIMEOUT</option>
-                <option>CONFLICT</option><option>CANCELLED</option><option>INTERRUPTED</option>
-            </select>
-            <input id="projectFilter" placeholder="项目名称">
-            <input id="branchFilter" placeholder="分支（来源/目标）">
-            <button id="refreshTasks">查询</button>
-            <button id="resetFilters">重置</button>
+<div class="ob-main">
+    <nav id="breadcrumb" class="ob-breadcrumb" aria-label="breadcrumb">首页 / 任务</nav>
+
+    <!-- 视图 1：任务列表（筛选 chips + 服务端分页） -->
+    <main class="ob-content tk-view" id="tkListView">
+        <div class="tk-hint-bar">
+            <code>#/tasks</code>
+            <span>可直接访问；支持 ?projectId=&amp;result=&amp;keyword=&amp;type=&amp;page= 直接筛选</span>
         </div>
-        <table>
-            <thead><tr><th>ID</th><th>类型</th><th>项目</th><th>来源分支</th><th>目标分支</th><th>状态</th><th>耗时</th><th>创建时间</th><th>操作</th></tr></thead>
-            <tbody id="taskBody"><tr><td colspan="9" class="hint">加载中…</td></tr></tbody>
-        </table>
-        <div class="toolbar">
-            <button id="prevPage">上一页</button>
-            <span id="pageInfo" class="hint"></span>
-            <button id="nextPage">下一页</button>
-        </div>
-    </section>
-</main>
-<main class="layout" id="detailLayout" style="display:none">
-    <section class="panel" style="flex:1">
-        <h2>任务详情 <span id="dId" class="badge"></span>
-            <button id="copyTaskUrl" class="btn">复制任务 URL</button>
-            <button id="backToList" class="btn">返回列表</button>
-        </h2>
-        <div class="kv" id="dInfo"></div>
-        <div class="toolbar">
-            <button id="cancelBtn" class="danger">取消任务</button>
-            <span id="cancelHint" class="hint"></span>
-        </div>
-        <h3>步骤时间线</h3>
-        <table>
-            <thead><tr><th>#</th><th>名称</th><th>类型</th><th>状态</th><th>尝试</th><th>结果码</th><th>退出码</th><th>开始</th><th>结束</th><th>耗时</th><th>日志</th></tr></thead>
-            <tbody id="stepBody"></tbody>
-        </table>
-        <h3>日志</h3>
-        <div class="toolbar">
-            <button id="loadMergeLog" class="btn">查看自动合并日志</button>
-        </div>
-        <pre id="logBox" class="log"></pre>
-    </section>
-</main>
+        <section class="ob-content-card">
+            <input id="tkSearch" class="form-control tk-search" placeholder="搜索项目名称…">
+            <div class="tk-filter-row">
+                <span class="tk-filter-label">结果：</span>
+                <div id="tkResultChips" class="tk-chips">
+                    <button type="button" class="tk-chip active" data-result="">全部</button>
+                    <button type="button" class="tk-chip" data-result="RUNNING">运行中</button>
+                    <button type="button" class="tk-chip" data-result="SUCCESS">成功</button>
+                    <button type="button" class="tk-chip" data-result="FAILED">失败</button>
+                    <button type="button" class="tk-chip" data-result="CANCELLED">已取消</button>
+                </div>
+            </div>
+            <div class="tk-filter-row">
+                <span class="tk-filter-label">类型：</span>
+                <div id="tkTypeChips" class="tk-chips">
+                    <button type="button" class="tk-chip active" data-type="">全部</button>
+                    <button type="button" class="tk-chip" data-type="MERGE">自动合并</button>
+                    <button type="button" class="tk-chip" data-type="TRIGGER">部署</button>
+                    <button type="button" class="tk-chip" data-type="REVERIFY">验证</button>
+                </div>
+            </div>
+            <div class="table-responsive">
+                <table class="table tk-table">
+                    <thead><tr><th>任务ID</th><th>项目</th><th>环境</th><th>状态</th><th>耗时</th><th>时间</th><th>操作</th></tr></thead>
+                    <tbody id="tkTaskBody"><tr><td colspan="7" class="hint">加载中…</td></tr></tbody>
+                </table>
+            </div>
+            <div id="tkPager" class="ob-pager tk-pager"></div>
+        </section>
+    </main>
+
+    <!-- 视图 2：任务运行详情（摘要 KV + 步骤时间线卡片 + 规则卡） -->
+    <main class="ob-content tk-view" id="tkDetailView" style="display:none">
+        <section class="ob-content-card">
+            <div class="tk-detail-head">
+                <div class="tk-title-row">
+                    <h2 id="tkDetailTitle">任务运行详情</h2>
+                    <span id="tkDetailBadge"></span>
+                </div>
+                <div class="tk-detail-actions">
+                    <button type="button" id="tkCancelBtn" class="btn ob-btn danger">取消任务</button>
+                    <button type="button" id="tkCopyUrl" class="btn ob-btn">复制 URL</button>
+                    <button type="button" id="tkBack" class="btn ob-btn">返回列表</button>
+                </div>
+                <div id="tkCancelHint" class="hint"></div>
+            </div>
+            <div id="tkSummary" class="tk-summary"></div>
+            <h3 class="tk-section-title">步骤时间线（按时间从前到后）</h3>
+            <div id="tkSteps" class="tk-steps"></div>
+            <div id="tkLiveBox" class="tk-live" style="display:none">
+                <div class="tk-live-head">实时日志（每步最多保留前 3000 行）</div>
+                <pre id="tkLiveLog" class="log tk-live-log"></pre>
+            </div>
+            <div class="tk-rules">
+                <div class="tk-rules-title">规则说明（逐字复制自 sprint1.md §18）</div>
+                <ul>
+                    <li>6. 自动合并计 1 步，写入任务步骤时间线 — 02-任务 / 02.1-任务运行详情</li>
+                    <li>7. 冲突即中止合并且不推送，可定位冲突分支与文件 — 02.1-任务运行详情 / 01.6-部署日志详情</li>
+                    <li>8. 禁止 force push，推送只用常规 push — 02.1-任务运行详情 / 01-项目</li>
+                    <li>9. 每步日志最多 3000 行，日志级别加粗显示 — 01.5-部署日志列表 / 01.6-部署日志详情 / 02.1-任务运行详情</li>
+                    <li>12. URL hash 深链：<code>#/projects/{id}</code>、<code>#/task/{id}</code>、<code>#/tasks</code>、<code>#/steps/{projectId}/{environmentId}</code>，登录后回跳 — 全页</li>
+                </ul>
+            </div>
+        </section>
+    </main>
+</div>
+<script src="/vendor/bootstrap/5.3/bootstrap.bundle.min.js"></script>
 <script src="/js/common.js"></script>
 <script src="/js/tasks.js"></script>
 </body>

@@ -49,4 +49,9 @@ public class CredentialController {
         service.delete(id);
         return ApiResponse.ok();
     }
+
+    @PostMapping("/{id}/test")
+    public ApiResponse<Map<String, Object>> test(@PathVariable Long id) {
+        return ApiResponse.ok(service.test(id));
+    }
 }

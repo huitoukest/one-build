@@ -52,11 +52,12 @@ public class TaskController {
             @RequestParam(required = false) Long environmentId,
             @RequestParam(required = false) String type,
             @RequestParam(required = false) String status,
+            @RequestParam(required = false) String result,
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) String branch,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
-        return ApiResponse.ok(service.list(projectId, environmentId, type, status,
+        return ApiResponse.ok(service.list(projectId, environmentId, type, status, result,
                 keyword, branch, page, size));
     }
 

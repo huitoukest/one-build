@@ -1,0 +1,221 @@
+(function () {
+    'use strict';
+
+    const PAGE_SIZE = 20;
+    const AUTH_TYPES = ['TOKEN', 'SSH_KEY', 'USERNAME_PASSWORD'];
+
+    const state = {
+        credentials: [],
+        page: 1
+    };
+
+    function el(id) {
+        return OB.el(id);
+    }
+
+    function esc(value) {
+        return OB.escapeHtml(value);
+    }
+
+    function findCredential(id) {
+        return state.credentials.find(function (item) {
+            return item.id === Number(id);
+        });
+    }
+
+    function refsHtml(projects) {
+        const list = projects || [];
+        if (!list.length) {
+            return '<span class="hint">未引用</span>';
+        }
+        return '<div class="cr-refs">' + list.map(function (name) {
+            return '<span class="cr-ref">' + esc(name) + '</span>';
+        }).join('') + '</div>';
+    }
+
+    function renderTable() {
+        const body = el('crBody');
+        const items = state.credentials;
+        const pages = Math.max(1, Math.ceil(items.length / PAGE_SIZE));
+        if (state.page > pages) {
+            state.page = pages;
+        }
+        const slice = items.slice((state.page - 1) * PAGE_SIZE, state.page * PAGE_SIZE);
+        if (!slice.length) {
+            body.innerHTML = '<tr><td colspan="5" class="hint">暂无凭证，点击「＋新增凭证」创建。</td></tr>';
+        } else {
+            body.innerHTML = slice.map(function (item) {
+                const id = esc(item.id);
+                return '<tr>'
+                    + '<td class="cr-type">' + esc(item.authType) + '</td>'
+                    + '<td>' + esc(item.name) + '</td>'
+                    + '<td class="cr-secret">' + esc(item.maskedValue || (item.hasSecret ? '********' : '—')) + '</td>'
+                    + '<td>' + refsHtml(item.referenceProjects) + '</td>'
+                    + '<td><div class="cr-actions">'
+                    + '<button type="button" data-act="edit" data-id="' + id + '">编辑</button>'
+                    + '<button type="button" data-act="test" data-id="' + id + '">测试</button>'
+                    + '<button type="button" data-act="del" data-id="' + id + '">删除</button>'
+                    + '</div></td></tr>';
+            }).join('');
+        }
+        OB.pager(el('crPager'), {
+            page: state.page,
+            total: items.length,
+            size: PAGE_SIZE,
+            onChange: function (page) {
+                state.page = page;
+                renderTable();
+            }
+        });
+    }
+
+    async function loadCredentials() {
+        try {
+            state.credentials = await OB.api('/api/credentials') || [];
+        } catch (e) {
+            OB.toast(e.message || '凭证列表加载失败', true);
+            return;
+        }
+        renderTable();
+    }
+
+    function openCredentialForm(item) {
+        const isEdit = !!item;
+        const authType = item ? item.authType : 'TOKEN';
+        const typeControl = isEdit
+            ? '<input id="crFType" type="text" value="' + esc(authType) + '" readonly>'
+            : '<select id="crFType">' + AUTH_TYPES.map(function (type) {
+                return '<option value="' + type + '"' + (type === authType ? ' selected' : '') + '>' + type + '</option>';
+            }).join('') + '</select>';
+        const usernameRow = '<div class="cr-form-field" id="crUserRow"'
+            + (authType === 'USERNAME_PASSWORD' ? '' : ' style="display:none"') + '>'
+            + '<label for="crFUsername">用户名</label>'
+            + '<input id="crFUsername" type="text" value="' + esc(item ? item.username : '') + '"></div>';
+        const secretHint = isEdit
+            ? '留空表示不修改；已保存的值 AES-GCM 加密存储并脱敏展示。'
+            : '值将 AES-GCM 加密存储并脱敏展示。';
+        const modal = OB.modal({
+            title: isEdit ? '弹窗 · 编辑凭证' : '弹窗 · 新增凭证',
+            body: '<div class="cr-form-field"><label for="crFType">类型</label>' + typeControl
+                + (isEdit ? '<div class="hint">编辑时类型不可改</div>' : '') + '</div>'
+                + '<div class="cr-form-field"><label for="crFName">名称</label>'
+                + '<input id="crFName" type="text" value="' + esc(item ? item.name : '') + '"></div>'
+                + usernameRow
+                + '<div class="cr-form-field"><label for="crFSecret">值</label>'
+                + '<input id="crFSecret" type="password" autocomplete="new-password">'
+                + '<div class="hint">' + secretHint + '</div></div>'
+                + '<div id="crFormErr" class="cr-modal-err"></div>',
+            actions: [
+                { label: '取消', onClick: function () { modal.close(); } },
+                { label: '确定', kind: 'primary', onClick: function () {
+                    const type = modal.element.querySelector('#crFType').value;
+                    const body = {
+                        name: modal.element.querySelector('#crFName').value.trim(),
+                        authType: type,
+                        username: type === 'USERNAME_PASSWORD'
+                            ? modal.element.querySelector('#crFUsername').value.trim() : null,
+                        secret: modal.element.querySelector('#crFSecret').value
+                    };
+                    const errBox = modal.element.querySelector('#crFormErr');
+                    if (!body.name) {
+                        errBox.textContent = '名称不能为空';
+                        return;
+                    }
+                    if (!isEdit && !body.secret) {
+                        errBox.textContent = '值不能为空';
+                        return;
+                    }
+                    OB.api('/api/credentials' + (isEdit ? '/' + item.id : ''), {
+                        method: isEdit ? 'PUT' : 'POST',
+                        body: JSON.stringify(body)
+                    }).then(function () {
+                        modal.close();
+                        OB.toast(isEdit ? '凭证已更新' : '凭证已创建');
+                        loadCredentials();
+                    }).catch(function (e) {
+                        errBox.textContent = e.message || '保存失败';
+                    });
+                } }
+            ]
+        });
+        if (!isEdit) {
+            modal.element.querySelector('#crFType').addEventListener('change', function (event) {
+                modal.element.querySelector('#crUserRow').style.display =
+                    event.target.value === 'USERNAME_PASSWORD' ? '' : 'none';
+            });
+        }
+    }
+
+    async function testCredential(item) {
+        try {
+            const result = await OB.api('/api/credentials/' + item.id + '/test', { method: 'POST' });
+            const modal = OB.modal({
+                title: '凭证测试结果 · ' + item.name,
+                body: '<div class="cr-test-result">' + esc(result && result.message ? result.message : '测试完成')
+                    + '</div>',
+                actions: [{ label: '关闭', onClick: function () { modal.close(); } }]
+            });
+        } catch (e) {
+            OB.toast(e.message || '测试失败', true);
+        }
+    }
+
+    async function deleteCredential(item) {
+        if (!(await OB.confirm('确认删除凭证「' + item.name + '」？被引用时会被拒绝。', '删除凭证'))) {
+            return;
+        }
+        try {
+            await OB.api('/api/credentials/' + item.id, { method: 'DELETE' });
+            OB.toast('凭证已删除');
+            loadCredentials();
+        } catch (e) {
+            if (e.code === 4004) {
+                OB.toast('该凭证被项目或环境引用，禁止删除', true);
+            } else {
+                OB.toast(e.message || '删除失败', true);
+            }
+        }
+    }
+
+    function bindEvents() {
+        el('crNew').addEventListener('click', function () {
+            openCredentialForm(null);
+        });
+        el('crBody').addEventListener('click', function (event) {
+            const button = event.target.closest ? event.target.closest('button[data-act]') : null;
+            if (!button) {
+                return;
+            }
+            const item = findCredential(button.getAttribute('data-id'));
+            if (!item) {
+                return;
+            }
+            const act = button.getAttribute('data-act');
+            if (act === 'edit') {
+                openCredentialForm(item);
+            } else if (act === 'test') {
+                testCredential(item);
+            } else if (act === 'del') {
+                deleteCredential(item);
+            }
+        });
+    }
+
+    async function init() {
+        try {
+            await OB.requireLogin();
+        } catch (e) {
+            return;
+        }
+        OB.bindSidebar();
+        OB.renderBreadcrumb();
+        bindEvents();
+        window.addEventListener('hashchange', function () {
+            OB.renderBreadcrumb();
+        });
+        OB.ensureRoute('credentials');
+        await loadCredentials();
+    }
+
+    init();
+})();

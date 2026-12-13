@@ -1,226 +1,200 @@
 (function () {
+    'use strict';
+
     const terminal = ['MERGED', 'SUCCESS', 'FAILED', 'TIMEOUT', 'CONFLICT', 'CANCELLED', 'INTERRUPTED'];
+    const RUNNING_STATUSES = ['PENDING', 'MERGING', 'PUSHING', 'MERGED', 'PREPARING', 'EXECUTING', 'VERIFYING'];
+    const FAILED_STATUSES = ['FAILED', 'TIMEOUT', 'CONFLICT', 'INTERRUPTED'];
+
     const state = {
         page: 0,
         size: 20,
         total: 0,
+        projectId: null,
+        result: '',
+        type: '',
+        keyword: '',
         current: null,
         pollTimer: null,
-        projects: {}
+        liveTimer: null,
+        projects: {},
+        live: { taskId: null, afterId: null, lines: [] }
     };
 
-    async function init() {
-        try {
-            await OB.requireLogin();
-        } catch (e) {
-            return;
-        }
-        OB.el('logoutLink').addEventListener('click', function (e) {
-            e.preventDefault();
-            OB.logout();
-        });
-        OB.el('refreshTasks').addEventListener('click', function () {
-            loadTasks(0);
-        });
-        OB.el('resetFilters').addEventListener('click', function () {
-            OB.el('typeFilter').value = '';
-            OB.el('statusFilter').value = '';
-            OB.el('projectFilter').value = '';
-            OB.el('branchFilter').value = '';
-            loadTasks(0);
-        });
-        ['typeFilter', 'statusFilter'].forEach(function (id) {
-            OB.el(id).addEventListener('change', function () {
-                loadTasks(0);
-            });
-        });
-        ['projectFilter', 'branchFilter'].forEach(function (id) {
-            OB.el(id).addEventListener('keydown', function (event) {
-                if (event.key === 'Enter') {
-                    loadTasks(0);
-                }
-            });
-        });
-        OB.el('prevPage').addEventListener('click', function () {
-            if (state.page > 0) {
-                loadTasks(state.page - 1);
-            }
-        });
-        OB.el('nextPage').addEventListener('click', function () {
-            if ((state.page + 1) * state.size < state.total) {
-                loadTasks(state.page + 1);
-            }
-        });
-        OB.el('cancelBtn').addEventListener('click', cancelTask);
-        OB.el('copyTaskUrl').addEventListener('click', function () {
-            if (state.current) {
-                OB.copyUrl('#/task/' + state.current.id);
-            }
-        });
-        OB.el('backToList').addEventListener('click', closeDetail);
-        OB.el('loadMergeLog').addEventListener('click', function () {
-            if (state.current) {
-                openStepLogs(state.current.id, null, '自动合并日志');
-            }
-        });
-        window.addEventListener('hashchange', route);
-        OB.ensureRoute('tasks');
-        try {
-            const page = await OB.api('/api/projects?page=0&size=500');
-            page.items.forEach(function (p) {
-                state.projects[p.id] = p.name;
-            });
-        } catch (e) {
-            // ignore
-        }
-        await loadTasks(0, false);
-        await route();
+    function el(id) {
+        return OB.el(id);
     }
 
-    async function route() {
-        const hash = OB.route() || 'tasks';
-        OB.ensureRoute(hash);
-        const match = hash.match(/^task\/(\d+)/);
-        if (match) {
-            await openTask(Number(match[1]), false);
-            return;
-        }
-        if (hash.startsWith('tasks')) {
-            const params = parseQuery(hash);
-            OB.el('typeFilter').value = params.get('type') || '';
-            OB.el('statusFilter').value = params.get('status') || '';
-            OB.el('projectFilter').value = params.get('keyword') || '';
-            OB.el('branchFilter').value = params.get('branch') || '';
-            const page = Number(params.get('page') || 0);
-            await loadTasks(Number.isFinite(page) ? page : 0);
-            return;
-        }
-        await loadTasks(0);
+    function esc(value) {
+        return OB.escapeHtml(value);
     }
 
-    function parseQuery(hash) {
-        const index = hash.indexOf('?');
-        return new URLSearchParams(index >= 0 ? hash.substring(index + 1) : '');
+    // status → result 分组（与 TaskService.RESULT_GROUPS 一致）
+    function resultGroup(status) {
+        const value = String(status || '');
+        if (RUNNING_STATUSES.indexOf(value) >= 0) {
+            return 'RUNNING';
+        }
+        if (value === 'SUCCESS') {
+            return 'SUCCESS';
+        }
+        if (FAILED_STATUSES.indexOf(value) >= 0) {
+            return 'FAILED';
+        }
+        if (value === 'CANCELLED') {
+            return 'CANCELLED';
+        }
+        return value;
+    }
+
+    function duration(task) {
+        if (!task || !task.startedAt) {
+            return '-';
+        }
+        return OB.fmtDuration(task.startedAt, task.finishedAt);
+    }
+
+    function stepBadge(status) {
+        const map = {
+            PENDING: ['待执行', ''],
+            RUNNING: ['进行中', 'info'],
+            SUCCESS: ['成功', 'ok'],
+            FAILED: ['失败', 'bad'],
+            SKIPPED: ['已跳过', 'off'],
+            CANCELLED: ['已取消', 'off'],
+            TIMEOUT: ['超时', 'warn']
+        };
+        const key = String(status || '');
+        const item = map[key] || [key || '-', ''];
+        return '<span class="ob-badge ' + item[1] + '">' + esc(item[0]) + '</span>';
+    }
+
+    function mergeCardStatus(task) {
+        if (['PENDING', 'MERGING', 'PUSHING'].indexOf(task.status) >= 0) {
+            return 'RUNNING';
+        }
+        if (task.status === 'CONFLICT' || task.failedStage === 'MERGE') {
+            return 'FAILED';
+        }
+        if (task.status === 'CANCELLED') {
+            return 'CANCELLED';
+        }
+        return 'SUCCESS';
+    }
+
+    function showView(id) {
+        Array.prototype.forEach.call(document.querySelectorAll('.tk-view'), function (section) {
+            section.style.display = section.id === id ? '' : 'none';
+        });
+    }
+
+    function syncChips() {
+        Array.prototype.forEach.call(el('tkResultChips').querySelectorAll('[data-result]'), function (button) {
+            button.classList.toggle('active', (button.getAttribute('data-result') || '') === state.result);
+        });
+        Array.prototype.forEach.call(el('tkTypeChips').querySelectorAll('[data-type]'), function (button) {
+            button.classList.toggle('active', (button.getAttribute('data-type') || '') === state.type);
+        });
     }
 
     function currentQuery() {
         const params = new URLSearchParams();
-        const type = OB.el('typeFilter').value;
-        const status = OB.el('statusFilter').value;
-        const keyword = OB.el('projectFilter').value.trim();
-        const branch = OB.el('branchFilter').value.trim();
-        if (type) {
-            params.set('type', type);
+        if (state.projectId !== null && state.projectId !== undefined && state.projectId !== '') {
+            params.set('projectId', String(state.projectId));
         }
-        if (status) {
-            params.set('status', status);
+        if (state.result) {
+            params.set('result', state.result);
         }
-        if (keyword) {
-            params.set('keyword', keyword);
+        if (state.keyword) {
+            params.set('keyword', state.keyword);
         }
-        if (branch) {
-            params.set('branch', branch);
+        if (state.type) {
+            params.set('type', state.type);
         }
-        params.set('page', state.page);
+        params.set('page', String(state.page));
         return params.toString();
     }
 
     async function loadTasks(page, updateHash) {
-        const type = OB.el('typeFilter').value;
-        const status = OB.el('statusFilter').value;
-        const keyword = OB.el('projectFilter').value.trim();
-        const branch = OB.el('branchFilter').value.trim();
-        let url = '/api/tasks?page=' + page + '&size=' + state.size;
-        if (type) {
-            url += '&type=' + encodeURIComponent(type);
+        const target = Number(page);
+        state.page = Number.isFinite(target) && target > 0 ? target : 0;
+        let url = '/api/tasks?page=' + state.page + '&size=' + state.size;
+        if (state.projectId) {
+            url += '&projectId=' + encodeURIComponent(state.projectId);
         }
-        if (status) {
-            url += '&status=' + encodeURIComponent(status);
+        if (state.result) {
+            url += '&result=' + encodeURIComponent(state.result);
         }
-        if (keyword) {
-            url += '&keyword=' + encodeURIComponent(keyword);
+        if (state.keyword) {
+            url += '&keyword=' + encodeURIComponent(state.keyword);
         }
-        if (branch) {
-            url += '&branch=' + encodeURIComponent(branch);
+        if (state.type) {
+            url += '&type=' + encodeURIComponent(state.type);
         }
         try {
             const result = await OB.api(url);
             state.page = result.page;
             state.total = result.total;
-            renderTasks(result.items);
+            renderTasks(result.items || []);
             if (updateHash !== false) {
                 OB.setRoute('tasks?' + currentQuery());
             }
         } catch (e) {
-            OB.toast(e.message, true);
+            el('tkTaskBody').innerHTML = '<tr><td colspan="7" class="hint error">加载失败：'
+                + esc(e.message) + '</td></tr>';
         }
-    }
-
-    function durationText(start, end) {
-        if (!start || !end) {
-            return '-';
-        }
-        const seconds = Math.max(0, (new Date(end).getTime() - new Date(start).getTime()) / 1000);
-        return seconds.toFixed(1) + ' 秒';
     }
 
     function renderTasks(items) {
-        const body = OB.el('taskBody');
+        const body = el('tkTaskBody');
         if (!items.length) {
-            body.innerHTML = '<tr><td colspan="9" class="hint">暂无任务</td></tr>';
+            body.innerHTML = '<tr><td colspan="7" class="hint">暂无任务</td></tr>';
         } else {
-            body.innerHTML = items.map(function (t) {
-                const projectName = state.projects[t.projectId] || ('#' + t.projectId);
-                return '<tr data-id="' + t.id + '">'
-                    + '<td>' + t.id + '</td>'
-                    + '<td>' + OB.escapeHtml(t.taskType) + '</td>'
-                    + '<td>' + OB.escapeHtml(projectName) + '</td>'
-                    + '<td class="mono">' + OB.escapeHtml(t.sourceBranches || '') + '</td>'
-                    + '<td class="mono">' + OB.escapeHtml(t.autoBranch || '') + '</td>'
-                    + '<td><span class="badge">' + OB.escapeHtml(t.status) + '</span></td>'
-                    + '<td>' + durationText(t.startedAt, t.finishedAt) + '</td>'
-                    + '<td>' + OB.escapeHtml(OB.fmtTime(t.createdAt)) + '</td>'
-                    + '<td class="step-actions"><button data-open="' + t.id + '">详情</button>'
-                    + '<button data-copy="' + t.id + '">复制 URL</button></td></tr>';
+            body.innerHTML = items.map(function (task) {
+                const projectName = state.projects[task.projectId] || ('#' + task.projectId);
+                return '<tr data-id="' + esc(task.id) + '">'
+                    + '<td class="tk-id">#' + esc(task.id) + '</td>'
+                    + '<td>' + esc(projectName) + '</td>'
+                    + '<td>' + esc(task.environmentName || '—') + '</td>'
+                    + '<td>' + OB.badge(resultGroup(task.status)) + '</td>'
+                    + '<td>' + esc(duration(task)) + '</td>'
+                    + '<td>' + esc(OB.fmtTime(task.createdAt)) + '</td>'
+                    + '<td class="tk-row-actions"><button type="button" data-open="'
+                    + esc(task.id) + '">详情</button></td></tr>';
             }).join('');
-            Array.from(body.querySelectorAll('button[data-open]')).forEach(function (btn) {
-                btn.addEventListener('click', function () {
-                    openTask(Number(btn.getAttribute('data-open')), true);
-                });
-            });
-            Array.from(body.querySelectorAll('button[data-copy]')).forEach(function (btn) {
-                btn.addEventListener('click', function () {
-                    OB.copyUrl('#/task/' + btn.getAttribute('data-copy'));
+            Array.prototype.forEach.call(body.querySelectorAll('button[data-open]'), function (button) {
+                button.addEventListener('click', function () {
+                    openTask(Number(button.getAttribute('data-open')), true);
                 });
             });
         }
-        const from = state.total === 0 ? 0 : state.page * state.size + 1;
-        const to = Math.min((state.page + 1) * state.size, state.total);
-        OB.el('pageInfo').textContent = from + '-' + to + ' / ' + state.total;
-        OB.el('prevPage').disabled = state.page <= 0;
-        OB.el('nextPage').disabled = (state.page + 1) * state.size >= state.total;
+        OB.pager(el('tkPager'), {
+            page: state.page + 1,
+            total: state.total,
+            size: state.size,
+            onChange: function (page) {
+                loadTasks(page - 1);
+            }
+        });
     }
 
     async function openTask(id, updateHash) {
         if (updateHash) {
             OB.setRoute('task/' + id, true);
         }
-        OB.el('detailLayout').style.display = '';
-        OB.el('logBox').textContent = '';
-        if (state.pollTimer) {
-            clearTimeout(state.pollTimer);
-        }
+        stopPoll();
+        showView('tkDetailView');
+        state.live = { taskId: id, afterId: null, lines: [] };
+        el('tkLiveLog').innerHTML = '';
+        el('tkLiveBox').style.display = 'none';
         await refreshTask(id);
-        OB.el('detailLayout').scrollIntoView({ behavior: 'smooth' });
+        el('tkDetailView').scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
 
     async function closeDetail() {
-        OB.el('detailLayout').style.display = 'none';
-        if (state.pollTimer) {
-            clearTimeout(state.pollTimer);
-        }
+        stopPoll();
+        showView('tkListView');
         await loadTasks(state.page, false);
-        OB.setRoute('tasks?' + currentQuery());
+        OB.setRoute('tasks?' + currentQuery(), true);
     }
 
     async function refreshTask(id) {
@@ -232,107 +206,136 @@
                 state.pollTimer = setTimeout(function () {
                     refreshTask(id);
                 }, 1500);
+                startLiveLog(id);
+            } else {
+                stopLiveLog();
+                el('tkLiveBox').style.display = 'none';
             }
         } catch (e) {
             OB.toast(e.message, true);
         }
-    }
-
-    function mergeStatus(task) {
-        if (['PENDING', 'MERGING', 'PUSHING'].indexOf(task.status) >= 0) {
-            return 'RUNNING';
-        }
-        if (task.status === 'CONFLICT') {
-            return 'CONFLICT';
-        }
-        if (task.failedStage === 'MERGE') {
-            return task.status || 'FAILED';
-        }
-        return 'SUCCESS';
     }
 
     function renderDetail(task, steps) {
-        OB.el('dId').textContent = '#' + task.id;
-        const completed = steps.filter(function (s) {
-            return s.status === 'SUCCESS';
-        }).length;
-        const cancelBeforeExecute = ['CANCELLED', 'INTERRUPTED'].indexOf(task.status) >= 0
-            && (!task.stage || ['MERGE', 'PUSH'].indexOf(task.stage) >= 0);
-        const mergeDone = ['PENDING', 'MERGING', 'PUSHING', 'CONFLICT'].indexOf(task.status) < 0
-            && !cancelBeforeExecute && task.failedStage !== 'MERGE';
-        const progressDone = (mergeDone ? 1 : 0) + completed;
-        const progressTotal = (task.stepTotal || 0) + 1;
+        el('tkDetailTitle').textContent = '任务运行详情 #' + task.id;
+        el('tkDetailBadge').innerHTML = OB.badge(resultGroup(task.status));
         const rows = [
-            ['类型', task.taskType],
-            ['项目', state.projects[task.projectId] || task.projectId],
-            ['操作人', task.createdByName || '系统'],
-            ['来源分支', task.sourceBranches || '-'],
+            ['项目', state.projects[task.projectId] || ('#' + task.projectId)],
+            ['类型', task.taskType || '-'],
+            ['环境', task.environmentName || '—'],
             ['目标分支', task.autoBranch || '-'],
-            ['状态', task.status],
-            ['阶段', task.stage || '-'],
-            ['失败阶段', task.failedStage || '-'],
-            ['失败步骤', task.failedStepIndex || '-'],
-            ['步骤进度', progressDone + ' / ' + progressTotal],
-            ['合并提交', task.autoCommitSha || '-'],
-            ['信息', task.message || '-'],
-            ['错误', task.errorMsg || '-'],
-            ['创建', OB.fmtTime(task.createdAt)],
+            ['来源分支', task.sourceBranches || '-'],
+            ['操作人', task.createdByName || '系统'],
             ['开始', OB.fmtTime(task.startedAt)],
-            ['合并完成', OB.fmtTime(task.mergeFinishedAt)],
-            ['结束', OB.fmtTime(task.finishedAt)]
+            ['结束', OB.fmtTime(task.finishedAt)],
+            ['耗时', duration(task)]
         ];
-        OB.el('dInfo').innerHTML = rows.map(function (r) {
-            return '<div class="k">' + OB.escapeHtml(r[0]) + '</div><div class="mono">'
-                + OB.escapeHtml(String(r[1])) + '</div>';
+        el('tkSummary').innerHTML = rows.map(function (row) {
+            return '<div class="tk-kv-item"><span class="tk-k">' + esc(row[0]) + '</span>'
+                + '<span class="tk-v">' + esc(String(row[1])) + '</span></div>';
         }).join('');
-        const mergeRow = '<tr><td>0</td><td>自动合并</td><td>MERGE</td>'
-            + '<td><span class="badge">' + OB.escapeHtml(mergeStatus(task)) + '</span></td>'
-            + '<td>-</td><td>-</td><td>-</td>'
-            + '<td>' + OB.escapeHtml(OB.fmtTime(task.startedAt)) + '</td>'
-            + '<td>' + OB.escapeHtml(OB.fmtTime(task.mergeFinishedAt)) + '</td>'
-            + '<td>' + durationText(task.startedAt, task.mergeFinishedAt || task.finishedAt) + '</td>'
-            + '<td><button data-log="merge">日志</button></td></tr>';
-        const stepRows = steps.map(function (s) {
-            return '<tr><td>' + s.stepIndex + '</td>'
-                + '<td>' + OB.escapeHtml(s.name || '') + '</td>'
-                + '<td>' + OB.escapeHtml(s.stepType || '') + '</td>'
-                + '<td><span class="badge">' + OB.escapeHtml(s.status || '') + '</span></td>'
-                + '<td>' + (s.attempts || 0) + '</td>'
-                + '<td>' + (s.resultCode === null || s.resultCode === undefined ? '-' : s.resultCode) + '</td>'
-                + '<td>' + (s.exitCode === null || s.exitCode === undefined ? '-' : s.exitCode) + '</td>'
-                + '<td>' + OB.escapeHtml(OB.fmtTime(s.startedAt)) + '</td>'
-                + '<td>' + OB.escapeHtml(OB.fmtTime(s.finishedAt)) + '</td>'
-                + '<td>' + durationText(s.startedAt, s.finishedAt) + '</td>'
-                + '<td><button data-log="' + s.stepIndex + '">日志</button></td></tr>';
-        }).join('');
-        OB.el('stepBody').innerHTML = mergeRow + (stepRows || '<tr><td colspan="11" class="hint">无步骤</td></tr>');
-        Array.from(OB.el('stepBody').querySelectorAll('button[data-log]')).forEach(function (btn) {
-            btn.addEventListener('click', function () {
-                const value = btn.getAttribute('data-log');
-                openStepLogs(task.id, value === 'merge' ? null : Number(value),
-                    value === 'merge' ? '自动合并日志' : ('步骤 ' + value + ' 日志'));
+
+        const cards = [{
+            name: '① 自动合并',
+            status: mergeCardStatus(task),
+            duration: duration({ startedAt: task.startedAt, finishedAt: task.mergeFinishedAt || task.finishedAt }),
+            step: -1
+        }];
+        steps.forEach(function (step) {
+            const index = (step.stepIndex === null || step.stepIndex === undefined) ? -1 : Number(step.stepIndex);
+            cards.push({
+                name: step.name || ('步骤 ' + step.stepIndex),
+                status: step.status,
+                duration: duration(step),
+                step: index
             });
         });
+        el('tkSteps').innerHTML = cards.map(function (card) {
+            return '<div class="tk-step-card">'
+                + '<div class="tk-step-head"><h4>' + esc(card.name) + '</h4>'
+                + '<div class="tk-step-meta">' + stepBadge(card.status)
+                + '<span class="hint">耗时：' + esc(card.duration) + '</span></div></div>'
+                + '<button type="button" class="tk-log-btn" data-log="' + card.step + '">查看日志</button>'
+                + '</div>';
+        }).join('');
+        Array.prototype.forEach.call(el('tkSteps').querySelectorAll('button[data-log]'), function (button) {
+            button.addEventListener('click', function () {
+                openLogDetail(task.id, button.getAttribute('data-log'));
+            });
+        });
+
         const isTerminal = terminal.indexOf(task.status) >= 0;
-        OB.el('cancelBtn').disabled = isTerminal;
-        OB.el('cancelHint').textContent = isTerminal ? '任务已结束' : '取消将终止当前本地进程';
+        el('tkCancelBtn').disabled = isTerminal;
+        el('tkCancelHint').textContent = isTerminal ? '任务已结束，不可取消' : '取消将终止当前本地进程';
     }
 
-    async function openStepLogs(taskId, stepIndex, title) {
-        try {
-            let url = '/api/tasks/' + taskId + '/logs?limit=3000';
-            if (stepIndex !== null && stepIndex !== undefined) {
-                url += '&stepIndex=' + stepIndex;
-            }
-            const logs = await OB.api(url);
-            const lines = logs.map(function (l) {
-                return '[' + OB.fmtTime(l.createdAt) + '][' + (l.step || '') + '][' + (l.level || '') + '] '
-                    + (l.content || '');
-            });
-            OB.openLogModal(title + ' · 任务 #' + taskId, lines.length ? lines : ['（暂无日志）']);
-        } catch (e) {
-            OB.toast(e.message, true);
+    /** 原型 01.6 语义：查看日志跳 M3 日志详情页，并带步骤下标定位。 */
+    function openLogDetail(taskId, step) {
+        const raw = (step === null || step === undefined || step === '') ? -1 : Number(step);
+        const index = Number.isFinite(raw) ? raw : -1;
+        const params = new URLSearchParams();
+        if (index >= 0) {
+            params.set('step', String(index));
         }
+        // 标记来源，日志详情页可“返回任务”，而不是只能回项目日志列表。
+        params.set('from', 'task');
+        location.href = 'index.html#/logs/' + encodeURIComponent(taskId) + '?' + params.toString();
+    }
+
+    function startLiveLog(taskId) {
+        if (state.liveTimer) {
+            return;
+        }
+        el('tkLiveBox').style.display = '';
+        state.liveTimer = setInterval(function () {
+            pollLiveLog(taskId);
+        }, 3000);
+        pollLiveLog(taskId);
+    }
+
+    function stopLiveLog() {
+        if (state.liveTimer) {
+            clearInterval(state.liveTimer);
+            state.liveTimer = null;
+        }
+    }
+
+    async function pollLiveLog(taskId) {
+        if (state.live.taskId !== taskId) {
+            return;
+        }
+        let url = '/api/tasks/' + taskId + '/logs?limit=3000';
+        if (state.live.afterId !== null && state.live.afterId !== undefined) {
+            url += '&afterId=' + state.live.afterId;
+        }
+        try {
+            const logs = await OB.api(url);
+            (logs || []).forEach(function (line) {
+                if (state.live.afterId !== null
+                    && (line.id === null || line.id === undefined || line.id <= state.live.afterId)) {
+                    return;
+                }
+                state.live.lines.push(OB.fmtTime(line.createdAt) + ' [' + (line.level || 'INFO') + '] '
+                    + (line.content || ''));
+                if (line.id !== null && line.id !== undefined) {
+                    state.live.afterId = line.id;
+                }
+            });
+            if (state.live.lines.length > 3000) {
+                state.live.lines.splice(0, state.live.lines.length - 3000);
+            }
+            el('tkLiveLog').innerHTML = OB.logLines(state.live.lines);
+        } catch (e) {
+            // 运行中日志短暂不可用不打断任务详情轮询
+        }
+    }
+
+    function stopPoll() {
+        if (state.pollTimer) {
+            clearTimeout(state.pollTimer);
+            state.pollTimer = null;
+        }
+        stopLiveLog();
     }
 
     async function cancelTask() {
@@ -345,10 +348,99 @@
         try {
             await OB.api('/api/tasks/' + state.current.id + '/cancel', { method: 'POST' });
             OB.toast('已请求取消');
-            refreshTask(state.current.id);
+            await refreshTask(state.current.id);
         } catch (e) {
             OB.toast(e.message, true);
         }
+    }
+
+    async function route() {
+        OB.renderBreadcrumb();
+        const hash = OB.route() || 'tasks';
+        const match = hash.match(/^task\/(\d+)/);
+        if (match) {
+            await openTask(Number(match[1]), false);
+            return;
+        }
+        const index = hash.indexOf('?');
+        const params = new URLSearchParams(index >= 0 ? hash.substring(index + 1) : '');
+        const rawProject = params.get('projectId');
+        state.projectId = rawProject || null;
+        if (state.projectId && !/^\d+$/.test(String(state.projectId))) {
+            const found = Object.keys(state.projects).find(function (key) {
+                return state.projects[key] === state.projectId;
+            });
+            if (found) {
+                state.projectId = found;
+            } else {
+                state.keyword = String(state.projectId);
+                state.projectId = null;
+            }
+        }
+        state.result = params.get('result') || '';
+        state.type = params.get('type') || '';
+        state.keyword = params.get('keyword') || state.keyword;
+        el('tkSearch').value = state.keyword;
+        syncChips();
+        stopPoll();
+        showView('tkListView');
+        const page = Number(params.get('page') || 0);
+        await loadTasks(Number.isFinite(page) ? page : 0, false);
+    }
+
+    function bindEvents() {
+        el('tkSearch').addEventListener('keydown', function (event) {
+            if (event.key === 'Enter') {
+                state.keyword = el('tkSearch').value.trim();
+                state.page = 0;
+                loadTasks(0);
+            }
+        });
+        Array.prototype.forEach.call(el('tkResultChips').querySelectorAll('[data-result]'), function (button) {
+            button.addEventListener('click', function () {
+                state.result = button.getAttribute('data-result') || '';
+                state.page = 0;
+                syncChips();
+                loadTasks(0);
+            });
+        });
+        Array.prototype.forEach.call(el('tkTypeChips').querySelectorAll('[data-type]'), function (button) {
+            button.addEventListener('click', function () {
+                state.type = button.getAttribute('data-type') || '';
+                state.page = 0;
+                syncChips();
+                loadTasks(0);
+            });
+        });
+        el('tkCancelBtn').addEventListener('click', cancelTask);
+        el('tkCopyUrl').addEventListener('click', function () {
+            if (state.current) {
+                OB.copyUrl('#/task/' + state.current.id);
+            }
+        });
+        el('tkBack').addEventListener('click', closeDetail);
+        window.addEventListener('hashchange', route);
+    }
+
+    async function init() {
+        try {
+            await OB.requireLogin();
+        } catch (e) {
+            return;
+        }
+        OB.bindSidebar();
+        OB.renderBreadcrumb();
+        bindEvents();
+        OB.ensureRoute('tasks');
+        try {
+            const page = await OB.api('/api/projects?page=0&size=500');
+            (page.items || []).forEach(function (project) {
+                state.projects[project.id] = project.name;
+            });
+        } catch (e) {
+            // 项目名映射失败时列表回退显示 #id
+        }
+        await route();
     }
 
     init();

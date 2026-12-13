@@ -8,6 +8,7 @@ import com.onebuild.config.AppProperties;
 import com.onebuild.environment.EnvAssembler;
 import com.onebuild.environment.Environment;
 import com.onebuild.environment.EnvironmentRepository;
+import com.onebuild.environment.PersonalEnvService;
 import com.onebuild.exec.ScriptExecutor;
 import com.onebuild.exec.StepExpressionEvaluator;
 import com.onebuild.exec.StepExpressionRoot;
@@ -51,6 +52,7 @@ public class TriggerService {
     private final ScriptExecutor scriptExecutor;
     private final StepExpressionEvaluator expressionEvaluator;
     private final EnvAssembler envAssembler;
+    private final PersonalEnvService personalEnvService;
     private final AppProperties props;
 
     public TriggerService(TriggerConfigRepository configRepository, TriggerStepRepository stepRepository,
@@ -58,7 +60,7 @@ public class TriggerService {
                           MergeTaskRepository mergeTaskRepository, ProjectLockRepository lockRepository,
                           GitService gitService, GitCommandRunner runner, ScriptExecutor scriptExecutor,
                           StepExpressionEvaluator expressionEvaluator,
-                          EnvAssembler envAssembler, AppProperties props) {
+                          EnvAssembler envAssembler, PersonalEnvService personalEnvService, AppProperties props) {
         this.configRepository = configRepository;
         this.stepRepository = stepRepository;
         this.projectRepository = projectRepository;
@@ -70,6 +72,7 @@ public class TriggerService {
         this.scriptExecutor = scriptExecutor;
         this.expressionEvaluator = expressionEvaluator;
         this.envAssembler = envAssembler;
+        this.personalEnvService = personalEnvService;
         this.props = props;
     }
 
@@ -371,8 +374,11 @@ public class TriggerService {
             String shell = cfg.getStr("shell", props.getStep().getShell());
             Environment environment = environmentRepository
                     .findByIdAndDeletedAtIsNull(config.getEnvironmentId()).orElse(null);
+            Map<String, String> personalEnv = personalEnvService.loadForUser(
+                    CurrentUser.username(), config.getEnvironmentId());
             Map<String, String> env = envAssembler.assemble(project, environment,
-                    parseEnv(step.getEnvJson()), null, "", -1L, temp, "", "1");
+                    personalEnv, null, "", -1L, temp, "", "1");
+            env.putAll(parseEnv(step.getEnvJson()));
             try {
                 command = expressionEvaluator.renderCommand(command, env,
                         new StepExpressionRoot(List.of(),

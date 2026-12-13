@@ -1,0 +1,54 @@
+/* 环境页私有样式（M6）；共享外壳/组件样式见 app.css */
+
+.ob-title-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
+.ob-title-bar h2 { font-size: var(--fs-title); margin: 0; }
+.ev-panel {
+    background: #fff; border: 1px solid var(--ob-border); border-radius: 8px;
+    padding: 16px; margin-bottom: 16px; box-shadow: 0 1px 3px rgba(33, 37, 41, .05); min-width: 0;
+}
+.ev-panel h3 { font-size: var(--fs-section); margin: 0 0 12px; }
+.ev-table-wrap { width: 100%; overflow-x: auto; }
+.ev-table { width: 100%; border-collapse: collapse; }
+.ev-table th { color: var(--ob-muted); font-weight: 600; background: var(--ob-bg); font-size: var(--fs-sm); }
+.ev-table th, .ev-table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--ob-border); vertical-align: middle; }
+.ev-table td.ev-key { font-family: Consolas, "Courier New", monospace; font-size: var(--fs-sm); }
+.ev-table td.ev-vars { color: var(--ob-muted); font-size: var(--fs-sm); word-break: break-all; max-width: 420px; }
+.ev-table td.ev-desc { max-width: 300px; word-break: break-all; }
+.ev-actions { display: flex; gap: 5px; flex-wrap: wrap; }
+.ev-actions button { font-size: var(--fs-sm); padding: 4px 9px; }
+.ev-pager { margin-top: 12px; justify-content: flex-end; }
+
+.ev-personal { background: #E7F1FF; }
+.ev-personal-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.ev-personal-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ev-personal-tools label { margin: 0; color: var(--ob-muted); }
+.ev-personal-tools select { min-width: 180px; }
+.ev-personal-list {
+    margin-top: 12px; display: flex; flex-wrap: wrap; gap: 8px;
+}
+.ev-personal-item {
+    background: #fff; border: 1px solid var(--ob-border); border-radius: 6px;
+    padding: 6px 10px; font-size: var(--fs-sm);
+}
+.ev-personal-item .ev-pk { color: var(--ob-primary); font-weight: 600; margin-right: 6px; }
+
+.ev-rules ul { margin: 0; padding-left: 20px; color: var(--ob-muted); line-height: 1.8; font-size: var(--fs-sm); }
+
+.ev-form-field { margin-bottom: 12px; }
+.ev-form-field label { display: block; margin-bottom: 4px; font-weight: 600; }
+.ev-form-field input, .ev-form-field textarea { width: 100%; }
+.ev-form-field textarea { min-height: 96px; resize: vertical; }
+.ev-form-field .hint { margin-top: 4px; font-size: var(--fs-sm); }
+.ev-modal-err { color: #B3261E; font-size: var(--fs-sm); min-height: 20px; margin-top: 6px; }
+
+.ev-env-rows { width: 100%; border-collapse: collapse; }
+.ev-env-rows th { color: var(--ob-muted); font-weight: 600; background: var(--ob-bg); font-size: var(--fs-sm); }
+.ev-env-rows th, .ev-env-rows td { padding: 5px 6px; border-bottom: 1px solid var(--ob-border); }
+.ev-env-rows input { width: 100%; }
+.ev-row-tools { margin: 10px 0; }
+.ev-pick-select { width: 100%; }
+
+@media (max-width: 760px) {
+    .ev-personal-head { flex-direction: column; align-items: flex-start; }
+    .ev-table th, .ev-table td { padding: 6px 7px; }
+}

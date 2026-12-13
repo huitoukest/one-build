@@ -59,13 +59,15 @@ public class ProjectService {
     private final TriggerConfigRepository configRepository;
     private final TriggerStepRepository stepRepository;
     private final MergeTaskRepository taskRepository;
+    private final ProjectDeploymentService deploymentService;
     private final AppProperties props;
 
     public ProjectService(ProjectRepository repository, CredentialRepository credentialRepository,
                           EnvironmentRepository environmentRepository, GitService gitService,
                           ProjectLockRepository lockRepository, AutoBranchRepository autoBranchRepository,
                           TriggerConfigRepository configRepository, TriggerStepRepository stepRepository,
-                          MergeTaskRepository taskRepository, AppProperties props) {
+                          MergeTaskRepository taskRepository, ProjectDeploymentService deploymentService,
+                          AppProperties props) {
         this.repository = repository;
         this.credentialRepository = credentialRepository;
         this.environmentRepository = environmentRepository;
@@ -75,6 +77,7 @@ public class ProjectService {
         this.configRepository = configRepository;
         this.stepRepository = stepRepository;
         this.taskRepository = taskRepository;
+        this.deploymentService = deploymentService;
         this.props = props;
     }
 
@@ -124,7 +127,7 @@ public class ProjectService {
         }
         RepoType type = parseType(repoType);
         validateCredential(credentialId);
-        validateRepoConnection(repoUrl, type);
+        String deferNotice = validateRepoConnection(repoUrl, type);
         Project project = new Project();
         project.setName(name);
         project.setRepoUrl(repoUrl);
@@ -137,7 +140,7 @@ public class ProjectService {
         project.setUpdatedAt(LocalDateTime.now());
         project = repository.save(project);
         refreshMetaQuietly(project);
-        return view(project);
+        return withDeferNotice(view(project), deferNotice);
     }
 
     /**
@@ -191,8 +194,9 @@ public class ProjectService {
         if (changedCredential) {
             validateCredential(credentialId);
         }
+        String deferNotice = null;
         if (changedRepo) {
-            validateRepoConnection(repoUrl, type);
+            deferNotice = validateRepoConnection(repoUrl, type);
         }
         project.setName(name);
         project.setRepoUrl(repoUrl);
@@ -206,7 +210,7 @@ public class ProjectService {
             gitService.deleteRecursively(gitService.workspacePath(project.getId()));
         }
         refreshMetaQuietly(project);
-        return view(project);
+        return withDeferNotice(view(project), deferNotice);
     }
 
     /**
@@ -440,10 +444,30 @@ public class ProjectService {
      */
     public Map<String, Object> operators(Long id) {
         getActive(id);
+        return operatorsInternal(id, deploymentService.resolvedEnvironmentId(id));
+    }
+
+    /**
+     * 按环境查询操作人，lastSelector 优先取该环境选入人。
+     *
+     * @param id 项目 ID
+     * @param environmentId 环境 ID（可选）
+     * @return 操作人信息
+     */
+    public Map<String, Object> operators(Long id, Long environmentId) {
+        getActive(id);
+        return operatorsInternal(id, environmentId);
+    }
+
+    private Map<String, Object> operatorsInternal(Long id, Long environmentId) {
         Map<String, Object> result = new LinkedHashMap<>();
-        result.put("lastSelector", taskRepository
-                .findFirstByProjectIdAndCreatedByNameIsNotNullOrderByCreatedAtDesc(id)
-                .map(MergeTask::getCreatedByName).orElse(null));
+        String selector = deploymentService.selectionUpdatedBy(id, environmentId);
+        if (selector == null || selector.isBlank()) {
+            selector = taskRepository
+                    .findFirstByProjectIdAndCreatedByNameIsNotNullOrderByCreatedAtDesc(id)
+                    .map(MergeTask::getCreatedByName).orElse(null);
+        }
+        result.put("lastSelector", selector);
         Set<String> people = new LinkedHashSet<>();
         for (MergeTask task : taskRepository
                 .findTop20ByProjectIdAndStatusOrderByFinishedAtDesc(id, STATUS_SUCCESS)) {
@@ -502,6 +526,16 @@ public class ProjectService {
         return getActive(id);
     }
 
+    /**
+     * 项目详情视图，复用列表 view；不存在返回 NOT_FOUND。
+     *
+     * @param id 项目 ID
+     * @return 项目视图
+     */
+    public Map<String, Object> detail(Long id) {
+        return view(getActive(id));
+    }
+
     private void validateCredential(Long credentialId) {
         if (credentialId != null && !credentialRepository.existsById(credentialId)) {
             throw ApiException.badRequest("凭证不存在");
@@ -516,13 +550,36 @@ public class ProjectService {
         }
     }
 
-    private void validateRepoConnection(String repoUrl, RepoType type) {
+    /**
+     * 校验仓库连接，远程类型顺延提示而不硬拒绝。
+     *
+     * @param repoUrl 仓库地址
+     * @param type 地址类型
+     * @return 远程类型的顺延提示，本地类型返回 null
+     */
+    private String validateRepoConnection(String repoUrl, RepoType type) {
         if (type.available()) {
             gitService.lsRemote(repoUrl);
-        } else {
-            log.info("远程仓库类型暂未启用认证，跳过连通性校验 type={}, repoUrl={}",
-                    type, repoUrl);
+            return null;
         }
+        String deferNotice = "远程类型顺延 S2，当前不做连通性校验/凭证注入";
+        log.info("远程仓库类型顺延,跳过连通性校验与凭证注入 type={}, repoUrl={}, 提示={}",
+                type, repoUrl, deferNotice);
+        return deferNotice;
+    }
+
+    /**
+     * 为项目视图附加顺延提示，供响应体透出。
+     *
+     * @param view 项目视图
+     * @param deferNotice 顺延提示，可为 null
+     * @return 项目视图
+     */
+    private Map<String, Object> withDeferNotice(Map<String, Object> view, String deferNotice) {
+        if (deferNotice != null && !deferNotice.isBlank()) {
+            view.put("message", deferNotice);
+        }
+        return view;
     }
 
     private void cascadeConfigEnabled(Long projectId, boolean enabled) {

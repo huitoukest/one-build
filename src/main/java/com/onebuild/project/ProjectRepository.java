@@ -20,6 +20,8 @@ public interface ProjectRepository extends JpaRepository<Project, Long> {
 
     long countByCredentialId(Long credentialId);
 
+    List<Project> findByCredentialIdAndDeletedAtIsNull(Long credentialId);
+
     Page<Project> findByDeletedAtIsNull(Pageable pageable);
 
     Page<Project> findByDeletedAtIsNullAndNameContainingIgnoreCase(String name, Pageable pageable);

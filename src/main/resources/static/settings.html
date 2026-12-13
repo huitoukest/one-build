@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>个人设置 - one-build</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="/vendor/bootstrap/5.3/bootstrap.min.css">
+    <link rel="stylesheet" href="/css/app.css">
+    <link rel="stylesheet" href="/css/settings.css">
+</head>
+<body data-page="settings">
+<header class="top navbar fixed-top ob-topbar">
+    <a class="brand navbar-brand ob-brand" href="index.html#/projects">one-build</a>
+    <nav class="ob-topbar-nav" aria-label="主导航">
+        <a data-nav="projects" class="ob-tab" href="index.html#/projects">项目</a>
+        <a data-nav="tasks" class="ob-tab" href="tasks.html#/tasks">任务</a>
+        <a data-nav="steps" class="ob-tab" href="steps.html#/steps">步骤</a>
+        <a data-nav="environments" class="ob-tab" href="environments.html#/environments">环境</a>
+        <a data-nav="credentials" class="ob-tab" href="credentials.html#/credentials">凭证</a>
+    </nav>
+    <div class="ob-topbar-right">
+        <a data-nav="settings" class="ob-tab" href="settings.html#/settings">个人设置</a>
+        <span class="ob-user" id="obUserName"></span>
+        <a href="#" id="logoutLink" class="ob-logout">退出</a>
+    </div>
+</header>
+<div class="ob-main">
+    <nav id="breadcrumb" class="ob-breadcrumb" aria-label="breadcrumb">首页 / 个人设置</nav>
+    <main class="ob-content">
+        <div class="ob-title-bar st-title-bar">
+            <h2>个人设置（个人管理）</h2>
+        </div>
+
+        <div class="st-grid">
+            <section class="st-panel">
+                <h3>账号信息</h3>
+                <div class="st-kv">
+                    <div class="st-kv-row"><span class="st-k">账号</span><span id="stUsername" class="st-v">—</span></div>
+                    <div class="st-kv-row"><span class="st-k">角色</span><span id="stRole" class="st-v">—</span></div>
+                </div>
+                <h3 class="st-sub-title">修改密码</h3>
+                <div class="st-form-field"><label for="stOld">原密码</label>
+                    <input id="stOld" type="password" autocomplete="current-password"></div>
+                <div class="st-form-field"><label for="stNew">新密码</label>
+                    <input id="stNew" type="password" autocomplete="new-password"></div>
+                <div class="st-form-field"><label for="stConfirm">确认新密码</label>
+                    <input id="stConfirm" type="password" autocomplete="new-password"></div>
+                <div id="stPwdErr" class="st-pwd-err" role="alert"></div>
+                <button id="stSavePwd" type="button" class="btn ob-btn primary">保存</button>
+            </section>
+
+            <section class="st-panel">
+                <h3>偏好与安全</h3>
+                <div class="st-kv">
+                    <div class="st-kv-row"><span class="st-k">时间格式</span><span class="st-v mono">YYYY-MM-DD HH:MM:SS</span></div>
+                    <div class="st-kv-row"><span class="st-k">默认分页大小</span><span class="st-v">20</span></div>
+                    <div class="st-kv-row"><span class="st-k">会话</span><span id="stSession" class="st-v">超时 8 小时</span></div>
+                </div>
+                <button id="stLogout" type="button" class="btn ob-btn st-logout">退出登录</button>
+                <div class="st-security">
+                    安全提示：默认管理员口令 admin123 与开发主密钥仅用于本地开发，部署前必须通过配置 / 环境变量修改。
+                </div>
+            </section>
+        </div>
+
+        <section class="st-panel st-rules">
+            <h3>业务规则</h3>
+            <ul>
+                <li>个人设置 = 个人管理（账号信息 / 修改密码 / 偏好 / 会话安全）。</li>
+                <li>新密码需与确认一致且长度不少于 8 位；原密码错误将提示，不会修改。</li>
+                <li>改密成功后当前会话失效并跳转登录页；会话超时以服务端实际配置为准。</li>
+            </ul>
+        </section>
+    </main>
+</div>
+<script src="/vendor/bootstrap/5.3/bootstrap.bundle.min.js"></script>
+<script src="/js/common.js"></script>
+<script src="/js/settings.js"></script>
+</body>
+</html>

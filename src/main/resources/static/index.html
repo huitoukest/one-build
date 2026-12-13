@@ -5,69 +5,234 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>项目 - one-build</title>
     <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="/vendor/bootstrap/5.3/bootstrap.min.css">
     <link rel="stylesheet" href="/css/app.css">
+    <link rel="stylesheet" href="/css/projects.css">
 </head>
-<body>
-<header class="top">
-    <div class="brand">one-build</div>
-    <nav>
-        <a href="/index.html#/projects" class="active">项目</a>
-        <a href="/tasks.html#/tasks">任务</a>
-        <a href="/admin.html#/environments">管理</a>
-        <a href="#" id="logoutLink">退出</a>
+<body data-page="projects">
+<header class="top navbar fixed-top ob-topbar">
+    <a class="brand navbar-brand ob-brand" href="index.html#/projects">one-build</a>
+    <nav class="ob-topbar-nav" aria-label="主导航">
+        <a data-nav="projects" class="ob-tab" href="index.html#/projects">项目</a>
+        <a data-nav="tasks" class="ob-tab" href="tasks.html#/tasks">任务</a>
+        <a data-nav="steps" class="ob-tab" href="steps.html#/steps">步骤</a>
+        <a data-nav="environments" class="ob-tab" href="environments.html#/environments">环境</a>
+        <a data-nav="credentials" class="ob-tab" href="credentials.html#/credentials">凭证</a>
     </nav>
+    <div class="ob-topbar-right">
+        <a data-nav="settings" class="ob-tab" href="settings.html#/settings">个人设置</a>
+        <span class="ob-user" id="obUserName"></span>
+        <a href="#" id="logoutLink" class="ob-logout">退出</a>
+    </div>
 </header>
-<main class="layout">
-    <aside class="panel aside">
-        <h2>项目</h2>
-        <div class="toolbar">
-            <input id="search" placeholder="搜索项目名称" style="flex:1">
-            <button id="refreshProjects">刷新</button>
-        </div>
-        <ul id="projectList" class="project-list"></ul>
-    </aside>
-    <section class="panel main">
-        <div id="emptyHint" class="hint">请选择左侧项目</div>
-        <div id="projectDetail" style="display:none">
-            <div class="toolbar" style="justify-content:space-between">
-                <h2 id="pName" style="margin:0"></h2>
-                <button id="conflictHelp" class="btn">冲突怎么处理？</button>
+<div class="ob-main">
+    <nav id="breadcrumb" class="ob-breadcrumb" aria-label="breadcrumb">首页 / 项目</nav>
+    <main class="ob-content">
+
+        <!-- 视图 1：列表 + 详情 -->
+        <section id="view-list" class="pj-view">
+            <div class="pj-grid">
+                <aside class="pj-panel pj-list-panel">
+                    <div class="pj-panel-head">
+                        <h2>项目列表</h2>
+                        <button id="pjNewTop" type="button" class="btn ob-btn primary">＋ 新建项目</button>
+                    </div>
+                    <div class="pj-list-tools">
+                        <input id="pjSearch" class="form-control" placeholder="搜索项目名称…">
+                        <button id="pjRefreshList" type="button" class="btn ob-btn">刷新</button>
+                        <button id="pjRecycle" type="button" class="btn ob-btn">回收站</button>
+                    </div>
+                    <ul id="pjList" class="pj-list"></ul>
+                    <div id="pjListPager" class="ob-pager pj-pager"></div>
+                </aside>
+
+                <section class="pj-panel pj-detail-panel">
+                    <div id="pjEmpty" class="hint pj-empty">请选择左侧项目查看详情</div>
+                    <div id="pjDetail" style="display:none">
+                        <div class="pj-detail-head">
+                            <div class="pj-title-row">
+                                <h2 id="pjName"></h2>
+                                <span id="pjStatusBadges"></span>
+                            </div>
+                            <div class="pj-actions">
+                                <button id="pjSteps" type="button" class="btn ob-btn">步骤详情</button>
+                                <button id="pjViewLogs" type="button" class="btn ob-btn">查看日志</button>
+                                <button id="pjCopyBranch" type="button" class="btn ob-btn">复制目标分支</button>
+                                <button id="pjDelete" type="button" class="btn ob-btn">删除</button>
+                                <button id="pjEdit" type="button" class="btn ob-btn">编辑</button>
+                                <button id="pjToggle" type="button" class="btn ob-btn">禁用</button>
+                                <button id="pjMore" type="button" class="btn ob-btn" aria-label="更多操作">···</button>
+                            </div>
+                        </div>
+
+                        <div class="pj-info-grid">
+                            <div class="pj-info-item"><span class="pj-k">仓库地址</span><span id="pjRepo" class="mono pj-v"></span></div>
+                            <div class="pj-info-item"><span class="pj-k">地址类型</span><span id="pjRepoType" class="pj-v"></span></div>
+                            <div class="pj-info-item"><span class="pj-k">基准分支</span><span id="pjBase" class="mono pj-v"></span></div>
+                            <div class="pj-info-item"><span class="pj-k">项目锁</span><span id="pjLock" class="pj-v"></span></div>
+                            <div class="pj-info-item"><span class="pj-k">当前目标分支</span><span id="pjAutoBranch" class="mono pj-v"></span><span id="pjAutoBranchStatus" class="pj-branch-note"></span></div>
+                            <div class="pj-info-item"><span class="pj-k">最后更新</span><span id="pjUpdated" class="pj-v"></span></div>
+                            <div class="pj-info-item"><span class="pj-k">最后提交人</span><span id="pjAuthor" class="pj-v"></span></div>
+                            <div class="pj-info-item"><span class="pj-k">启用状态</span><span id="pjEnabled" class="pj-v"></span></div>
+                        </div>
+
+                        <div class="pj-section">
+                            <div class="pj-section-head">
+                                <h3>来源分支（<span id="pjSourceCount">0</span>）</h3>
+                                <button id="pjConflictHelp" type="button" class="btn ob-btn">冲突怎么处理？</button>
+                            </div>
+                            <div id="pjSourceChips" class="pj-chips"></div>
+                            <div class="pj-ops-line">
+                                <span id="pjLastSelector"></span>
+                                <span id="pjRecentSuccess"></span>
+                            </div>
+                            <div id="pjLastSuccessBox" class="pj-last-success-box" style="display:none">
+                                <div class="pj-last-success-label">最近成功来源分支（仅供参考，不自动选入）</div>
+                                <div id="pjLastSuccessChips" class="pj-chips"></div>
+                            </div>
+                        </div>
+
+                        <div class="pj-section">
+                            <h3>部署环境</h3>
+                            <div id="pjEnvChips" class="pj-chips"></div>
+                            <div class="pj-deploy-row">
+                                <button id="pjDeploy" type="button" class="btn ob-btn primary">部署 / 触发</button>
+                                <span id="pjDeployHint" class="hint"></span>
+                            </div>
+                            <div id="pjProgressCard" class="pj-progress-card" style="display:none"
+                                 role="button" tabindex="0" title="点击查看日志详情">
+                                <div id="pjProgressText" class="pj-progress-text"></div>
+                                <div class="pj-progress-track"><div id="pjProgressBar" class="pj-progress-bar"></div></div>
+                            </div>
+                            <div id="pjConflictBox" class="pj-conflict-box" style="display:none"></div>
+                        </div>
+
+                        <div class="pj-section">
+                            <div class="pj-section-head">
+                                <h3>来源分支表</h3>
+                                <button id="pjRefreshBranches" type="button" class="btn ob-btn">手动刷新</button>
+                            </div>
+                            <div class="pj-table-wrap">
+                                <table class="table pj-table">
+                                    <thead><tr><th>分支</th><th>最后提交时间</th><th>最后提交人</th><th style="width:120px">操作</th></tr></thead>
+                                    <tbody id="pjBranchBody"><tr><td colspan="4" class="hint">加载中…</td></tr></tbody>
+                                </table>
+                            </div>
+                            <div id="pjBranchPager" class="ob-pager pj-pager"></div>
+                        </div>
+                    </div>
+                </section>
             </div>
-            <div id="pStatusLine" class="toolbar"></div>
-            <div class="kv">
-                <div class="k">仓库地址</div><div id="pRepo" class="mono"></div>
-                <div class="k">地址类型</div><div id="pRepoType"></div>
-                <div class="k">最后更新</div><div id="pUpdated"></div>
-                <div class="k">最后提交人</div><div id="pAuthor"></div>
-                <div class="k">项目锁</div><div id="pLock"></div>
-                <div class="k">基准分支</div><div id="pBase" class="mono"></div>
+        </section>
+
+        <!-- 视图 2：新建 / 编辑 -->
+        <section id="view-form" class="pj-view" style="display:none">
+            <div id="pjFormBreadcrumb" class="ob-breadcrumb pj-subcrumb"></div>
+            <h2 id="pjFormTitle">新建项目</h2>
+            <div class="pj-panel pj-form-card">
+                <div class="pj-field"><label for="pjFName">名称</label><input id="pjFName" type="text" autocomplete="off"></div>
+                <div class="pj-field"><label for="pjFRepo">仓库地址</label><input id="pjFRepo" type="text" autocomplete="off"></div>
+                <div class="pj-field"><label for="pjFRepoType">地址类型</label>
+                    <select id="pjFRepoType">
+                        <option value="FILE_PATH">文件路径</option>
+                        <option value="GIT_HTTP" disabled>Git HTTP（预留）</option>
+                        <option value="GIT_SSH" disabled>Git SSH（预留）</option>
+                    </select>
+                </div>
+                <div class="pj-field"><label for="pjFCredential">凭证</label><select id="pjFCredential"></select></div>
+                <div class="pj-field"><label for="pjFBase">基准分支</label><input id="pjFBase" type="text" value="master"></div>
+                <div class="pj-validate-row">
+                    <button id="pjValidate" type="button" class="btn ob-btn">校验仓库地址</button>
+                    <span id="pjValidateMsg" class="hint"></span>
+                </div>
             </div>
-            <h3>当前目标分支 <button id="copyBranch" class="btn">复制</button></h3>
-            <div id="pAutoBranch" class="mono">-</div>
-            <div id="operatorsLine" class="hint"></div>
-            <div id="selectedTags" style="margin:8px 0"></div>
-            <h3>部署环境</h3>
-            <div id="envChips" class="env-chips"></div>
-            <div class="toolbar">
-                <button id="deployBtn" class="primary">部署 / 触发</button>
-                <span id="deployHint" class="hint"></span>
+            <div class="pj-panel pj-rules">
+                <h3>业务规则</h3>
+                <ul>
+                    <li>名称 / repo_url 全局唯一（含禁用与回收站）。</li>
+                    <li>文件路径类型保存前执行 git ls-remote 校验，失败给出原因。</li>
+                    <li>git http / ssh 字段预留，本期置灰不可选；不支持按账号远程检索。</li>
+                    <li>仅管理员可创建项目。</li>
+                    <li>编辑：忙碌时仓库地址 / 基准分支 / 凭证置灰不可改；禁用项目只能查看。</li>
+                </ul>
             </div>
-            <div id="taskStatus" class="status-box" style="display:none"></div>
-            <div id="conflictBox"></div>
-            <h3>分支列表（新 → 旧）</h3>
-            <table>
-                <thead><tr><th>分支</th><th>最后提交时间</th><th>最后提交人</th><th style="width:110px">操作</th></tr></thead>
-                <tbody id="branchBody"><tr><td colspan="4" class="hint">加载中…</td></tr></tbody>
-            </table>
-            <div class="toolbar">
-                <button id="prevPage">上一页</button>
-                <span id="pageInfo" class="hint"></span>
-                <button id="nextPage">下一页</button>
-                <button id="refreshBranches">刷新分支</button>
+            <div class="pj-form-actions">
+                <button id="pjFormCancel" type="button" class="btn ob-btn">取消</button>
+                <button id="pjFormSubmit" type="button" class="btn ob-btn primary">确定</button>
             </div>
-        </div>
-    </section>
-</main>
+        </section>
+
+        <!-- 视图 3：回收站 -->
+        <section id="view-recycle" class="pj-view" style="display:none">
+            <div class="ob-breadcrumb pj-subcrumb">项目 / 回收站</div>
+            <div class="pj-title-bar">
+                <h2>回收站</h2>
+                <button id="pjRecycleBack" type="button" class="btn ob-btn">返回项目</button>
+            </div>
+            <div class="pj-panel">
+                <div class="pj-table-wrap">
+                    <table class="table pj-table">
+                        <thead><tr><th>项目名</th><th>删除时间</th><th>保留到期</th><th style="width:260px">操作</th></tr></thead>
+                        <tbody id="pjRecycleBody"><tr><td colspan="4" class="hint">加载中…</td></tr></tbody>
+                    </table>
+                </div>
+                <div id="pjRecyclePager" class="ob-pager pj-pager"></div>
+            </div>
+            <div class="pj-panel pj-rules">
+                <h3>业务规则</h3>
+                <ul>
+                    <li>回收站保留 30 天，到期自动清理。</li>
+                    <li>恢复项目及其步骤配置；若同环境已有活跃配置则恢复冲突，需先处理。</li>
+                    <li>到期清理项目 / 步骤配置 / 本地 bare / workspace；历史日志保留用于审计。</li>
+                </ul>
+            </div>
+        </section>
+
+        <!-- 视图 4：部署日志列表 -->
+        <section id="view-logs" class="pj-view" style="display:none">
+            <div id="pjLogsBreadcrumb" class="ob-breadcrumb pj-subcrumb"></div>
+            <div class="pj-title-bar">
+                <h2 id="pjLogsTitle">部署日志（最近 10 次）</h2>
+                <button id="pjLogsBack" type="button" class="btn ob-btn">返回项目</button>
+            </div>
+            <div class="pj-panel">
+                <div class="pj-table-wrap">
+                    <table class="table pj-table">
+                        <thead><tr>
+                            <th>#</th><th>部署时间</th><th>环境</th><th>触发人</th>
+                            <th>结果</th><th>耗时</th><th style="width:100px">操作</th>
+                        </tr></thead>
+                        <tbody id="pjLogListBody"><tr><td colspan="7" class="hint">加载中…</td></tr></tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+
+        <!-- 视图 5：部署日志详情 -->
+        <section id="view-logdetail" class="pj-view" style="display:none">
+            <div id="pjLogDetailBreadcrumb" class="ob-breadcrumb pj-subcrumb"></div>
+            <div class="pj-title-bar">
+                <h2 id="pjLogDetailTitle">部署日志详情</h2>
+                <span id="pjLogDetailBadge"></span>
+                <div class="pj-title-actions">
+                    <button id="pjLogCopyUrl" type="button" class="btn ob-btn">复制 URL</button>
+                    <button id="pjLogBack" type="button" class="btn ob-btn">返回列表</button>
+                </div>
+            </div>
+            <div id="pjLogSummary" class="pj-panel pj-summary"></div>
+            <div id="pjStages" class="pj-stage-grid"></div>
+            <div class="pj-panel pj-log-panel">
+                <div class="pj-log-head">
+                    <span class="hint">每步最多保留前 3000 行，可滚动查看；点击阶段卡「查看日志」过滤。</span>
+                    <button id="pjLogRefresh" type="button" class="btn ob-btn">刷新日志</button>
+                </div>
+                <div id="pjLogLines" class="pj-log-lines"></div>
+            </div>
+        </section>
+
+    </main>
+</div>
+<script src="/vendor/bootstrap/5.3/bootstrap.bundle.min.js"></script>
 <script src="/js/common.js"></script>
 <script src="/js/projects.js"></script>
 </body>

@@ -5,18 +5,22 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>登录 - one-build</title>
     <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="/vendor/bootstrap/5.3/bootstrap.min.css">
     <link rel="stylesheet" href="/css/app.css">
 </head>
 <body class="login-page">
 <div class="login-card">
-    <h1>one-build</h1>
+    <h1>登录</h1>
+    <p class="login-card-sub">one-build 内部自动化构建工具</p>
     <form id="loginForm">
-        <label><span>账号</span><input id="username" autocomplete="username" required></label>
-        <label><span>密码</span><input id="password" type="password" autocomplete="current-password" required></label>
-        <button type="submit">登录</button>
-        <div id="msg" class="error" style="margin-top:10px"></div>
+        <label><span class="form-label">账号</span><input id="username" class="form-control" autocomplete="username" required></label>
+        <label><span class="form-label">密码</span><input id="password" class="form-control" type="password" autocomplete="current-password" required></label>
+        <button type="submit" class="btn ob-btn">登录</button>
+        <div id="msg" class="error" style="margin-top:10px" role="alert"></div>
+        <p class="login-hint">连续登录失败 5 次后账号锁定 30 分钟（ip+username 维度）</p>
     </form>
 </div>
+<script src="/vendor/bootstrap/5.3/bootstrap.bundle.min.js"></script>
 <script src="/js/common.js"></script>
 <script>
     OB.ensureCsrf();

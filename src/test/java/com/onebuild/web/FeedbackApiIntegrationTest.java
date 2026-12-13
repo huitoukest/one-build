@@ -25,6 +25,7 @@ import java.time.LocalDateTime;
 import java.util.Comparator;
 import java.util.stream.Stream;
 
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.hasSize;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
@@ -221,7 +222,24 @@ class FeedbackApiIntegrationTest {
         mockMvc.perform(put("/api/projects/" + project.getId()).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content(body))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.repoType").value("GIT_HTTP"));
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.repoType").value("GIT_HTTP"))
+                .andExpect(jsonPath("$.data.message", containsString("顺延")));
+    }
+
+    @Test
+    @WithMockUser(username = "admin", roles = "ADMIN")
+    void negativePollIntervalIsRejected() throws Exception {
+        String suffix = String.valueOf(System.nanoTime());
+        Project project = newProject("neg-poll-" + suffix);
+        Environment environment = newEnvironment("np-" + suffix, "np-" + suffix);
+        TriggerConfig config = newConfig(project, environment);
+        String body = "{\"name\":\"neg\",\"stepType\":\"SCRIPT\",\"command\":\"echo x\","
+                + "\"shell\":\"auto\",\"workdir\":\".\",\"env\":{},\"timeoutSeconds\":60,"
+                + "\"pollIntervalSeconds\":-1,\"enabled\":true}";
+        mockMvc.perform(post("/api/trigger-configs/" + config.getId() + "/steps").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isBadRequest());
     }
 
     @Test

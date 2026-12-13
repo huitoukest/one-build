@@ -1,353 +1,586 @@
 (function () {
-    const terminal = ['MERGED', 'SUCCESS', 'FAILED', 'TIMEOUT', 'CONFLICT', 'CANCELLED', 'INTERRUPTED'];
+    'use strict';
+
+    const TERMINAL = ['MERGED', 'SUCCESS', 'FAILED', 'TIMEOUT', 'CONFLICT', 'CANCELLED', 'INTERRUPTED'];
+    const PAGE_SIZE = 20;
+    const RETENTION_DAYS = 30;
+    const LOG_LIMIT = 3000;
+
     const state = {
         projects: [],
+        listPage: 0,
+        listTotal: 0,
+        listKeyword: '',
         project: null,
-        branches: [],
         selected: new Set(),
-        page: 0,
-        size: 20,
-        total: 0,
+        branches: [],
+        branchPage: 0,
+        branchTotal: 0,
         environments: [],
         environmentId: null,
+        envSwitching: false,
         busy: false,
-        pollTimer: null,
-        progress: null,
         currentTaskId: null,
-        restoring: false
+        pollTimer: null,
+        progressInfo: null,
+        lastSuccess: null,
+        lastTask: null,
+        selectionTimer: null,
+        pendingSelection: null,
+        restoring: false,
+        recycle: [],
+        logsProjectId: null,
+        logTask: null,
+        logSteps: [],
+        logStepFilter: null,
+        logFromTask: false,
+        logSession: { afterId: null, lines: [] },
+        formMode: 'new',
+        formId: null,
+        formBusy: false,
+        formEnabled: true,
+        searchTimer: null
     };
+
+    function el(id) {
+        return OB.el(id);
+    }
+
+    function esc(value) {
+        return OB.escapeHtml(value);
+    }
+
+    function time(value) {
+        return OB.fmtTime(value);
+    }
+
+    /** Date/ISO → ISO 秒精度字符串，供 OB.fmtTime 二次格式化；回收站保留到期用。 */
+    function plusDaysIso(value, days) {
+        const date = new Date(value);
+        if (isNaN(date.getTime())) {
+            return '';
+        }
+        date.setDate(date.getDate() + days);
+        const pad = function (n) {
+            return String(n).padStart(2, '0');
+        };
+        return date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate())
+            + 'T' + pad(date.getHours()) + ':' + pad(date.getMinutes()) + ':' + pad(date.getSeconds());
+    }
+
+    function duration(start, end) {
+        if (!start) {
+            return '-';
+        }
+        return OB.fmtDuration(start, end);
+    }
+
+    function resultGroup(status) {
+        const value = String(status || '');
+        if (value === 'SUCCESS' || value === 'MERGED') {
+            return 'SUCCESS';
+        }
+        if (value === 'FAILED' || value === 'TIMEOUT' || value === 'CONFLICT' || value === 'INTERRUPTED') {
+            return 'FAILED';
+        }
+        if (value === 'CANCELLED') {
+            return 'CANCELLED';
+        }
+        return 'RUNNING';
+    }
+
+    function repoTypeLabel(type) {
+        return {
+            FILE_PATH: '文件路径',
+            GIT_HTTP: 'Git HTTP（预留）',
+            GIT_SSH: 'Git SSH（预留）'
+        }[type] || type || '-';
+    }
 
     function selectedArray() {
         return Array.from(state.selected).sort();
     }
 
-    async function init() {
-        try {
-            await OB.requireLogin();
-        } catch (e) {
+    /** 仅切视图，不整页刷新；hash 由 OB.route/setRoute 驱动。 */
+    function showView(id) {
+        Array.prototype.forEach.call(document.querySelectorAll('.pj-view'), function (section) {
+            section.style.display = section.id === id ? '' : 'none';
+        });
+    }
+
+    function nav(path, push) {
+        OB.setRoute(path, push !== false);
+        route();
+    }
+
+    function stopPoll() {
+        if (state.pollTimer) {
+            clearTimeout(state.pollTimer);
+            state.pollTimer = null;
+        }
+    }
+
+    // ---------------------------------------------------------------- 路由
+
+    function route() {
+        OB.renderBreadcrumb();
+        const path = OB.route();
+        let match;
+        if (path === 'recycle') {
+            stopPoll();
+            showView('view-recycle');
+            loadRecycle();
             return;
         }
-        OB.el('logoutLink').addEventListener('click', function (e) {
-            e.preventDefault();
-            OB.logout();
-        });
-        OB.el('refreshProjects').addEventListener('click', loadProjects);
-        OB.el('search').addEventListener('input', function () {
-            clearTimeout(state.searchTimer);
-            state.searchTimer = setTimeout(loadProjects, 250);
-        });
-        OB.el('refreshBranches').addEventListener('click', function () {
-            loadBranches(0);
-        });
-        OB.el('prevPage').addEventListener('click', function () {
-            if (state.page > 0) {
-                loadBranches(state.page - 1);
-            }
-        });
-        OB.el('nextPage').addEventListener('click', function () {
-            if ((state.page + 1) * state.size < state.total) {
-                loadBranches(state.page + 1);
-            }
-        });
-        OB.el('deployBtn').addEventListener('click', submitTask);
-        OB.el('conflictHelp').addEventListener('click', showConflictHelp);
-        OB.el('copyBranch').addEventListener('click', function () {
-            OB.copyText(OB.el('pAutoBranch').textContent || '');
-        });
-        window.addEventListener('hashchange', routeToProject);
-        OB.ensureRoute('projects');
-        await loadProjects();
-        await routeToProject();
+        if ((match = path.match(/^logs\/(\d+)(?:\?(.*))?$/))) {
+            stopPoll();
+            showView('view-logdetail');
+            const params = new URLSearchParams(match[2] || '');
+            const rawStep = params.get('step');
+            const stepIndex = rawStep !== null && /^\d+$/.test(rawStep) ? Number(rawStep) : undefined;
+            loadLogDetail(Number(match[1]), stepIndex, params.get('from') === 'task');
+            return;
+        }
+        if (path === 'projects' || path === '') {
+            showView('view-list');
+            openListDetail(null);
+            return;
+        }
+        if (path === 'projects/new') {
+            stopPoll();
+            showView('view-form');
+            initForm('new', null);
+            return;
+        }
+        if ((match = path.match(/^projects\/(\d+)\/edit$/))) {
+            stopPoll();
+            showView('view-form');
+            initForm('edit', Number(match[1]));
+            return;
+        }
+        if ((match = path.match(/^projects\/(\d+)\/logs$/))) {
+            stopPoll();
+            showView('view-logs');
+            loadLogsList(Number(match[1]));
+            return;
+        }
+        if ((match = path.match(/^projects\/(\d+)$/))) {
+            showView('view-list');
+            openListDetail(Number(match[1]));
+            return;
+        }
+        OB.setRoute('projects', false);
+        showView('view-list');
+        openListDetail(null);
     }
 
-    async function routeToProject() {
-        const match = OB.route().match(/^projects\/(\d+)/);
-        if (match) {
-            await selectProject(Number(match[1]), false);
+    // ------------------------------------------------------- 列表 + 详情
+
+    async function openListDetail(id) {
+        await loadProjects();
+        if (id) {
+            await selectProject(id);
+        } else {
+            clearSelection();
         }
     }
 
-    async function loadProjects() {
-        const keyword = encodeURIComponent(OB.el('search').value.trim());
+    async function loadProjects(page) {
+        if (typeof page === 'number') {
+            state.listPage = page;
+        }
         try {
-            const page = await OB.api('/api/projects?keyword=' + keyword + '&page=0&size=100');
-            state.projects = page.items;
-            renderProjects();
-            if (state.project) {
-                const refreshed = state.projects.find(function (p) {
-                    return p.id === state.project.id;
-                });
-                if (refreshed) {
-                    state.project = refreshed;
-                    renderDetail();
+            const data = await OB.api('/api/projects?keyword='
+                + encodeURIComponent(state.listKeyword) + '&page=' + state.listPage
+                + '&size=' + PAGE_SIZE);
+            state.projects = data.items || [];
+            state.listTotal = data.total || 0;
+            renderProjectList();
+            OB.pager(el('pjListPager'), {
+                page: state.listPage + 1,
+                total: state.listTotal,
+                size: PAGE_SIZE,
+                onChange: function (next) {
+                    loadProjects(next - 1);
                 }
-            }
+            });
         } catch (e) {
             OB.toast(e.message, true);
         }
     }
 
-    function renderProjects() {
-        const list = OB.el('projectList');
+    function renderProjectList() {
+        const list = el('pjList');
         if (!state.projects.length) {
-            list.innerHTML = '<li class="hint">暂无项目，请到「管理」添加</li>';
+            list.innerHTML = '<li class="hint">暂无项目</li>';
             return;
         }
-        list.innerHTML = state.projects.map(function (p) {
-            const active = state.project && state.project.id === p.id ? ' active' : '';
-            const disabled = p.enabled === false ? ' disabled' : '';
-            const busy = p.busy ? '<span class="badge busy">忙碌</span>' : '';
-            const off = p.enabled === false ? '<span class="badge off">已禁用</span>' : '';
-            return '<li class="' + (active + disabled).trim() + '" data-id="' + p.id + '">'
-                + '<div class="name">' + OB.escapeHtml(p.name) + busy + off + '</div>'
-                + '<div class="meta">' + OB.escapeHtml(p.lastCommitAuthor || '-')
-                + ' · ' + OB.escapeHtml(OB.fmtTime(p.lastActivityAt)) + '</div>'
-                + '</li>';
+        list.innerHTML = state.projects.map(function (project) {
+            const active = state.project && state.project.id === project.id ? ' active' : '';
+            const off = project.enabled === false ? ' off' : '';
+            const badges = (project.busy ? '<span class="ob-badge busy">忙碌</span>' : '')
+                + (project.enabled === false ? '<span class="ob-badge off">已禁用</span>' : '');
+            return '<li class="' + (active + off).trim() + '" data-id="' + project.id + '">'
+                + '<div class="pj-item-name">' + esc(project.name) + badges + '</div>'
+                + '<div class="pj-item-meta">' + esc(project.lastCommitAuthor || '-')
+                + ' · ' + esc(time(project.lastActivityAt)) + '</div></li>';
         }).join('');
-        Array.from(list.querySelectorAll('li[data-id]')).forEach(function (li) {
-            li.addEventListener('click', function () {
-                selectProject(Number(li.getAttribute('data-id')), true);
+        Array.prototype.forEach.call(list.querySelectorAll('li[data-id]'), function (item) {
+            item.addEventListener('click', function () {
+                const id = Number(item.getAttribute('data-id'));
+                if (!state.project || state.project.id !== id) {
+                    OB.setRoute('projects/' + id, true);
+                }
+                selectProject(id);
             });
         });
     }
 
-    async function selectProject(id, updateHash) {
-        let project = state.projects.find(function (p) {
-            return p.id === id;
-        });
-        if (!project) {
-            await loadProjects();
-            project = state.projects.find(function (p) {
-                return p.id === id;
-            });
-        }
-        if (!project) {
+    function clearSelection() {
+        stopPoll();
+        clearTimeout(state.selectionTimer);
+        state.selectionTimer = null;
+        state.pendingSelection = null;
+        state.project = null;
+        state.selected.clear();
+        state.busy = false;
+        state.currentTaskId = null;
+        state.progressInfo = null;
+        state.lastSuccess = null;
+        state.lastTask = null;
+        clearConflict();
+        el('pjEmpty').style.display = '';
+        el('pjDetail').style.display = 'none';
+        el('pjAutoBranchStatus').textContent = '';
+        renderProjectList();
+    }
+
+    async function selectProject(id) {
+        stopPoll();
+        try {
+            state.project = await OB.api('/api/projects/' + id);
+        } catch (e) {
+            OB.toast(e.message, true);
             return;
         }
-        if (updateHash) {
-            OB.setRoute('projects/' + id, true);
-        }
-        state.project = project;
+        // 切换项目：清空上一项目上下文，不继承选入 / 环境 / 最近成功
+        clearTimeout(state.selectionTimer);
+        state.selectionTimer = null;
+        state.pendingSelection = null;
         state.selected.clear();
         state.environmentId = null;
-        state.page = 0;
+        state.lastSuccess = null;
+        state.lastTask = null;
+        state.branchPage = 0;
         state.currentTaskId = null;
+        state.progressInfo = null;
         state.restoring = true;
-        state.branches = [];
-        state.environments = [];
-        OB.el('emptyHint').style.display = 'none';
-        OB.el('projectDetail').style.display = '';
-        OB.el('taskStatus').style.display = 'none';
-        OB.el('taskStatus').innerHTML = '';
-        OB.el('conflictBox').innerHTML = '';
-        renderProjects();
+        clearConflict();
+        el('pjEmpty').style.display = 'none';
+        el('pjDetail').style.display = '';
+        renderProjectList();
         renderDetail();
-        renderSelected();
+        renderSourceChips();
+        renderLastSuccess();
         renderBranches();
         renderEnvironments();
+        renderTargetBranch();
         updateButtons();
-        const results = await Promise.all([
-            loadAvailability(), loadActualBranch(), loadBranches(0),
-            loadEnvironments(), loadOperators(), fetchLastSelection()
-        ]);
-        (results[5] || []).forEach(function (name) {
-            if (name) {
-                state.selected.add(name);
+        renderProgress();
+
+        await loadAvailability(id);
+
+        // 部署上下文：当前环境 + 该环境选入 + 最近成功 + 该环境最近一次任务；不再用旧接口自动选入
+        let context = null;
+        try {
+            context = await OB.api('/api/projects/' + id + '/deployment-context');
+        } catch (e) {
+            // 上下文失败时保留空选入，不回退到旧自动选入
+        }
+        if (context) {
+            if (context.currentEnvironmentId != null) {
+                state.environmentId = context.currentEnvironmentId;
             }
-        });
+            const selection = context.selection || {};
+            (selection.sourceBranches || []).forEach(function (name) {
+                if (name) {
+                    state.selected.add(name);
+                }
+            });
+            state.lastSuccess = context.lastSuccess || null;
+            state.lastTask = context.lastTask || null;
+        }
         state.restoring = false;
-        renderSelected();
+
+        await Promise.all([
+            loadBranches(0),
+            loadEnvironments(id)
+        ]);
+        const operators = await loadOperators(id, state.environmentId);
+        renderTargetBranch();
+        renderOperators(operators);
+        renderDetail();
+        renderSourceChips();
+        renderLastSuccess();
         renderBranches();
+        renderEnvironments();
         updateButtons();
     }
 
     function renderDetail() {
-        const p = state.project;
-        if (!p) {
+        const project = state.project;
+        if (!project) {
             return;
         }
-        OB.el('pName').textContent = p.name;
-        const enabledBadge = p.enabled === false
-            ? '<span class="badge off">已禁用</span>'
-            : '<span class="badge ok">启用中</span>';
-        const busyBadge = p.busy ? '<span class="badge busy">忙碌</span>' : '';
-        OB.el('pStatusLine').innerHTML = enabledBadge + busyBadge
-            + ' <button id="copyPageUrl" class="btn">复制本页 URL</button>';
-        OB.el('copyPageUrl').addEventListener('click', function () {
-            OB.copyUrl('#/projects/' + p.id);
-        });
-        OB.el('pRepo').textContent = p.repoUrl;
-        OB.el('pRepoType').textContent = repoTypeLabel(p.repoType);
-        OB.el('pUpdated').textContent = OB.fmtTime(p.updatedAt);
-        OB.el('pAuthor').textContent = p.lastCommitAuthor || '-';
-        OB.el('pBase').textContent = p.baseBranch;
-        OB.el('pLock').innerHTML = p.busy
-            ? '<span class="badge busy">忙碌</span>'
-            : '<span class="badge ok">空闲</span>';
-        renderSelected();
-        updateButtons();
+        el('pjName').textContent = project.name;
+        el('pjStatusBadges').innerHTML = (project.enabled === false
+            ? OB.badge('DISABLED') : OB.badge('ENABLED'))
+            + (project.busy || state.busy ? OB.badge('BUSY') : '');
+        el('pjRepo').textContent = project.repoUrl || '-';
+        el('pjRepoType').textContent = repoTypeLabel(project.repoType);
+        el('pjBase').textContent = project.baseBranch || '-';
+        el('pjLock').innerHTML = (project.busy || state.busy)
+            ? '<span class="ob-badge busy">忙碌 · 任务 #' + esc(state.currentTaskId || '-') + '</span>'
+            : '<span class="ob-badge ok">空闲</span>';
+        el('pjUpdated').textContent = time(project.updatedAt || project.lastActivityAt);
+        el('pjAuthor').textContent = project.lastCommitAuthor || '-';
+        el('pjEnabled').innerHTML = project.enabled === false
+            ? OB.badge('DISABLED') : OB.badge('ENABLED');
+        el('pjToggle').textContent = project.enabled === false ? '启用' : '禁用';
+        renderBranchStatus();
     }
 
-    function repoTypeLabel(type) {
-        return { FILE_PATH: '文件路径', GIT_HTTP: 'Git HTTP（预留）', GIT_SSH: 'Git SSH（预留）' }[type] || type || '-';
+    /** 当前目标分支：按所选环境显示该环境最近一次任务的目标分支；无记录时显示基分支。 */
+    function renderTargetBranch() {
+        const branch = (state.lastTask && state.lastTask.autoBranch)
+            ? state.lastTask.autoBranch
+            : (state.project ? state.project.baseBranch : '');
+        el('pjAutoBranch').textContent = branch || '-';
+        renderBranchStatus();
     }
 
-    function renderSelected() {
-        const box = OB.el('selectedTags');
-        if (!state.selected.size) {
-            box.innerHTML = '<span class="hint">尚未选择来源分支</span>';
-        } else {
-            box.innerHTML = selectedArray().map(function (name) {
-                return '<span class="tag">' + OB.escapeHtml(name)
-                    + '<button data-remove="' + OB.escapeHtml(name) + '">×</button></span>';
-            }).join('');
-            Array.from(box.querySelectorAll('button[data-remove]')).forEach(function (btn) {
-                btn.addEventListener('click', function () {
-                    state.selected.delete(btn.getAttribute('data-remove'));
-                    renderSelected();
-                    renderBranches();
-                    updateButtons();
-                });
-            });
+    /** “当前目标分支”说明：最近一次任务的目标分支；无来源时为基分支，不代表一定是成功部署。 */
+    function renderBranchStatus() {
+        const box = el('pjAutoBranchStatus');
+        if (!box) {
+            return;
         }
-    }
-
-    function updateButtons() {
-        const projectDisabled = !state.project || state.project.enabled === false;
-        const selectedEnv = state.environments.find(function (e) {
-            return e.environmentId === state.environmentId;
-        });
-        const envSelectable = !!selectedEnv && selectedEnv.selectable;
-        const disabled = state.busy || projectDisabled || state.selected.size === 0
-            || !state.environmentId || !envSelectable;
-        OB.el('deployBtn').disabled = disabled;
-        let hint = '';
-        if (projectDisabled) {
-            hint = '项目已禁用，只能查看';
-        } else if (state.busy) {
-            hint = '项目存在运行中任务';
-        } else if (!state.environmentId) {
-            hint = '请选择部署环境';
-        } else if (!envSelectable) {
-            hint = '该环境没有启用的步骤，无法部署';
-        } else if (state.selected.size === 0) {
-            hint = '请至少选择一个来源分支';
+        const task = state.lastTask;
+        if (!task || !task.taskId) {
+            box.className = 'pj-branch-note';
+            box.textContent = state.project
+                ? '该环境暂无部署记录（默认基分支 ' + (state.project.baseBranch || 'master') + '）'
+                : '';
+            return;
         }
-        OB.el('deployHint').textContent = hint;
+        const status = String(task.status || '').toUpperCase();
+        const label = {
+            SUCCESS: '部署成功',
+            MERGED: '合并完成',
+            FAILED: '部署失败',
+            TIMEOUT: '部署超时',
+            CONFLICT: '合并冲突',
+            CANCELLED: '任务已取消',
+            INTERRUPTED: '任务已中断'
+        }[status] || ('任务结束：' + (status || '-'));
+        const ok = status === 'SUCCESS' || status === 'MERGED';
+        const sources = Array.isArray(task.sourceBranches) ? task.sourceBranches : [];
+        box.className = 'pj-branch-note ' + (ok ? 'ok' : 'bad');
+        box.textContent = '最近一次 #' + task.taskId + ' · ' + label
+            + (sources.length ? '' : ' · 基分支')
+            + (task.environmentName ? ' · ' + task.environmentName : '')
+            + '（' + time(task.finishedAt || task.createdAt) + '）'
+            + (ok ? '' : '；该分支是最近一次任务的目标分支，不代表已部署成功');
     }
 
-    async function loadAvailability() {
+    async function loadAvailability(id) {
         try {
-            const info = await OB.api('/api/projects/' + state.project.id + '/availability');
+            const info = await OB.api('/api/projects/' + id + '/availability');
             state.busy = !!info.busy;
-            OB.el('pLock').innerHTML = info.busy
-                ? '<span class="badge busy">忙碌 · 任务#' + OB.escapeHtml(info.taskId)
-                + ' · ' + OB.escapeHtml(OB.fmtTime(info.startedAt)) + '</span>'
-                : '<span class="badge ok">空闲</span>';
-            if (info.busy && info.taskId) {
+            // 同一任务已在轮询时不要重启，避免终态刷新遇到锁滞后造成回环
+            if (info.busy && info.taskId
+                && Number(info.taskId) !== Number(state.currentTaskId)) {
                 state.currentTaskId = info.taskId;
                 pollTask(info.taskId);
             }
+            renderDetail();
             updateButtons();
         } catch (e) {
-            // ignore
+            // 锁状态加载失败时保留当前视图
         }
     }
 
-    async function loadActualBranch() {
+    async function loadOperators(id, environmentId) {
         try {
-            const info = await OB.api('/api/projects/' + state.project.id + '/actual-branch');
-            OB.el('pAutoBranch').textContent = info.autoBranch || '-';
+            const query = environmentId == null
+                ? '' : '?environmentId=' + encodeURIComponent(environmentId);
+            return await OB.api('/api/projects/' + id + '/operators' + query);
         } catch (e) {
-            OB.el('pAutoBranch').textContent = '-';
+            return {};
         }
     }
 
-    async function loadOperators() {
+    function renderOperators(info) {
+        const people = ((info && info.recentSuccessPeople) || []).join('、') || '-';
+        el('pjLastSelector').textContent = '最后选入人：'
+            + ((info && info.lastSelector) || '系统');
+        el('pjRecentSuccess').textContent = '最近成功人：' + people;
+    }
+
+    /** 读取某环境的选入（无记录返回空数组），不写本地状态。 */
+    async function loadSelection(projectId, environmentId) {
         try {
-            const info = await OB.api('/api/projects/' + state.project.id + '/operators');
-            const people = (info.recentSuccessPeople || []).join('、') || '-';
-            OB.el('operatorsLine').textContent = '最后选入人：'
-                + (info.lastSelector || '系统') + ' · 最近构建成功：' + people;
+            return await OB.api('/api/projects/' + projectId
+                + '/selection?environmentId=' + encodeURIComponent(environmentId));
         } catch (e) {
-            OB.el('operatorsLine').textContent = '';
+            return { environmentId: environmentId, sourceBranches: [] };
         }
     }
 
-    async function fetchLastSelection() {
-        try {
-            const info = await OB.api('/api/projects/' + state.project.id + '/last-selection');
-            return info.sourceBranches || [];
-        } catch (e) {
-            return [];
+    function renderLastSuccess() {
+        const box = el('pjLastSuccessBox');
+        const chips = el('pjLastSuccessChips');
+        const info = state.lastSuccess;
+        const branches = (info && Array.isArray(info.sourceBranches)) ? info.sourceBranches : [];
+        if (!branches.length) {
+            if (box) { box.style.display = 'none'; }
+            chips.innerHTML = '';
+            return;
         }
+        chips.innerHTML = branches.map(function (name) {
+            return '<span class="pj-chip recent">' + esc(name) + '</span>';
+        }).join('');
+        if (box) { box.style.display = ''; }
+    }
+
+    /** 选入变更后 300ms 去抖写入后端；flush 返回可 await 的 Promise。 */
+    function scheduleSelectionSave() {
+        if (state.restoring || !state.project || state.environmentId == null) {
+            return;
+        }
+        state.pendingSelection = {
+            environmentId: state.environmentId,
+            sourceBranches: selectedArray()
+        };
+        clearTimeout(state.selectionTimer);
+        state.selectionTimer = setTimeout(function () {
+            flushSelection();
+        }, 300);
+    }
+
+    function flushSelection() {
+        clearTimeout(state.selectionTimer);
+        state.selectionTimer = null;
+        const body = state.pendingSelection;
+        state.pendingSelection = null;
+        if (!body || !state.project) {
+            return Promise.resolve();
+        }
+        return OB.api('/api/projects/' + state.project.id + '/selection', {
+            method: 'PUT',
+            body: JSON.stringify(body)
+        }).catch(function (e) {
+            OB.toast('选入保存失败：' + e.message, true);
+        });
+    }
+
+    function renderSourceChips() {
+        const box = el('pjSourceChips');
+        el('pjSourceCount').textContent = String(state.selected.size);
+        if (!state.selected.size) {
+            const base = state.project ? (state.project.baseBranch || 'master') : 'master';
+            box.innerHTML = '<span class="hint">'
+                + (state.restoring ? '加载中…' : '未选择来源分支（默认部署基分支 ' + esc(base) + '）')
+                + '</span>';
+            return;
+        }
+        box.innerHTML = selectedArray().map(function (name) {
+            return '<span class="pj-chip">' + esc(name)
+                + '<button type="button" data-remove="' + esc(name) + '" aria-label="移除">×</button></span>';
+        }).join('');
+        Array.prototype.forEach.call(box.querySelectorAll('button[data-remove]'), function (button) {
+            button.addEventListener('click', function () {
+                state.selected.delete(button.getAttribute('data-remove'));
+                renderSourceChips();
+                renderBranches();
+                updateButtons();
+                scheduleSelectionSave();
+            });
+        });
     }
 
     async function loadBranches(page) {
-        try {
-            const result = await OB.api('/api/projects/' + state.project.id
-                + '/branches?page=' + page + '&size=' + state.size);
-            state.branches = result.items;
-            state.total = result.total;
-            state.page = result.page;
-            renderBranches();
-        } catch (e) {
-            OB.el('branchBody').innerHTML = '<tr><td colspan="4" class="error">'
-                + OB.escapeHtml(e.message) + '</td></tr>';
+        if (!state.project) {
+            return;
         }
+        try {
+            const data = await OB.api('/api/projects/' + state.project.id
+                + '/branches?page=' + page + '&size=' + PAGE_SIZE);
+            state.branches = data.items || [];
+            state.branchTotal = data.total || 0;
+            state.branchPage = data.page || 0;
+        } catch (e) {
+            state.branches = [];
+        }
+        renderBranches();
     }
 
     function renderBranches() {
-        const body = OB.el('branchBody');
+        const body = el('pjBranchBody');
         if (!state.branches.length) {
             body.innerHTML = '<tr><td colspan="4" class="hint">无分支</td></tr>';
-        } else {
-            const projectDisabled = !state.project || state.project.enabled === false;
-            body.innerHTML = state.branches.map(function (b) {
-                const chosen = state.selected.has(b.name);
-                let action;
-                if (state.restoring) {
-                    action = '<button disabled>加载中</button>';
-                } else if (chosen) {
-                    action = '<button disabled>已选入</button>';
-                } else {
-                    const overLimit = state.selected.size >= 20;
-                    const disabled = projectDisabled || overLimit;
-                    action = '<button data-branch="' + OB.escapeHtml(b.name) + '"'
-                        + (disabled ? ' disabled' : '') + '>选入</button>';
-                }
-                return '<tr><td class="mono">' + OB.escapeHtml(b.name) + '</td>'
-                    + '<td>' + OB.escapeHtml(OB.fmtTime(b.commitTime)) + '</td>'
-                    + '<td>' + OB.escapeHtml(b.author) + '</td>'
-                    + '<td>' + action + '</td></tr>';
-            }).join('');
-            Array.from(body.querySelectorAll('button[data-branch]')).forEach(function (btn) {
-                btn.addEventListener('click', function () {
-                    state.selected.add(btn.getAttribute('data-branch'));
-                    renderSelected();
-                    renderBranches();
-                    updateButtons();
-                });
-            });
+            el('pjBranchPager').innerHTML = '';
+            return;
         }
-        const from = state.total === 0 ? 0 : state.page * state.size + 1;
-        const to = Math.min((state.page + 1) * state.size, state.total);
-        OB.el('pageInfo').textContent = from + '-' + to + ' / ' + state.total;
-        OB.el('prevPage').disabled = state.page <= 0;
-        OB.el('nextPage').disabled = (state.page + 1) * state.size >= state.total;
+        const projectDisabled = !state.project || state.project.enabled === false;
+        body.innerHTML = state.branches.map(function (branch) {
+            const chosen = state.selected.has(branch.name);
+            let action;
+            if (state.restoring) {
+                action = '<button type="button" disabled>加载中</button>';
+            } else if (chosen) {
+                action = '<button type="button" disabled>已选入</button>';
+            } else {
+                const overLimit = state.selected.size >= 20;
+                const disabled = projectDisabled || state.busy || overLimit;
+                action = '<button type="button" data-branch="' + esc(branch.name) + '"'
+                    + (disabled ? ' disabled' : '') + '>选入</button>';
+            }
+            return '<tr><td class="mono">' + esc(branch.name) + '</td>'
+                + '<td>' + esc(time(branch.commitTime)) + '</td>'
+                + '<td>' + esc(branch.author || '-') + '</td>'
+                + '<td>' + action + '</td></tr>';
+        }).join('');
+        Array.prototype.forEach.call(body.querySelectorAll('button[data-branch]'), function (button) {
+            button.addEventListener('click', function () {
+                state.selected.add(button.getAttribute('data-branch'));
+                renderSourceChips();
+                renderBranches();
+                updateButtons();
+                scheduleSelectionSave();
+            });
+        });
+        OB.pager(el('pjBranchPager'), {
+            page: state.branchPage + 1,
+            total: state.branchTotal,
+            size: PAGE_SIZE,
+            onChange: function (next) {
+                loadBranches(next - 1);
+            }
+        });
     }
 
-    async function loadEnvironments() {
+    async function loadEnvironments(id) {
         try {
-            state.environments = await OB.api('/api/projects/' + state.project.id + '/deploy-environments');
+            state.environments = await OB.api('/api/projects/' + id + '/deploy-environments');
         } catch (e) {
             state.environments = [];
         }
         if (state.environmentId) {
-            const selected = state.environments.find(function (e) {
-                return e.environmentId === state.environmentId;
+            const current = state.environments.find(function (item) {
+                return item.environmentId === state.environmentId;
             });
-            if (!selected || !selected.selectable) {
+            if (!current || !current.selectable) {
                 state.environmentId = null;
             }
         }
@@ -355,30 +588,74 @@
     }
 
     function renderEnvironments() {
-        const box = OB.el('envChips');
+        const box = el('pjEnvChips');
         if (!state.environments.length) {
             box.innerHTML = '<span class="hint">该项目尚未配置任何环境步骤</span>';
+            updateButtons();
             return;
         }
         box.innerHTML = state.environments.map(function (env) {
             const active = state.environmentId === env.environmentId;
             const disabled = !env.selectable;
-            const noStep = env.stepCount === 0 ? '（无启用步骤）' : '';
-            const label = env.name + noStep + (active ? ' (当前选中)' : '');
-            return '<button class="env-chip' + (active ? ' active' : '')
+            return '<button type="button" class="pj-chip env' + (active ? ' active' : '')
                 + (disabled ? ' disabled' : '') + '" data-env="' + env.environmentId + '"'
-                + (disabled ? ' disabled' : '') + '>'
-                + OB.escapeHtml(label)
-                + '<span class="env-key">' + OB.escapeHtml(env.envKey || '') + '</span></button>';
+                + (disabled ? ' disabled' : '') + '>' + esc(env.name)
+                + (env.stepCount === 0 ? '（无启用步骤）' : '') + '</button>';
         }).join('');
-        Array.from(box.querySelectorAll('button[data-env]')).forEach(function (btn) {
-            btn.addEventListener('click', function () {
-                if (btn.disabled) {
+        Array.prototype.forEach.call(box.querySelectorAll('button[data-env]'), function (button) {
+            button.addEventListener('click', async function () {
+                if (button.disabled || state.envSwitching || !state.project) {
                     return;
                 }
-                state.environmentId = Number(btn.getAttribute('data-env'));
-                renderEnvironments();
-                updateButtons();
+                const target = Number(button.getAttribute('data-env'));
+                if (target === state.environmentId) {
+                    return;
+                }
+                state.envSwitching = true;
+                try {
+                    // 先把旧环境待保存的选入落库，再切换指针
+                    await flushSelection();
+                    await OB.api('/api/projects/' + state.project.id + '/current-environment', {
+                        method: 'PUT',
+                        body: JSON.stringify({ environmentId: target })
+                    });
+                    state.environmentId = target;
+                    state.restoring = true;
+                    // 先清掉上一环境选入，避免 active 已切换但 chips 仍显示旧环境
+                    state.selected.clear();
+                    renderSourceChips();
+                    renderEnvironments();
+                    updateButtons();
+
+                    // 切换环境：加载该环境自己的选入与最近成功，不继承上一环境选入
+                    const selection = await loadSelection(state.project.id, target);
+                    state.selected.clear();
+                    (selection.sourceBranches || []).forEach(function (name) {
+                        if (name) {
+                            state.selected.add(name);
+                        }
+                    });
+                    // 当前环境已切换：按目标环境显式重取最近成功与最近一次任务（目标分支按环境显示）
+                    const context = await OB.api('/api/projects/' + state.project.id
+                        + '/deployment-context?environmentId=' + encodeURIComponent(target));
+                    state.lastSuccess = context.lastSuccess || null;
+                    state.lastTask = context.lastTask || null;
+                    renderOperators(await loadOperators(state.project.id, target));
+                    state.restoring = false;
+                    renderSourceChips();
+                    renderTargetBranch();
+                    renderLastSuccess();
+                    renderBranches();
+                    updateButtons();
+                } catch (e) {
+                    OB.toast('切换环境失败：' + e.message, true);
+                    state.restoring = false;
+                    renderSourceChips();
+                    renderBranches();
+                    updateButtons();
+                } finally {
+                    state.envSwitching = false;
+                }
             });
         });
         if (!state.environmentId) {
@@ -388,15 +665,48 @@
             if (first) {
                 state.environmentId = first.environmentId;
                 renderEnvironments();
-                updateButtons();
             }
         }
     }
 
+    function updateButtons() {
+        const project = state.project;
+        const disabledProject = !project || project.enabled === false;
+        const selectedEnv = state.environments.find(function (env) {
+            return env.environmentId === state.environmentId;
+        });
+        const envOk = !!selectedEnv && selectedEnv.selectable;
+        el('pjDeploy').disabled = !!(state.busy || disabledProject
+            || !state.environmentId || !envOk);
+        el('pjDelete').disabled = !!state.busy || !project;
+        el('pjToggle').disabled = !!state.busy || !project;
+        el('pjSteps').disabled = !project;
+        el('pjViewLogs').disabled = !project;
+
+        let hint = '';
+        if (disabledProject) {
+            hint = '项目已禁用，只能查看';
+        } else if (state.busy) {
+            hint = '项目存在运行中任务';
+        } else if (!state.environmentId) {
+            hint = '请选择部署环境';
+        } else if (!envOk) {
+            hint = '该环境没有启用的步骤，无法部署';
+        } else if (!state.selected.size) {
+            hint = '未选择来源分支：将直接部署基分支 ' + ((project && project.baseBranch) || 'master');
+        }
+        el('pjDeployHint').textContent = hint;
+    }
+
+    // ------------------------------------------------------ 部署 / 进度
+
     async function submitTask() {
-        if (!state.project || state.selected.size === 0 || !state.environmentId) {
+        // 来源为空是合法输入：直接部署基分支（master）
+        if (!state.project || !state.environmentId) {
             return;
         }
+        // 部署前强制落库去抖中的选入；触发体仍以当前 selected 为准
+        await flushSelection();
         const body = {
             projectId: state.project.id,
             environmentId: state.environmentId,
@@ -406,15 +716,19 @@
             const task = await OB.api('/api/trigger-tasks', { method: 'POST', body: JSON.stringify(body) });
             state.busy = true;
             state.currentTaskId = task.id;
+            clearConflict();
             updateButtons();
             openProgress();
             pollTask(task.id);
         } catch (e) {
-            if (e.code === 'PROJECT_BUSY' || (e.data && e.data.taskId)) {
+            if (e.code === 4001 || (e.data && e.data.taskId)) {
                 const data = e.data || {};
-                OB.toast('项目忙碌：任务#' + data.taskId, true);
+                OB.toast('项目忙碌：任务 #' + (data.taskId || '-'), true);
                 if (data.taskId) {
+                    state.busy = true;
                     state.currentTaskId = data.taskId;
+                    clearConflict();
+                    updateButtons();
                     openProgress();
                     pollTask(data.taskId);
                 }
@@ -424,48 +738,10 @@
         }
     }
 
+    /** 新任务：只重置内联进度卡，不再创建进度弹窗。 */
     function openProgress() {
-        if (state.progress) {
-            state.progress.close();
-        }
-        state.progress = OB.progress();
-        state.progress.update(0, 1, '自动合并');
-    }
-
-    function closeProgress() {
-        if (state.progress) {
-            state.progress.close();
-            state.progress = null;
-        }
-    }
-
-    function pollTask(taskId) {
-        if (state.pollTimer) {
-            clearTimeout(state.pollTimer);
-        }
-        async function tick() {
-            try {
-                const detail = await OB.api('/api/tasks/' + taskId);
-                const task = detail.task;
-                renderTaskResult(task, detail.steps || []);
-                updateProgress(task, detail.steps || []);
-                renderConflict(task);
-                if (terminal.indexOf(task.status) >= 0) {
-                    state.busy = false;
-                    closeProgress();
-                    updateButtons();
-                    await Promise.all([
-                        loadAvailability(), loadActualBranch(), loadBranches(state.page),
-                        loadProjects(), loadOperators()
-                    ]);
-                    return;
-                }
-            } catch (e) {
-                // ignore
-            }
-            state.pollTimer = setTimeout(tick, 1500);
-        }
-        tick();
+        state.progressInfo = { done: 0, total: 1, label: '自动合并', taskId: state.currentTaskId };
+        renderProgress();
     }
 
     function mergeDone(task) {
@@ -482,6 +758,7 @@
         return task.failedStage !== 'MERGE';
     }
 
+    /** 进度标签：合并 / 推送 / 准备 / 当前步骤 / 完成。 */
     function progressLabel(task, steps) {
         if (!task) {
             return '准备中…';
@@ -495,15 +772,14 @@
         if (task.status === 'PREPARING') {
             return '准备工作空间';
         }
-        if (task.status === 'EXECUTING' || task.status === 'FAILED' || task.status === 'TIMEOUT'
-            || task.status === 'CANCELLED') {
-            const running = steps.find(function (s) {
-                return s.status === 'RUNNING';
+        if (['EXECUTING', 'FAILED', 'TIMEOUT', 'CANCELLED', 'INTERRUPTED'].indexOf(task.status) >= 0) {
+            const running = steps.find(function (step) {
+                return step.status === 'RUNNING';
             });
             const failed = task.failedStepIndex === null || task.failedStepIndex === undefined
                 ? null
-                : steps.find(function (s) {
-                    return s.stepIndex === task.failedStepIndex;
+                : steps.find(function (step) {
+                    return step.stepIndex === task.failedStepIndex;
                 });
             const current = running || failed;
             if (current) {
@@ -517,137 +793,810 @@
         return '任务结束';
     }
 
+    /** 终态结果文案：保留在进度卡上，不再关闭弹窗。 */
+    function terminalLabel(task) {
+        return {
+            SUCCESS: '部署成功',
+            MERGED: '合并完成',
+            FAILED: '部署失败',
+            TIMEOUT: '部署超时',
+            CONFLICT: '合并冲突',
+            CANCELLED: '任务已取消',
+            INTERRUPTED: '任务已中断'
+        }[task.status] || ('任务结束：' + task.status);
+    }
+
     function updateProgress(task, steps) {
-        if (!state.progress) {
-            return;
-        }
         const total = (task.stepTotal || 0) + 1;
-        const completed = steps.filter(function (s) {
-            return s.status === 'SUCCESS';
+        const completed = steps.filter(function (step) {
+            return step.status === 'SUCCESS';
         }).length;
         const done = (mergeDone(task) ? 1 : 0) + completed;
-        state.progress.update(Math.min(done, total), total, progressLabel(task, steps));
+        const terminal = TERMINAL.indexOf(task.status) >= 0;
+        const label = terminal ? terminalLabel(task) : progressLabel(task, steps);
+        state.progressInfo = {
+            done: Math.min(done, total), total: total, label: label,
+            taskId: task.id, terminal: terminal
+        };
+        renderProgress();
     }
 
-    function durationText(start, end) {
-        if (!start || !end) {
-            return '-';
-        }
-        const seconds = Math.max(0, (new Date(end).getTime() - new Date(start).getTime()) / 1000);
-        return seconds.toFixed(1) + ' 秒';
-    }
-
-    function renderTaskResult(task, steps) {
-        const box = OB.el('taskStatus');
-        box.style.display = '';
-        const mergeStatus = mergeDone(task) ? 'SUCCESS'
-            : (task.status === 'CONFLICT' ? 'CONFLICT' : (task.failedStage === 'MERGE' ? (task.status || 'FAILED') : 'RUNNING'));
-        const rows = [];
-        rows.push('<tr><td>0</td><td>自动合并</td><td>MERGE</td>'
-            + '<td><span class="badge">' + OB.escapeHtml(mergeStatus) + '</span></td>'
-            + '<td>' + durationText(task.startedAt, task.mergeFinishedAt || task.finishedAt) + '</td>'
-            + '<td><button data-log="merge">日志</button></td></tr>');
-        steps.forEach(function (s) {
-            rows.push('<tr><td>' + s.stepIndex + '</td>'
-                + '<td>' + OB.escapeHtml(s.name || '') + '</td>'
-                + '<td>' + OB.escapeHtml(s.stepType || '') + '</td>'
-                + '<td><span class="badge">' + OB.escapeHtml(s.status || '') + '</span></td>'
-                + '<td>' + durationText(s.startedAt, s.finishedAt) + '</td>'
-                + '<td><button data-log="' + s.stepIndex + '">日志</button></td></tr>');
-        });
-        box.innerHTML = '<div>任务 #' + OB.escapeHtml(task.id) + ' · ' + OB.escapeHtml(task.taskType)
-            + ' · 状态 <span class="badge" id="taskStatusBadge">'
-            + OB.escapeHtml(task.status) + '</span></div>'
-            + '<div class="hint">目标分支：' + OB.escapeHtml(task.autoBranch || '-')
-            + ' · 操作人：' + OB.escapeHtml(task.createdByName || '系统') + '</div>'
-            + (task.errorMsg ? '<div class="error mono">' + OB.escapeHtml(task.errorMsg) + '</div>' : '')
-            + '<table><thead><tr><th>#</th><th>步骤</th><th>类型</th><th>状态</th><th>耗时</th><th>日志</th></tr></thead>'
-            + '<tbody>' + rows.join('') + '</tbody></table>';
-        Array.from(box.querySelectorAll('button[data-log]')).forEach(function (btn) {
-            btn.addEventListener('click', function () {
-                const value = btn.getAttribute('data-log');
-                const stepIndex = value === 'merge' ? null : Number(value);
-                openStepLogs(task.id, stepIndex, value === 'merge' ? '自动合并日志' : ('步骤 ' + value + ' 日志'));
-            });
-        });
-    }
-
-    async function openStepLogs(taskId, stepIndex, title) {
-        try {
-            let url = '/api/tasks/' + taskId + '/logs?limit=3000';
-            if (stepIndex !== null && stepIndex !== undefined) {
-                url += '&stepIndex=' + stepIndex;
-            }
-            const logs = await OB.api(url);
-            const lines = logs.map(function (l) {
-                return '[' + OB.fmtTime(l.createdAt) + '][' + (l.step || '') + '][' + (l.level || '') + '] '
-                    + (l.content || '');
-            });
-            OB.openLogModal(title + ' · 任务 #' + taskId, lines.length ? lines : ['（暂无日志）']);
-        } catch (e) {
-            OB.toast(e.message, true);
-        }
-    }
-
-    function renderConflict(task) {
-        const box = OB.el('conflictBox');
-        if (task.status !== 'CONFLICT') {
-            box.innerHTML = '';
+    function renderProgress() {
+        const card = el('pjProgressCard');
+        const info = state.progressInfo;
+        if (!info || !state.currentTaskId) {
+            card.style.display = 'none';
             return;
         }
-        const branch = task.autoBranch || '<auto_branch>';
-        box.innerHTML = '<div class="status-box">'
-            + '<div class="error">合并冲突：' + OB.escapeHtml(task.errorMsg || '') + '</div>'
-            + '<div class="hint">处理命令（在本地仓库执行，解决后回到本页重新部署）：</div>'
-            + '<pre class="log">git fetch origin\n'
-            + 'git checkout -B ' + OB.escapeHtml(branch) + ' origin/' + OB.escapeHtml(branch) + '\n'
-            + '# 手动解决冲突后\ngit add .\ngit commit -m "resolve conflict"\n'
-            + 'git push origin ' + OB.escapeHtml(branch) + '</pre>'
-            + '<button id="retryMerge">重试合并</button></div>';
-        const btn = OB.el('retryMerge');
-        if (btn) {
-            btn.addEventListener('click', function () {
-                retryMerge();
-            });
+        card.style.display = '';
+        el('pjProgressText').textContent = (info.terminal ? '结果 ' : '部署中 ')
+            + info.done + '/' + info.total + ' · ' + info.label;
+        const percent = info.total > 0 ? Math.round(info.done * 100 / info.total) : 0;
+        el('pjProgressBar').style.width = Math.max(0, Math.min(100, percent)) + '%';
+    }
+
+    function isConflict(task) {
+        return !!task && (task.status === 'CONFLICT' || task.failedStage === 'MERGE');
+    }
+
+    function sourceBranchesText(task) {
+        const sources = task && task.sourceBranches;
+        if (Array.isArray(sources)) {
+            return sources.join(', ');
+        }
+        if (typeof sources === 'string' && sources.trim()) {
+            return sources;
+        }
+        return '-';
+    }
+
+    function clearConflict() {
+        const box = el('pjConflictBox');
+        if (box) {
+            box.innerHTML = '';
+            box.style.display = 'none';
         }
     }
 
-    async function retryMerge() {
+    /** 冲突/失败内联提示：展示任务、目标分支、来源、处理步骤与 details 命令，不弹窗、不清空选入。 */
+    function renderTaskNotice(task) {
+        if (!task) {
+            return;
+        }
+        const box = el('pjConflictBox');
+        const head = '<div class="pj-conflict-meta"><span><b>目标分支：</b>'
+            + esc(task.autoBranch || '-') + '</span>'
+            + '<span><b>来源分支：</b>' + esc(sourceBranchesText(task)) + '</span></div>';
+        if (isConflict(task)) {
+            const commands = [
+                'git fetch origin',
+                'git checkout -B <目标分支> origin/<目标分支>',
+                'git merge origin/<来源分支>',
+                '# 手动解决冲突后',
+                'git add .',
+                'git commit -m "resolve conflict"',
+                'git push origin <目标分支>'
+            ].join('\n');
+            box.innerHTML = '<div class="pj-conflict-title">合并冲突 · 任务 #' + esc(task.id) + '</div>'
+                + head
+                + '<div><b>处理步骤</b></div>'
+                + '<ol class="pj-conflict-steps">'
+                + '<li>安全中止：未推送任何变更，避免覆盖目标分支。</li>'
+                + '<li>按下方命令在本地合并并解决冲突后提交。</li>'
+                + '<li>重新点击「部署 / 触发」重试，已选来源分支保持不变。</li>'
+                + '</ol>'
+                + '<div class="pj-conflict-warn">禁止 force push；若遇 denyCurrentBranch，'
+                + '请在源仓库切换分支或调整 receive.denyCurrentBranch。</div>'
+                + '<details><summary>处理命令</summary><pre>' + esc(commands) + '</pre></details>';
+            box.style.display = '';
+            return;
+        }
+        if (['FAILED', 'TIMEOUT', 'CANCELLED', 'INTERRUPTED'].indexOf(task.status) >= 0) {
+            box.innerHTML = '<div class="pj-conflict-title">'
+                + esc(terminalLabel(task)) + ' · 任务 #' + esc(task.id) + '</div>'
+                + head
+                + '<div>请查看部署日志定位失败步骤；已选来源分支保持不变，可修正后重试。</div>';
+            box.style.display = '';
+            return;
+        }
+        clearConflict();
+    }
+
+    function pollTask(taskId) {
+        stopPoll();
+        async function tick() {
+            try {
+                const detail = await OB.api('/api/tasks/' + taskId);
+                const task = detail.task;
+                const steps = detail.steps || [];
+                updateProgress(task, steps);
+                renderTaskNotice(task);
+                renderDetail();
+                if (TERMINAL.indexOf(task.status) >= 0) {
+                    state.busy = false;
+                    if (state.project) {
+                        state.project.busy = false;
+                    }
+                    OB.toast('任务结束：' + (task.status === 'SUCCESS' ? '部署成功' : task.status),
+                        task.status !== 'SUCCESS');
+                    updateButtons();
+                    renderDetail();
+                    // 终态刷新项目信息（当前目标分支/锁/时间）、部署上下文与最近成功
+                    await refreshProjectInfo();
+                    loadProjects();
+                    return;
+                }
+            } catch (e) {
+                // 轮询期间网络错误不打断，下轮重试
+            }
+            state.pollTimer = setTimeout(tick, 1500);
+        }
+        tick();
+    }
+
+    /** 任务结束后刷新项目信息，避免“当前目标分支 / 项目锁 / 最后更新”停留在旧值。 */
+    async function refreshProjectInfo() {
         if (!state.project) {
             return;
         }
+        const id = state.project.id;
         try {
-            const task = await OB.api('/api/merge-tasks', {
+            state.project = await OB.api('/api/projects/' + id);
+        } catch (e) {
+            return;
+        }
+        await loadAvailability(id);
+        try {
+            // 显式带 environmentId，避免服务端指针分叉时取到别环境的目标分支
+            const contextUrl = '/api/projects/' + id + '/deployment-context'
+                + (state.environmentId != null
+                    ? '?environmentId=' + encodeURIComponent(state.environmentId) : '');
+            const context = await OB.api(contextUrl);
+            state.lastTask = context.lastTask || null;
+            state.lastSuccess = context.lastSuccess || null;
+        } catch (e) {
+            // 上下文失败时保留现有信息
+        }
+        renderTargetBranch();
+        renderProjectList();
+        renderDetail();
+        renderEnvironments();
+        renderLastSuccess();
+        updateButtons();
+    }
+
+    // -------------------------------------------------------- 新建 / 编辑
+
+    async function initForm(mode, id) {
+        state.formMode = mode;
+        state.formId = id || null;
+        el('pjFormTitle').textContent = mode === 'new' ? '新建项目' : '编辑项目';
+        el('pjFormBreadcrumb').textContent = mode === 'new' ? '项目 / 新建项目' : '项目 / 编辑项目';
+        el('pjValidateMsg').textContent = '';
+
+        try {
+            const credentials = await OB.api('/api/credentials');
+            el('pjFCredential').innerHTML = '<option value="">（不使用凭证）</option>'
+                + (credentials || []).map(function (credential) {
+                    return '<option value="' + credential.id + '">' + esc(credential.name) + '</option>';
+                }).join('');
+        } catch (e) {
+            el('pjFCredential').innerHTML = '<option value="">（凭证加载失败）</option>';
+        }
+
+        if (mode === 'edit') {
+            try {
+                const project = await OB.api('/api/projects/' + id);
+                el('pjFName').value = project.name || '';
+                el('pjFRepo').value = project.repoUrl || '';
+                el('pjFRepoType').value = project.repoType || 'FILE_PATH';
+                el('pjFBase').value = project.baseBranch || 'master';
+                el('pjFCredential').value = project.credentialId == null
+                    ? '' : String(project.credentialId);
+                state.formBusy = !!project.busy;
+                state.formEnabled = project.enabled !== false;
+            } catch (e) {
+                OB.toast(e.message, true);
+                nav('projects', false);
+                return;
+            }
+        } else {
+            el('pjFName').value = '';
+            el('pjFRepo').value = '';
+            el('pjFRepoType').value = 'FILE_PATH';
+            el('pjFBase').value = 'master';
+            el('pjFCredential').value = '';
+            state.formBusy = false;
+            state.formEnabled = true;
+        }
+        applyFormState();
+    }
+
+    function applyFormState() {
+        const lockTarget = state.formBusy || !state.formEnabled;
+        ['pjFRepo', 'pjFBase', 'pjFCredential'].forEach(function (id) {
+            el(id).disabled = !!lockTarget;
+        });
+        el('pjFName').disabled = !state.formEnabled;
+        el('pjFRepoType').disabled = !state.formEnabled;
+        el('pjValidate').disabled = !state.formEnabled || state.formBusy;
+        el('pjFormSubmit').disabled = !state.formEnabled;
+        if (!state.formEnabled) {
+            el('pjValidateMsg').textContent = '项目已禁用，只能查看';
+        } else if (state.formBusy) {
+            el('pjValidateMsg').textContent = '项目忙碌：仓库地址 / 基准分支 / 凭证不可修改';
+        }
+    }
+
+    async function validateRepo() {
+        try {
+            const info = await OB.api('/api/projects/validate', {
                 method: 'POST',
-                body: JSON.stringify({ projectId: state.project.id, sourceBranches: selectedArray() })
+                body: JSON.stringify({ repoUrl: el('pjFRepo').value.trim() })
             });
-            state.busy = true;
-            state.currentTaskId = task.id;
-            updateButtons();
-            openProgress();
-            pollTask(task.id);
+            el('pjValidateMsg').textContent = info.message || '仓库连接成功';
+        } catch (e) {
+            el('pjValidateMsg').textContent = e.message;
+        }
+    }
+
+    async function submitForm() {
+        if (!state.formEnabled) {
+            return;
+        }
+        const name = el('pjFName').value.trim();
+        const repoUrl = el('pjFRepo').value.trim();
+        if (!name || !repoUrl) {
+            OB.toast('名称与仓库地址不能为空', true);
+            return;
+        }
+        const credential = el('pjFCredential').value;
+        const body = {
+            name: name,
+            repoUrl: repoUrl,
+            repoType: el('pjFRepoType').value,
+            credentialId: credential ? Number(credential) : null,
+            baseBranch: el('pjFBase').value.trim() || 'master'
+        };
+        try {
+            const saved = state.formMode === 'new'
+                ? await OB.api('/api/projects', { method: 'POST', body: JSON.stringify(body) })
+                : await OB.api('/api/projects/' + state.formId, { method: 'PUT', body: JSON.stringify(body) });
+            OB.toast(state.formMode === 'new' ? '项目已创建' : '项目已保存');
+            nav('projects/' + saved.id, false);
         } catch (e) {
             OB.toast(e.message, true);
         }
     }
 
+    // ------------------------------------------------------------ 回收站
+
+    async function loadRecycle() {
+        try {
+            state.recycle = await OB.api('/api/projects/recycle') || [];
+        } catch (e) {
+            state.recycle = [];
+            OB.toast(e.message, true);
+        }
+        renderRecycle(0);
+    }
+
+    function renderRecycle(page) {
+        const body = el('pjRecycleBody');
+        const items = state.recycle;
+        if (!items.length) {
+            body.innerHTML = '<tr><td colspan="4" class="hint">回收站为空</td></tr>';
+            el('pjRecyclePager').innerHTML = '';
+            return;
+        }
+        const from = page * PAGE_SIZE;
+        const rows = items.slice(from, from + PAGE_SIZE).map(function (project) {
+            const expiry = time(plusDaysIso(project.deletedAt, RETENTION_DAYS));
+            return '<tr><td>' + esc(project.name) + '</td>'
+                + '<td>' + esc(time(project.deletedAt)) + '</td>'
+                + '<td>' + esc(expiry) + '</td>'
+                + '<td><button type="button" data-restore="' + project.id + '">恢复</button> '
+                + '<button type="button" data-purge="' + project.id + '">彻底删除</button></td></tr>';
+        }).join('');
+        body.innerHTML = rows;
+        Array.prototype.forEach.call(body.querySelectorAll('button[data-restore]'), function (button) {
+            button.addEventListener('click', function () {
+                restoreProject(Number(button.getAttribute('data-restore')));
+            });
+        });
+        Array.prototype.forEach.call(body.querySelectorAll('button[data-purge]'), function (button) {
+            button.addEventListener('click', function () {
+                purgeProject(Number(button.getAttribute('data-purge')));
+            });
+        });
+        OB.pager(el('pjRecyclePager'), {
+            page: page + 1,
+            total: items.length,
+            size: PAGE_SIZE,
+            onChange: renderRecyclePage
+        });
+    }
+
+    function renderRecyclePage(page) {
+        renderRecycle(page - 1);
+    }
+
+    async function restoreProject(id) {
+        if (!await OB.confirm('恢复该项目及其步骤配置？如同环境已存在活跃配置将恢复失败。', '恢复项目')) {
+            return;
+        }
+        try {
+            await OB.api('/api/projects/' + id + '/restore', { method: 'POST' });
+            OB.toast('项目已恢复');
+            loadRecycle();
+        } catch (e) {
+            OB.toast(e.message, true);
+        }
+    }
+
+    async function purgeProject(id) {
+        if (!await OB.confirm('彻底删除后不可恢复（历史任务与日志保留用于审计），确认继续？', '彻底删除')) {
+            return;
+        }
+        try {
+            await OB.api('/api/projects/' + id + '/purge', { method: 'DELETE' });
+            OB.toast('项目已彻底删除');
+            loadRecycle();
+        } catch (e) {
+            OB.toast(e.message, true);
+        }
+    }
+
+    // ------------------------------------------------------ 部署日志列表
+
+    async function loadLogsList(projectId) {
+        state.logsProjectId = projectId;
+        try {
+            const project = await OB.api('/api/projects/' + projectId);
+            el('pjLogsBreadcrumb').textContent = '项目 / ' + project.name + ' / 部署日志';
+            el('pjLogsTitle').textContent = '部署日志（最近 10 次） · ' + project.name;
+        } catch (e) {
+            el('pjLogsBreadcrumb').textContent = '项目 / 部署日志';
+        }
+        try {
+            const data = await OB.api('/api/tasks?projectId=' + projectId + '&page=0&size=10');
+            const items = data.items || [];
+            if (!items.length) {
+                el('pjLogListBody').innerHTML = '<tr><td colspan="7" class="hint">暂无部署记录</td></tr>';
+                return;
+            }
+            el('pjLogListBody').innerHTML = items.map(function (task) {
+                return '<tr><td>#' + esc(task.id) + '</td>'
+                    + '<td>' + esc(time(task.createdAt || task.startedAt)) + '</td>'
+                    + '<td>' + esc(task.environmentName || '—') + '</td>'
+                    + '<td>' + esc(task.createdByName || '—') + '</td>'
+                    + '<td>' + OB.badge(resultGroup(task.status)) + '</td>'
+                    + '<td>' + esc(duration(task.startedAt, task.finishedAt)) + '</td>'
+                    + '<td><button type="button" data-task="' + task.id + '">详情</button></td></tr>';
+            }).join('');
+            Array.prototype.forEach.call(el('pjLogListBody').querySelectorAll('button[data-task]'),
+                function (button) {
+                    button.addEventListener('click', function () {
+                        nav('logs/' + button.getAttribute('data-task'));
+                    });
+                });
+        } catch (e) {
+            el('pjLogListBody').innerHTML = '<tr><td colspan="7" class="error">'
+                + esc(e.message) + '</td></tr>';
+        }
+    }
+
+    // ------------------------------------------------------ 部署日志详情
+
+    async function loadLogDetail(taskId, stepIndex, fromTask) {
+        state.logFromTask = !!fromTask;
+        el('pjLogBack').textContent = state.logFromTask ? '返回任务' : '返回列表';
+        try {
+            const detail = await OB.api('/api/tasks/' + taskId);
+            state.logTask = detail.task || {};
+            state.logSteps = detail.steps || [];
+        } catch (e) {
+            OB.toast(e.message, true);
+            return;
+        }
+        const task = state.logTask;
+        let projectName = String(task.projectId || '');
+        try {
+            const project = await OB.api('/api/projects/' + task.projectId);
+            projectName = project.name;
+        } catch (e) {
+            // 项目可能已进回收站，保留 ID 展示
+        }
+        el('pjLogDetailBreadcrumb').textContent = '项目 / ' + projectName + ' / 部署日志 / #' + task.id;
+        el('pjLogDetailTitle').textContent = '部署日志详情 #' + task.id;
+        el('pjLogDetailBadge').innerHTML = OB.badge(resultGroup(task.status));
+        el('pjLogSummary').innerHTML = '<div class="pj-summary-row">'
+            + '<span><b>项目：</b>' + esc(projectName) + '</span>'
+            + '<span><b>环境：</b>' + esc(task.environmentName || '—') + '</span>'
+            + '<span><b>触发人：</b>' + esc(task.createdByName || '—') + '</span>'
+            + '<span><b>开始：</b>' + esc(time(task.startedAt || task.createdAt)) + '</span>'
+            + '<span><b>耗时：</b>' + esc(duration(task.startedAt, task.finishedAt)) + '</span>'
+            + '<span><b>目标分支：</b>' + esc(task.autoBranch || '—') + '</span>'
+            + '<span><b>来源数：</b>' + esc(sourceCount(task)) + '</span>'
+            + '</div>';
+        renderStages();
+        state.logStepFilter = null;
+        state.logSession = { afterId: null, lines: [] };
+        await loadLogLines(task.id, null, true);
+        if (stepIndex !== null && stepIndex !== undefined) {
+            const exists = state.logSteps.some(function (step) {
+                return Number(step.stepIndex) === stepIndex;
+            });
+            if (exists) {
+                state.logStepFilter = 'step-' + stepIndex;
+                renderStages();
+                await loadLogLines(task.id, stepIndex, true);
+            }
+        }
+    }
+
+    function sourceCount(task) {
+        const sources = task.sourceBranches;
+        if (Array.isArray(sources)) {
+            return sources.length;
+        }
+        if (typeof sources === 'string' && sources.trim()) {
+            return sources.split(',').length;
+        }
+        return 0;
+    }
+
+    function stageStatus(task) {
+        if (task.status === 'CONFLICT' || task.failedStage === 'MERGE') {
+            return 'FAILED';
+        }
+        if (mergeDone(task)) {
+            return 'SUCCESS';
+        }
+        return task.status === 'MERGED' ? 'SUCCESS' : 'RUNNING';
+    }
+
+    function renderStages() {
+        const task = state.logTask;
+        const cards = [];
+        cards.push({
+            key: 'merge',
+            name: '自动合并',
+            status: stageStatus(task),
+            duration: duration(task.startedAt, task.mergeFinishedAt || task.finishedAt),
+            stepIndex: null
+        });
+        state.logSteps.forEach(function (step) {
+            cards.push({
+                key: 'step-' + step.stepIndex,
+                name: (step.name || '步骤 ' + step.stepIndex),
+                status: step.status,
+                duration: duration(step.startedAt, step.finishedAt),
+                stepIndex: step.stepIndex
+            });
+        });
+        if (task.status === 'VERIFYING' || task.stage === 'VERIFY') {
+            cards.push({
+                key: 'verify',
+                name: '存活验证',
+                status: 'RUNNING',
+                duration: '-',
+                stepIndex: null
+            });
+        }
+        el('pjStages').innerHTML = cards.map(function (card) {
+            const active = state.logStepFilter === card.key ? ' active' : '';
+            return '<div class="pj-stage-card' + active + '" data-stage="' + esc(card.key) + '">'
+                + '<h4>' + esc(card.name) + '</h4>'
+                + '<div class="pj-stage-meta">' + OB.badge(card.status)
+                + '<span class="hint">' + esc(card.duration) + '</span></div>'
+                + '<button type="button" data-log="' + esc(card.key) + '">查看日志</button>'
+                + '</div>';
+        }).join('');
+        Array.prototype.forEach.call(el('pjStages').querySelectorAll('button[data-log]'), function (button) {
+            button.addEventListener('click', function () {
+                const key = button.getAttribute('data-log');
+                const card = cards.find(function (item) {
+                    return item.key === key;
+                });
+                state.logStepFilter = key;
+                renderStages();
+                state.logSession = { afterId: null, lines: [] };
+                loadLogLines(state.logTask.id, card ? card.stepIndex : null, false);
+            });
+        });
+    }
+
+    async function loadLogLines(taskId, stepIndex, reset) {
+        if (reset) {
+            state.logSession = { afterId: null, lines: [] };
+        }
+        let url = '/api/tasks/' + taskId + '/logs?limit=3000';
+        if (state.logSession.afterId !== null) {
+            url += '&afterId=' + state.logSession.afterId;
+        }
+        if (stepIndex !== null && stepIndex !== undefined) {
+            url += '&stepIndex=' + stepIndex;
+        }
+        try {
+            const logs = await OB.api(url);
+            logs.forEach(function (line) {
+                if (state.logSession.afterId !== null
+                    && (line.id === null || line.id === undefined || line.id <= state.logSession.afterId)) {
+                    return;
+                }
+                state.logSession.lines.push('[' + time(line.createdAt) + '][' + (line.step || '')
+                    + '][' + (line.level || '') + '] ' + (line.content || ''));
+                if (line.id !== null && line.id !== undefined) {
+                    state.logSession.afterId = line.id;
+                }
+            });
+            if (state.logSession.lines.length > LOG_LIMIT) {
+                state.logSession.lines.length = LOG_LIMIT;
+            }
+            el('pjLogLines').innerHTML = OB.logLines(state.logSession.lines)
+                || '<div class="hint">（暂无日志）</div>';
+        } catch (e) {
+            OB.toast(e.message, true);
+        }
+    }
+
+    // -------------------------------------------------------------- 弹窗
+
+    function deleteProject() {
+        const project = state.project;
+        if (!project) {
+            return;
+        }
+        if (state.busy || project.busy) {
+            OB.toast('忙碌项目禁止删除', true);
+            return;
+        }
+        const body = '<div class="pj-modal-lead">项目名：<b>' + esc(project.name) + '</b></div>'
+            + '<div class="pj-modal-warn">删除后进入回收站，保留 ' + RETENTION_DAYS + ' 天</div>'
+            + '<div class="pj-modal-info">影响提示：历史任务与日志保留用于审计；'
+            + '删除需二次确认；忙碌项目禁止删除。</div>'
+            + '<div class="pj-modal-rule">业务规则：回收站保留 '
+            + RETENTION_DAYS + ' 天，到期清理项目 / 步骤配置 / 本地仓库。</div>';
+        const box = OB.modal({
+            title: '删除确认',
+            body: body,
+            actions: [
+                { label: '取消', onClick: function () { box.close(); } },
+                {
+                    label: '确认删除', kind: 'danger', onClick: async function () {
+                        try {
+                            await OB.api('/api/projects/' + project.id, { method: 'DELETE' });
+                            box.close();
+                            OB.toast('项目已移入回收站');
+                            nav('recycle');
+                        } catch (e) {
+                            OB.toast(e.message, true);
+                        }
+                    }
+                }
+            ]
+        });
+    }
+
+    function toggleProject() {
+        const project = state.project;
+        if (!project || state.busy) {
+            return;
+        }
+        const target = project.enabled === false;
+        const currentLabel = project.enabled === false ? '禁用' : '启用';
+        const targetLabel = target ? '启用' : '禁用';
+        const body = '<div class="pj-modal-lead">操作：' + currentLabel + ' → ' + targetLabel
+            + '（同一按钮切换）</div>'
+            + '<div class="pj-modal-info">当前状态：' + currentLabel + ' → 切换为 ' + targetLabel + '</div>'
+            + '<ul class="pj-modal-list">'
+            + '<li>禁用后只能查看，禁止选入 / 部署 / 触发。</li>'
+            + '<li>级联禁用步骤配置。</li>'
+            + '<li>启用仅恢复因项目禁用而禁用的配置，不覆盖手工禁用。</li>'
+            + '</ul>'
+            + '<div class="pj-modal-rule">业务规则：同一按钮切换。</div>';
+        const box = OB.modal({
+            title: '禁用 / 启用确认',
+            body: body,
+            actions: [
+                { label: '取消', onClick: function () { box.close(); } },
+                {
+                    label: '确认切换', kind: 'primary', onClick: async function () {
+                        try {
+                            await OB.api('/api/projects/' + project.id + '/enabled', {
+                                method: 'PUT',
+                                body: JSON.stringify({ enabled: target })
+                            });
+                            box.close();
+                            OB.toast('项目已' + targetLabel);
+                            await selectProject(project.id);
+                        } catch (e) {
+                            OB.toast(e.message, true);
+                        }
+                    }
+                }
+            ]
+        });
+    }
+
     function showConflictHelp() {
-        OB.openLogModal('冲突怎么处理？', [
-            '1. 在本地克隆仓库并获取目标分支：',
-            '   git fetch origin',
-            '   git checkout -B <目标分支> origin/<目标分支>',
-            '',
-            '2. 合并冲突的来源分支：',
-            '   git merge origin/<来源分支>',
-            '',
-            '3. 手动编辑冲突文件，保留正确内容，然后：',
-            '   git add .',
-            '   git commit -m "resolve conflict"',
-            '   git push origin <目标分支>',
-            '',
-            '4. 回到本页面，点击「重试合并」；工具会跳过已合入分支继续合并。',
-            '说明：工具不会强制推送，人工提交会被保留。'
-        ]);
+        const body = '<div class="pj-modal-info">冲突原因：来源分支与目标分支存在并行提交，'
+            + '自动合并中止，未推送任何变更。</div>'
+            + '<div class="pj-modal-rule">处理步骤</div>'
+            + '<ol class="pj-modal-list">'
+            + '<li>安全中止：不推送，避免覆盖。</li>'
+            + '<li>本地解决冲突并提交。</li>'
+            + '<li>重新触发部署重试。</li>'
+            + '</ol>'
+            + '<button type="button" id="pjConflictCmd" class="btn ob-btn">查看处理命令</button>'
+            + '<div class="pj-modal-rule">业务规则</div>'
+            + '<ul class="pj-modal-list">'
+            + '<li>冲突安全中止不推送。</li><li>本地解决后重试。</li><li>禁止 force push。</li>'
+            + '</ul>'
+            + '<div class="pj-modal-rule">错误排查</div>'
+            + '<div class="pj-modal-warn">denyCurrentBranch：目标分支为源仓库当前检出分支时 push 被拒；'
+            + '请在源仓库切换分支或调整 receive.denyCurrentBranch。</div>';
+        const box = OB.modal({
+            title: '冲突帮助',
+            body: body,
+            actions: [{ label: '返回', onClick: function () { box.close(); } }]
+        });
+        const cmd = box.element.querySelector('#pjConflictCmd');
+        if (cmd) {
+            cmd.addEventListener('click', function () {
+                OB.openLogModal('冲突处理命令', [
+                    'git fetch origin',
+                    'git checkout -B <目标分支> origin/<目标分支>',
+                    'git merge origin/<来源分支>',
+                    '# 手动解决冲突后',
+                    'git add .',
+                    'git commit -m "resolve conflict"',
+                    'git push origin <目标分支>'
+                ]);
+            });
+        }
+    }
+
+    function showMoreMenu() {
+        const project = state.project;
+        if (!project) {
+            return;
+        }
+        const box = OB.modal({
+            title: '更多操作 · ' + project.name,
+            body: '<div class="pj-modal-lead">选择一项操作：</div>',
+            actions: [
+                {
+                    label: '手动刷新', onClick: function () {
+                        box.close();
+                        selectProject(project.id);
+                    }
+                },
+                {
+                    label: '复制目标分支', onClick: function () {
+                        box.close();
+                        OB.copyText(el('pjAutoBranch').textContent || '');
+                    }
+                },
+                {
+                    label: '回收站', onClick: function () {
+                        box.close();
+                        nav('recycle');
+                    }
+                },
+                {
+                    label: '删除', kind: 'danger', onClick: function () {
+                        box.close();
+                        deleteProject();
+                    }
+                }
+            ]
+        });
+    }
+
+    // -------------------------------------------------------------- 初始化
+
+    function bindEvents() {
+        el('pjNewTop').addEventListener('click', function () { nav('projects/new'); });
+        el('pjRefreshList').addEventListener('click', function () { loadProjects(); });
+        el('pjRecycle').addEventListener('click', function () { nav('recycle'); });
+        el('pjSearch').addEventListener('input', function () {
+            clearTimeout(state.searchTimer);
+            state.searchTimer = setTimeout(function () {
+                state.listKeyword = el('pjSearch').value.trim();
+                state.listPage = 0;
+                loadProjects(0);
+            }, 250);
+        });
+        el('pjSteps').addEventListener('click', function () {
+            if (state.project) {
+                OB.go('steps.html#/steps/' + state.project.id);
+            }
+        });
+        el('pjViewLogs').addEventListener('click', function () {
+            if (state.project) {
+                nav('projects/' + state.project.id + '/logs');
+            }
+        });
+        el('pjCopyBranch').addEventListener('click', function () {
+            OB.copyText(el('pjAutoBranch').textContent || '');
+        });
+        el('pjDelete').addEventListener('click', deleteProject);
+        el('pjEdit').addEventListener('click', function () {
+            if (state.project && !state.busy) {
+                nav('projects/' + state.project.id + '/edit');
+            }
+        });
+        el('pjToggle').addEventListener('click', toggleProject);
+        el('pjMore').addEventListener('click', showMoreMenu);
+        el('pjConflictHelp').addEventListener('click', showConflictHelp);
+        el('pjDeploy').addEventListener('click', submitTask);
+        el('pjRefreshBranches').addEventListener('click', function () {
+            loadBranches(state.branchPage);
+            if (state.project) {
+                loadAvailability(state.project.id);
+            }
+        });
+        el('pjProgressCard').addEventListener('click', function () {
+            if (state.currentTaskId) {
+                nav('logs/' + state.currentTaskId);
+            }
+        });
+        el('pjProgressCard').addEventListener('keydown', function (event) {
+            if ((event.key === 'Enter' || event.key === ' ') && state.currentTaskId) {
+                event.preventDefault();
+                nav('logs/' + state.currentTaskId);
+            }
+        });
+
+        el('pjValidate').addEventListener('click', validateRepo);
+        el('pjFormSubmit').addEventListener('click', submitForm);
+        el('pjFormCancel').addEventListener('click', function () {
+            // 编辑取消回到原项目详情；新建取消回列表
+            if (state.formMode === 'edit' && state.formId) {
+                nav('projects/' + state.formId, false);
+            } else {
+                nav('projects', false);
+            }
+        });
+
+        el('pjRecycleBack').addEventListener('click', function () { nav('projects', false); });
+        el('pjLogsBack').addEventListener('click', function () {
+            nav(state.logsProjectId ? 'projects/' + state.logsProjectId : 'projects', false);
+        });
+        el('pjLogCopyUrl').addEventListener('click', function () {
+            // 保留 step/from=task 等查询参数，复制后可直接还原当前日志视图
+            OB.copyUrl(location.hash || ('#/logs/' + state.logTask.id));
+        });
+        el('pjLogBack').addEventListener('click', function () {
+            if (state.logFromTask && state.logTask && state.logTask.id) {
+                OB.go('tasks.html#/task/' + state.logTask.id);
+                return;
+            }
+            const projectId = state.logTask.projectId;
+            nav(projectId ? 'projects/' + projectId + '/logs' : 'projects', false);
+        });
+        el('pjLogRefresh').addEventListener('click', function () {
+            if (state.logTask) {
+                loadLogLines(state.logTask.id, null, false);
+            }
+        });
+    }
+
+    async function init() {
+        try {
+            await OB.requireLogin();
+        } catch (e) {
+            return;
+        }
+        OB.bindSidebar();
+        OB.renderBreadcrumb();
+        bindEvents();
+        window.addEventListener('hashchange', route);
+        window.addEventListener('popstate', route);
+        OB.ensureRoute('projects');
+        route();
     }
 
     init();

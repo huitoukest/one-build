@@ -1,6 +1,8 @@
 window.OB = (function () {
     const RETURN_TO_KEY = 'obReturnTo';
 
+    let cachedUser = null;
+
     function getCookie(name) {
         const match = document.cookie.match(new RegExp('(?:^|; )' + name.replace(/([.*+?^${}()|[\]\\])/g, '\\$1') + '=([^;]*)'));
         return match ? decodeURIComponent(match[1]) : '';
@@ -64,21 +66,18 @@ window.OB = (function () {
         if (!box) {
             box = document.createElement('div');
             box.id = 'toast';
-            box.className = 'toast';
+            box.className = 'toast ob-toast';
             document.body.appendChild(box);
         }
         box.textContent = message;
-        box.className = 'toast show' + (isError ? ' toast-error' : '');
+        box.className = 'toast ob-toast show' + (isError ? ' ob-toast-error' : '');
         clearTimeout(box._timer);
         box._timer = setTimeout(function () {
-            box.className = 'toast';
+            box.className = 'toast ob-toast';
         }, 4000);
     }
 
-    function pad(value, size) {
-        return String(value).padStart(size, '0');
-    }
-
+    /** OB.fmtTime → YYYY-MM-DD HH:MM:SS ：秒精度，兼容 ISO 字符串与数组。 */
     function fmtTime(value) {
         if (!value) {
             return '-';
@@ -87,22 +86,125 @@ window.OB = (function () {
             return value.map(fmtTime).join('、');
         }
         const text = String(value);
-        const match = text.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?/);
+        const match = text.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})/);
         if (!match) {
             return text;
         }
-        const millis = match[7] ? match[7].padEnd(3, '0') : '000';
-        return match[1] + '年' + Number(match[2]) + '月' + Number(match[3]) + '日-'
-            + match[4] + '时' + match[5] + '分' + match[6] + '秒.' + millis + '毫秒';
+        return match[1] + '-' + match[2] + '-' + match[3] + ' '
+            + match[4] + ':' + match[5] + ':' + match[6];
+    }
+
+    /** Xm Ys / Xs：单参数为秒数；双参数为起止时间（Date/ISO/时间戳）。 */
+    function fmtDuration(start, end) {
+        let seconds;
+        if (typeof start === 'number') {
+            seconds = start;
+        } else {
+            const from = new Date(start).getTime();
+            const to = (end === undefined || end === null) ? Date.now() : new Date(end).getTime();
+            if (isNaN(from) || isNaN(to)) {
+                return '-';
+            }
+            seconds = Math.max(0, Math.floor((to - from) / 1000));
+        }
+        if (!isFinite(seconds) || seconds < 0) {
+            return '-';
+        }
+        seconds = Math.floor(seconds);
+        const minutes = Math.floor(seconds / 60);
+        const rest = seconds % 60;
+        return minutes > 0 ? (minutes + 'm ' + rest + 's') : (rest + 's');
+    }
+
+    /** 通用分页：共 N 条 · page/pages + 上一页/下一页（size 默认 20）。 */
+    function pager(container, options) {
+        if (!container) {
+            return null;
+        }
+        const opts = options || {};
+        const size = opts.size > 0 ? opts.size : 20;
+        const total = opts.total > 0 ? opts.total : 0;
+        const pages = Math.max(1, Math.ceil(total / size));
+        let page = opts.page > 0 ? Math.min(opts.page, pages) : 1;
+        const state = { page: page, pages: pages, total: total };
+
+        function render() {
+            container.innerHTML = '<span class="ob-pager-info">共 ' + total + ' 条 · '
+                + page + '/' + pages + '</span>'
+                + '<button type="button" data-act="prev"' + (page <= 1 ? ' disabled' : '') + '>上一页</button>'
+                + '<button type="button" data-act="next"' + (page >= pages ? ' disabled' : '') + '>下一页</button>';
+            const prev = container.querySelector('[data-act="prev"]');
+            const next = container.querySelector('[data-act="next"]');
+            prev.addEventListener('click', function () {
+                if (page > 1) {
+                    page -= 1;
+                    state.page = page;
+                    if (typeof opts.onChange === 'function') {
+                        opts.onChange(page);
+                    }
+                    render();
+                }
+            });
+            next.addEventListener('click', function () {
+                if (page < pages) {
+                    page += 1;
+                    state.page = page;
+                    if (typeof opts.onChange === 'function') {
+                        opts.onChange(page);
+                    }
+                    render();
+                }
+            });
+        }
+
+        render();
+        return state;
+    }
+
+    /** 通用表单/信息弹窗：actions=[{label,kind,onClick}]，body 允许 HTML。 */
+    function modal(options) {
+        const opts = options || {};
+        const size = opts.size === 'lg' ? ' ob-modal-lg' : (opts.size === 'sm' ? ' ob-modal-sm' : '');
+        const overlay = document.createElement('div');
+        overlay.className = 'ob-modal-overlay';
+        overlay.innerHTML = '<div class="ob-modal-card' + size + '">'
+            + '<div class="modal-title">' + escapeHtml(opts.title || '') + '</div>'
+            + '<div class="ob-modal-body">' + (opts.body || '') + '</div>'
+            + '<div class="modal-actions"></div></div>';
+        document.body.appendChild(overlay);
+        const actionsBox = overlay.querySelector('.modal-actions');
+        (opts.actions || []).forEach(function (action) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = action.label || '确定';
+            if (action.kind) {
+                button.className = action.kind;
+            }
+            button.addEventListener('click', function () {
+                if (typeof action.onClick === 'function') {
+                    action.onClick();
+                }
+            });
+            actionsBox.appendChild(button);
+        });
+        function close() {
+            overlay.remove();
+        }
+        overlay.addEventListener('click', function (event) {
+            if (event.target === overlay) {
+                close();
+            }
+        });
+        return { close: close, element: overlay };
     }
 
     function confirmModal(message, title) {
         return new Promise(function (resolve) {
             const overlay = document.createElement('div');
-            overlay.className = 'modal-overlay';
-            overlay.innerHTML = '<div class="modal-card">'
+            overlay.className = 'ob-modal-overlay';
+            overlay.innerHTML = '<div class="ob-modal-card">'
                 + '<div class="modal-title">' + escapeHtml(title || '确认操作') + '</div>'
-                + '<div class="modal-body">' + escapeHtml(message) + '</div>'
+                + '<div class="ob-modal-body">' + escapeHtml(message) + '</div>'
                 + '<div class="modal-actions">'
                 + '<button data-act="cancel">取消</button>'
                 + '<button data-act="ok" class="danger">确定</button>'
@@ -140,10 +242,10 @@ window.OB = (function () {
 
     function progressModal() {
         const overlay = document.createElement('div');
-        overlay.className = 'modal-overlay progress-overlay';
-        overlay.innerHTML = '<div class="modal-card progress-card">'
+        overlay.className = 'ob-modal-overlay progress-overlay';
+        overlay.innerHTML = '<div class="ob-modal-card progress-card">'
             + '<div class="modal-title">执行中</div>'
-            + '<div class="progress-track"><div class="progress-bar"></div></div>'
+            + '<div class="progress progress-track"><div class="progress-bar ob-progress-bar"></div></div>'
             + '<div class="progress-text" data-role="text">准备中…</div>'
             + '<div class="progress-count" data-role="count">0 / 0</div>'
             + '</div>';
@@ -171,10 +273,17 @@ window.OB = (function () {
             '<span class="log-level">$1</span>');
     }
 
+    /** 白底浅色日志行，级别加粗（沿用 highlightLog）。 */
+    function logLines(lines) {
+        return (lines || []).map(function (line) {
+            return '<div class="ob-log-line">' + highlightLog(String(line)) + '</div>';
+        }).join('');
+    }
+
     function openLogModal(title, lines) {
         const overlay = document.createElement('div');
-        overlay.className = 'modal-overlay';
-        overlay.innerHTML = '<div class="modal-card log-card">'
+        overlay.className = 'ob-modal-overlay';
+        overlay.innerHTML = '<div class="ob-modal-card log-card">'
             + '<div class="modal-title">' + escapeHtml(title) + '</div>'
             + '<pre class="log log-modal-body">' + highlightLog(lines.join('\n')) + '</pre>'
             + '<div class="modal-actions"><button data-act="close">关闭</button></div>'
@@ -189,6 +298,24 @@ window.OB = (function () {
                 close();
             }
         });
+    }
+
+    const BADGE_MAP = {
+        SUCCESS: ['成功', 'ok'],
+        FAILED: ['失败', 'bad'],
+        CANCELLED: ['已取消', 'off'],
+        RUNNING: ['运行中', 'info'],
+        ENABLED: ['启用', 'ok'],
+        DISABLED: ['禁用', 'off'],
+        BUSY: ['忙碌', 'busy'],
+        TIMEOUT: ['超时', 'warn'],
+        CONFLICT: ['冲突', 'bad']
+    };
+
+    function badge(status) {
+        const key = String(status === null || status === undefined ? '' : status).toUpperCase();
+        const item = BADGE_MAP[key] || [key || '-', ''];
+        return '<span class="ob-badge ' + item[1] + '">' + escapeHtml(item[0]) + '</span>';
     }
 
     function route() {
@@ -225,10 +352,14 @@ window.OB = (function () {
 
     async function requireLogin() {
         await ensureCsrf();
-        return api('/api/auth/me');
+        if (!cachedUser) {
+            cachedUser = await api('/api/auth/me');
+        }
+        return cachedUser;
     }
 
     async function logout() {
+        cachedUser = null;
         try {
             await api('/api/auth/logout', { method: 'POST' });
         } catch (e) {
@@ -245,6 +376,90 @@ window.OB = (function () {
         sessionStorage.removeItem(RETURN_TO_KEY);
     }
 
+    const BREADCRUMB_LABELS = {
+        projects: '项目',
+        project: '项目',
+        tasks: '任务',
+        task: '任务',
+        steps: '步骤',
+        environments: '环境',
+        credentials: '凭证',
+        settings: '个人设置',
+        recycle: '回收站'
+    };
+
+    const PAGE_LABELS = {
+        'index.html': '项目',
+        'tasks.html': '任务',
+        'steps.html': '步骤',
+        'environments.html': '环境',
+        'credentials.html': '凭证',
+        'settings.html': '个人设置'
+    };
+
+    function renderBreadcrumb() {
+        const box = el('breadcrumb');
+        if (!box) {
+            return;
+        }
+        const key = String(route() || '').split(/[/?]/)[0];
+        const page = location.pathname.split('/').pop();
+        const label = BREADCRUMB_LABELS[key] || PAGE_LABELS[page] || '';
+        box.textContent = label ? '首页 / ' + label : '首页';
+    }
+
+    /** 保留给仍调用它的旧业务脚本；新外壳无侧栏时为空操作。 */
+    function bindSidebar() {
+        const toggle = el('sidebarToggle');
+        if (!toggle || toggle._obSidebarBound) {
+            return;
+        }
+        toggle._obSidebarBound = true;
+        const collapsed = document.body.classList.contains('sidebar-collapsed');
+        toggle.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+        toggle.addEventListener('click', function () {
+            const isCollapsed = document.body.classList.toggle('sidebar-collapsed');
+            toggle.setAttribute('aria-expanded', isCollapsed ? 'false' : 'true');
+        });
+    }
+
+    /** 外壳绑定：按 body[data-page] 激活 tab、显示用户名、绑定退出。 */
+    function bindShell() {
+        const body = document.body;
+        if (!body) {
+            return;
+        }
+        const page = body.getAttribute('data-page') || '';
+        Array.prototype.forEach.call(document.querySelectorAll('[data-nav]'), function (link) {
+            if (link.getAttribute('data-nav') === page) {
+                link.classList.add('active');
+            }
+        });
+        const logoutLink = el('logoutLink');
+        if (logoutLink && !logoutLink._obBound) {
+            logoutLink._obBound = true;
+            logoutLink.addEventListener('click', function (event) {
+                event.preventDefault();
+                logout();
+            });
+        }
+        requireLogin().then(function (user) {
+            const nameEl = el('obUserName');
+            if (nameEl && user) {
+                nameEl.textContent = user.username || user.name || '';
+            }
+        }).catch(function () {
+            // 401 已由 api() 回跳登录页
+        });
+    }
+
+    document.addEventListener('DOMContentLoaded', function () {
+        if (document.body && document.body.hasAttribute('data-page')) {
+            bindShell();
+            renderBreadcrumb();
+        }
+    });
+
     return {
         getCookie: getCookie,
         ensureCsrf: ensureCsrf,
@@ -253,11 +468,16 @@ window.OB = (function () {
         escapeHtml: escapeHtml,
         toast: toast,
         fmtTime: fmtTime,
+        fmtDuration: fmtDuration,
+        pager: pager,
+        modal: modal,
         confirm: confirmModal,
         copyText: copyText,
         copyUrl: copyUrl,
         progress: progressModal,
         highlightLog: highlightLog,
+        logLines: logLines,
+        badge: badge,
         openLogModal: openLogModal,
         route: route,
         setRoute: setRoute,
@@ -265,8 +485,12 @@ window.OB = (function () {
         go: go,
         query: query,
         requireLogin: requireLogin,
+        get user() { return cachedUser; },
         logout: logout,
         returnTo: returnTo,
-        clearReturnTo: clearReturnTo
+        clearReturnTo: clearReturnTo,
+        bindSidebar: bindSidebar,
+        bindShell: bindShell,
+        renderBreadcrumb: renderBreadcrumb
     };
 })();

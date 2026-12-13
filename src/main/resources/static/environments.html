@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>环境 - one-build</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="/vendor/bootstrap/5.3/bootstrap.min.css">
+    <link rel="stylesheet" href="/css/app.css">
+    <link rel="stylesheet" href="/css/environments.css">
+</head>
+<body data-page="environments">
+<header class="top navbar fixed-top ob-topbar">
+    <a class="brand navbar-brand ob-brand" href="index.html#/projects">one-build</a>
+    <nav class="ob-topbar-nav" aria-label="主导航">
+        <a data-nav="projects" class="ob-tab" href="index.html#/projects">项目</a>
+        <a data-nav="tasks" class="ob-tab" href="tasks.html#/tasks">任务</a>
+        <a data-nav="steps" class="ob-tab" href="steps.html#/steps">步骤</a>
+        <a data-nav="environments" class="ob-tab" href="environments.html#/environments">环境</a>
+        <a data-nav="credentials" class="ob-tab" href="credentials.html#/credentials">凭证</a>
+    </nav>
+    <div class="ob-topbar-right">
+        <a data-nav="settings" class="ob-tab" href="settings.html#/settings">个人设置</a>
+        <span class="ob-user" id="obUserName"></span>
+        <a href="#" id="logoutLink" class="ob-logout">退出</a>
+    </div>
+</header>
+<div class="ob-main">
+    <nav id="breadcrumb" class="ob-breadcrumb" aria-label="breadcrumb">首页 / 环境</nav>
+    <main class="ob-content">
+        <div class="ob-title-bar ev-title-bar">
+            <h2>环境</h2>
+            <button id="evNew" type="button" class="btn ob-btn primary">＋ 新增环境</button>
+        </div>
+
+        <section class="ev-panel">
+            <h3>环境列表</h3>
+            <div class="ev-table-wrap">
+                <table class="table ev-table">
+                    <thead><tr>
+                        <th>key</th><th>名称</th><th>说明</th><th>默认变量</th>
+                        <th style="width:88px">状态</th><th style="width:190px">操作</th>
+                    </tr></thead>
+                    <tbody id="evBody"><tr><td colspan="6" class="hint">加载中…</td></tr></tbody>
+                </table>
+            </div>
+            <div id="evPager" class="ob-pager ev-pager"></div>
+        </section>
+
+        <section class="ev-panel ev-personal">
+            <div class="ev-personal-head">
+                <h3>个人环境变量（本工程）</h3>
+                <div class="ev-personal-tools">
+                    <label for="evPersonalSelect">环境：</label>
+                    <select id="evPersonalSelect"><option value="">请选择环境</option></select>
+                    <button id="evPersonalConfig" type="button" class="btn ob-btn primary">配置环境变量</button>
+                </div>
+            </div>
+            <div id="evPersonalList" class="ev-personal-list hint">请先选择环境</div>
+        </section>
+
+        <section class="ev-panel ev-rules">
+            <h3>业务规则</h3>
+            <ul>
+                <li>环境 key 全局唯一，被引用后不可修改。</li>
+                <li>忙碌项目置灰禁止操作；被运行中或历史任务引用的资源禁止删除（4009 / 4004）。</li>
+                <li>个人环境变量支持一行一个 KEY=VALUE；按环境分别保存，步骤引用时个人变量优先于环境默认变量。</li>
+                <li>启停与删除均需二次确认。</li>
+            </ul>
+        </section>
+    </main>
+</div>
+<script src="/vendor/bootstrap/5.3/bootstrap.bundle.min.js"></script>
+<script src="/js/common.js"></script>
+<script src="/js/environments.js"></script>
+</body>
+</html>

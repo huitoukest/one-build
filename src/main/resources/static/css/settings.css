@@ -1,0 +1,30 @@
+/* 个人设置页私有样式（M6）；共享外壳/组件样式见 app.css */
+
+.ob-title-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
+.ob-title-bar h2 { font-size: var(--fs-title); margin: 0; }
+.st-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+.st-panel {
+    background: #fff; border: 1px solid var(--ob-border); border-radius: 8px;
+    padding: 16px; margin-bottom: 16px; box-shadow: 0 1px 3px rgba(33, 37, 41, .05); min-width: 0;
+}
+.st-panel h3 { font-size: var(--fs-section); margin: 0 0 12px; }
+.st-sub-title { border-top: 1px solid var(--ob-border); padding-top: 14px; margin-top: 18px !important; }
+.st-kv { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
+.st-kv-row { display: flex; gap: 12px; font-size: var(--fs-base); }
+.st-k { color: var(--ob-muted); min-width: 110px; }
+.st-v { word-break: break-all; }
+.st-form-field { margin-bottom: 12px; }
+.st-form-field label { display: block; margin-bottom: 4px; font-weight: 600; }
+.st-form-field input { width: 100%; }
+.st-pwd-err { color: #B3261E; font-size: var(--fs-sm); min-height: 22px; margin-bottom: 8px; }
+.st-logout { background: #DC3545; border-color: #DC3545; color: #fff; }
+.st-logout:hover { background: #C82E3D; border-color: #C82E3D; }
+.st-security {
+    margin-top: 16px; padding: 10px 12px; border-radius: 6px;
+    background: #FFF3CD; border: 1px solid #FFC107; color: #8A6100; font-size: var(--fs-sm); line-height: 1.6;
+}
+.st-rules ul { margin: 0; padding-left: 20px; color: var(--ob-muted); line-height: 1.8; font-size: var(--fs-sm); }
+
+@media (max-width: 900px) {
+    .st-grid { grid-template-columns: 1fr; }
+}

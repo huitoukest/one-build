@@ -21,15 +21,20 @@ import java.util.Map;
 public class EnvironmentController {
 
     private final EnvironmentService service;
+    private final PersonalEnvService personalEnvService;
 
-    public EnvironmentController(EnvironmentService service) {
+    public EnvironmentController(EnvironmentService service, PersonalEnvService personalEnvService) {
         this.service = service;
+        this.personalEnvService = personalEnvService;
     }
 
     public record EnvironmentRequest(String name, String envKey, String description,
                                      Map<String, String> env, Integer sortNo, String targetHost,
                                      Integer targetPort, String targetUser, Long targetCredentialId,
                                      String knownHostsPolicy, Boolean enabled) {
+    }
+
+    public record PersonalEnvRequest(Map<String, String> env) {
     }
 
     @GetMapping
@@ -57,5 +62,16 @@ public class EnvironmentController {
     public ApiResponse<Void> delete(@PathVariable Long id) {
         service.delete(id);
         return ApiResponse.ok();
+    }
+
+    @GetMapping("/{id}/personal-env")
+    public ApiResponse<Map<String, Object>> getPersonalEnv(@PathVariable Long id) {
+        return ApiResponse.ok(personalEnvService.get(id));
+    }
+
+    @PutMapping("/{id}/personal-env")
+    public ApiResponse<Map<String, Object>> savePersonalEnv(@PathVariable Long id,
+                                                            @RequestBody PersonalEnvRequest request) {
+        return ApiResponse.ok(personalEnvService.save(id, request == null ? null : request.env()));
     }
 }

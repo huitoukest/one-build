@@ -24,10 +24,13 @@ import java.util.Map;
 public class ProjectController {
 
     private final ProjectService service;
+    private final ProjectDeploymentService deploymentService;
     private final WorkspaceTreeService workspaceTreeService;
 
-    public ProjectController(ProjectService service, WorkspaceTreeService workspaceTreeService) {
+    public ProjectController(ProjectService service, ProjectDeploymentService deploymentService,
+                             WorkspaceTreeService workspaceTreeService) {
         this.service = service;
+        this.deploymentService = deploymentService;
         this.workspaceTreeService = workspaceTreeService;
     }
 
@@ -41,12 +44,23 @@ public class ProjectController {
     public record EnabledRequest(Boolean enabled) {
     }
 
+    public record CurrentEnvironmentRequest(Long environmentId) {
+    }
+
+    public record SelectionRequest(Long environmentId, List<String> sourceBranches) {
+    }
+
     @GetMapping
     public ApiResponse<PageResult<Map<String, Object>>> list(
             @RequestParam(required = false) String keyword,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
         return ApiResponse.ok(service.list(keyword, page, size));
+    }
+
+    @GetMapping("/{id}")
+    public ApiResponse<Map<String, Object>> detail(@PathVariable Long id) {
+        return ApiResponse.ok(service.detail(id));
     }
 
     @PostMapping
@@ -119,8 +133,43 @@ public class ProjectController {
     }
 
     @GetMapping("/{id}/operators")
-    public ApiResponse<Map<String, Object>> operators(@PathVariable Long id) {
-        return ApiResponse.ok(service.operators(id));
+    public ApiResponse<Map<String, Object>> operators(
+            @PathVariable Long id,
+            @RequestParam(required = false) Long environmentId) {
+        return ApiResponse.ok(environmentId == null
+                ? service.operators(id) : service.operators(id, environmentId));
+    }
+
+    @GetMapping("/{id}/deployment-context")
+    public ApiResponse<Map<String, Object>> deploymentContext(
+            @PathVariable Long id,
+            @RequestParam(required = false) Long environmentId) {
+        return ApiResponse.ok(deploymentService.deploymentContext(id, environmentId));
+    }
+
+    @PutMapping("/{id}/current-environment")
+    public ApiResponse<Map<String, Object>> setCurrentEnvironment(
+            @PathVariable Long id, @RequestBody CurrentEnvironmentRequest request) {
+        return ApiResponse.ok(deploymentService.setCurrentEnvironment(id, request.environmentId()));
+    }
+
+    @GetMapping("/{id}/selection")
+    public ApiResponse<Map<String, Object>> selection(
+            @PathVariable Long id, @RequestParam Long environmentId) {
+        return ApiResponse.ok(deploymentService.getSelection(id, environmentId));
+    }
+
+    @PutMapping("/{id}/selection")
+    public ApiResponse<Map<String, Object>> putSelection(
+            @PathVariable Long id, @RequestBody SelectionRequest request) {
+        return ApiResponse.ok(deploymentService.putSelection(
+                id, request.environmentId(), request.sourceBranches()));
+    }
+
+    @GetMapping("/{id}/last-success")
+    public ApiResponse<Map<String, Object>> lastSuccess(
+            @PathVariable Long id, @RequestParam Long environmentId) {
+        return ApiResponse.ok(deploymentService.lastSuccess(id, environmentId));
     }
 
     @GetMapping("/{id}/last-selection")

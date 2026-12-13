@@ -36,7 +36,7 @@ one-build:
   security:
     master-key: ${ONE_BUILD_MASTER_KEY:one-build-dev-master-key-change-me}
     login-fail-limit: 5
-    login-lock-minutes: 10
+    login-lock-minutes: 30
   git:
     identity-name: one-build
     identity-email: one-build@local

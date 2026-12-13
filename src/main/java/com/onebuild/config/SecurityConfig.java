@@ -1,5 +1,7 @@
 package com.onebuild.config;
 
+import com.onebuild.auth.AppUserRepository;
+import com.onebuild.auth.SessionVersionFilter;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.authentication.AuthenticationManager;
@@ -8,13 +10,11 @@ import org.springframework.security.authentication.dao.DaoAuthenticationProvider
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
-import org.springframework.security.core.userdetails.User;
-import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.security.provisioning.InMemoryUserDetailsManager;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.access.intercept.AuthorizationFilter;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 import org.springframework.security.web.context.SecurityContextRepository;
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
@@ -25,24 +25,9 @@ import org.springframework.security.web.csrf.CsrfTokenRequestAttributeHandler;
 @EnableWebSecurity
 public class SecurityConfig {
 
-    private final AppProperties props;
-
-    public SecurityConfig(AppProperties props) {
-        this.props = props;
-    }
-
     @Bean
     public PasswordEncoder passwordEncoder() {
         return new BCryptPasswordEncoder();
-    }
-
-    @Bean
-    public UserDetailsService userDetailsService(PasswordEncoder passwordEncoder) {
-        UserDetails admin = User.withUsername(props.getAdmin().getUsername())
-                .password(passwordEncoder.encode(props.getAdmin().getPassword()))
-                .roles("ADMIN")
-                .build();
-        return new InMemoryUserDetailsManager(admin);
     }
 
     @Bean
@@ -60,7 +45,8 @@ public class SecurityConfig {
     }
 
     @Bean
-    public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+    public SecurityFilterChain securityFilterChain(HttpSecurity http,
+                                                    AppUserRepository userRepository) throws Exception {
         CsrfTokenRequestAttributeHandler requestHandler = new CsrfTokenRequestAttributeHandler();
         http.csrf(csrf -> csrf
                 .csrfTokenRepository(CookieCsrfTokenRepository.withHttpOnlyFalse())
@@ -68,8 +54,8 @@ public class SecurityConfig {
         http.authorizeHttpRequests(auth -> auth
                 .requestMatchers("/api/auth/login", "/api/auth/csrf", "/api/health",
                         "/", "/login.html", "/index.html", "/tasks.html", "/admin.html",
-                        "/steps.html",
-                        "/css/**", "/js/**", "/favicon.ico", "/error").permitAll()
+                        "/steps.html", "/environments.html", "/credentials.html", "/settings.html",
+                        "/css/**", "/js/**", "/vendor/**", "/favicon.ico", "/error").permitAll()
                 .anyRequest().authenticated());
         http.formLogin(form -> form.disable());
         http.httpBasic(basic -> basic.disable());
@@ -87,6 +73,7 @@ public class SecurityConfig {
                     response.getWriter().write("{\"code\":403,\"message\":\"无权限\",\"data\":null}");
                 }));
         http.addFilterAfter(new CsrfCookieFilter(), CsrfFilter.class);
+        http.addFilterBefore(new SessionVersionFilter(userRepository), AuthorizationFilter.class);
         return http.build();
     }
 }

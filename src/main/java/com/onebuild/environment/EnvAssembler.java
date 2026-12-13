@@ -10,9 +10,9 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * 步骤环境变量组装器。
+ * 步骤环境变量组装器（不接收步骤自定义变量，由调用方在最后覆盖）。
  *
- * 优先级：内置 OB_* 最高；其次步骤自定义变量；其次环境默认变量；最后注入 env={key}。
+ * <p>输出优先级（低→高）：env={key} → 环境默认 → 个人变量 → OB_* 系统注入。
  */
 @Component
 public class EnvAssembler {
@@ -22,7 +22,7 @@ public class EnvAssembler {
      *
      * @param project 项目
      * @param environment 环境，可空
-     * @param stepEnv 步骤自定义变量
+     * @param personalEnv 个人环境变量（当前用户 + 当前环境），可空
      * @param autoBranch 目标分支
      * @param sourceBranches 来源分支（逗号分隔）
      * @param taskId 任务 ID
@@ -32,7 +32,7 @@ public class EnvAssembler {
      * @return 环境变量
      */
     public Map<String, String> assemble(Project project, Environment environment,
-                                        Map<String, String> stepEnv, String autoBranch,
+                                        Map<String, String> personalEnv, String autoBranch,
                                         String sourceBranches, Long taskId, Path workspace,
                                         String commitSha, String attempt) {
         Map<String, String> env = new LinkedHashMap<>();
@@ -40,8 +40,8 @@ public class EnvAssembler {
             env.put("env", environment.getEnvKey() == null ? "" : environment.getEnvKey());
             env.putAll(parseEnv(environment.getEnvJson()));
         }
-        if (stepEnv != null) {
-            env.putAll(stepEnv);
+        if (personalEnv != null) {
+            env.putAll(personalEnv);
         }
         env.put("OB_PROJECT", project.getName());
         env.put("OB_REPO_URL", project.getRepoUrl());
@@ -53,6 +53,16 @@ public class EnvAssembler {
         env.put("OB_WORKSPACE", workspace == null ? "" : workspace.toString());
         env.put("OB_COMMIT_SHA", commitSha == null ? "" : commitSha);
         env.put("OB_ATTEMPT", attempt == null ? "1" : attempt);
+        if (environment != null) {
+            env.put("OB_TARGET_HOST", environment.getTargetHost() == null ? "" : environment.getTargetHost());
+            Integer targetPort = environment.getTargetPort();
+            env.put("OB_TARGET_PORT", targetPort == null || targetPort == 0 ? "22" : String.valueOf(targetPort));
+            env.put("OB_TARGET_USER", environment.getTargetUser() == null ? "" : environment.getTargetUser());
+            env.put("OB_KNOWN_HOSTS", environment.getKnownHostsPolicy() == null
+                    ? "" : environment.getKnownHostsPolicy());
+            // OB_SSH_KEY_PATH 私钥落盘属 S3，顺延；本波仅注入空串占位，避免半成品路径被脚本误用
+            env.put("OB_SSH_KEY_PATH", "");
+        }
         return env;
     }
 

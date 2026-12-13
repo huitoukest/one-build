@@ -8,6 +8,7 @@ import com.onebuild.config.AppProperties;
 import com.onebuild.environment.EnvAssembler;
 import com.onebuild.environment.Environment;
 import com.onebuild.environment.EnvironmentRepository;
+import com.onebuild.environment.PersonalEnvService;
 import com.onebuild.exec.ScriptExecutor;
 import com.onebuild.exec.StepExpressionEvaluator;
 import com.onebuild.exec.StepExpressionRoot;
@@ -36,6 +37,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BooleanSupplier;
 
 @Service
 public class TaskOrchestrator {
@@ -54,6 +56,7 @@ public class TaskOrchestrator {
     private final ScriptExecutor scriptExecutor;
     private final StepExpressionEvaluator expressionEvaluator;
     private final EnvAssembler envAssembler;
+    private final PersonalEnvService personalEnvService;
     private final TaskRuntime runtime;
     private final TaskLogWriter logWriter;
     private final ProjectLockService lockService;
@@ -65,7 +68,7 @@ public class TaskOrchestrator {
                             AutoBranchRepository autoBranchRepository, MergeService mergeService,
                              WorkspaceService workspaceService, ScriptExecutor scriptExecutor,
                              StepExpressionEvaluator expressionEvaluator,
-                             EnvAssembler envAssembler, TaskRuntime runtime, TaskLogWriter logWriter,
+                             EnvAssembler envAssembler, PersonalEnvService personalEnvService, TaskRuntime runtime, TaskLogWriter logWriter,
                              ProjectLockService lockService, AppProperties props) {
         this.taskRepository = taskRepository;
         this.taskStepRepository = taskStepRepository;
@@ -79,6 +82,7 @@ public class TaskOrchestrator {
         this.scriptExecutor = scriptExecutor;
         this.expressionEvaluator = expressionEvaluator;
         this.envAssembler = envAssembler;
+        this.personalEnvService = personalEnvService;
         this.runtime = runtime;
         this.logWriter = logWriter;
         this.lockService = lockService;
@@ -92,14 +96,13 @@ public class TaskOrchestrator {
             return;
         }
         try {
-            if (runtime.isCancelled(taskId)) {
-                finishCancelled(task);
+            long overallDeadline = overallDeadline(task);
+            if (abortIfNeeded(task, overallDeadline, TaskEnums.TaskStage.MERGE)) {
                 return;
             }
             Project project = loadProject(task);
-            MergeOutcome outcome = doMerge(task, project);
-            if (runtime.isCancelled(taskId)) {
-                finishCancelled(task);
+            MergeOutcome outcome = doMerge(task, project, overallDeadline);
+            if (abortIfNeeded(task, overallDeadline, TaskEnums.TaskStage.MERGE)) {
                 return;
             }
             applyMergeTerminal(task, outcome);
@@ -122,14 +125,28 @@ public class TaskOrchestrator {
         }
         List<TaskStep> taskSteps = new ArrayList<>();
         try {
-            if (runtime.isCancelled(taskId)) {
-                finishCancelled(task);
+            long overallDeadline = overallDeadline(task);
+            if (abortIfNeeded(task, overallDeadline, TaskEnums.TaskStage.MERGE)) {
                 return;
             }
             Project project = loadProject(task);
-            MergeOutcome outcome = doMerge(task, project);
-            if (runtime.isCancelled(taskId)) {
-                finishCancelled(task);
+            MergeOutcome outcome;
+            if (isEmptySources(task)) {
+                // 无来源分支：直接使用基分支（master），跳过合并与推送
+                if (task.getStartedAt() == null) {
+                    task.setStartedAt(LocalDateTime.now());
+                }
+                task.setMergeFinishedAt(LocalDateTime.now());
+                task.setMessage("无来源分支，使用基分支");
+                save(task);
+                String message = "无来源分支，使用基分支 " + project.getBaseBranch();
+                logWriter.log(taskId, null, "MERGE", "INFO", message);
+                outcome = new MergeOutcome(MergeOutcome.Outcome.SUCCESS, project.getBaseBranch(),
+                        List.of(), null, null, null, message);
+            } else {
+                outcome = doMerge(task, project, overallDeadline);
+            }
+            if (abortIfNeeded(task, overallDeadline, TaskEnums.TaskStage.MERGE)) {
                 return;
             }
             if (!outcome.success()) {
@@ -142,12 +159,16 @@ public class TaskOrchestrator {
             task.setMessage("准备工作空间");
             save(task);
             logWriter.log(taskId, null, "PREPARE", "INFO", "准备工作空间: " + task.getAutoBranch());
-            Path workspace = workspaceService.prepare(project, task.getAutoBranch());
-            logWriter.log(taskId, null, "PREPARE", "INFO", "工作空间就绪: " + workspace);
-            if (runtime.isCancelled(taskId)) {
-                finishCancelled(task);
+            if (abortIfNeeded(task, overallDeadline, TaskEnums.TaskStage.PREPARE)) {
                 return;
             }
+            BooleanSupplier cancelCheck = () -> runtime.isCancelled(taskId);
+            Path workspace = workspaceService.prepare(project, task.getAutoBranch(), taskId,
+                    cancelCheck, overallDeadline);
+            if (abortIfNeeded(task, overallDeadline, TaskEnums.TaskStage.PREPARE)) {
+                return;
+            }
+            logWriter.log(taskId, null, "PREPARE", "INFO", "工作空间就绪: " + workspace);
 
                 TriggerConfig config = configRepository
                         .findByProjectIdAndEnvironmentIdAndDeleteBatchId(
@@ -175,7 +196,6 @@ public class TaskOrchestrator {
 
             Environment environment = task.getEnvironmentId() == null ? null
                     : environmentRepository.findById(task.getEnvironmentId()).orElse(null);
-            long overallDeadline = overallDeadline(task);
             int index = 0;
             List<StepResultView> priorSteps = new ArrayList<>();
             for (TriggerStep step : steps) {
@@ -210,10 +230,13 @@ public class TaskOrchestrator {
                 JSONObject cfg = parse(step.getConfigJson());
                 String command = cfg.getStr("command", "");
                 String shell = cfg.getStr("shell", props.getStep().getShell());
+                Map<String, String> personalEnv = personalEnvService.loadForUser(
+                        task.getCreatedByName(), task.getEnvironmentId());
                 Map<String, String> env = envAssembler.assemble(project, environment,
-                        parseEnv(step.getEnvJson()), task.getAutoBranch(), task.getSourceBranches(),
+                        personalEnv, task.getAutoBranch(), task.getSourceBranches(),
                         task.getId(), workspace, task.getAutoCommitSha(), "1");
                 injectStepResults(env, priorSteps);
+                env.putAll(parseEnv(step.getEnvJson()));
                 try {
                     StepExpressionRoot root = new StepExpressionRoot(priorSteps,
                             taskContext(task), env);
@@ -242,8 +265,23 @@ public class TaskOrchestrator {
                         ? props.getStep().getDefaultPollIntervalSeconds()
                         : step.getPollIntervalSeconds();
 
+                // 每步至少记录命令与结果，静默命令（如 javac 成功）也能在步骤日志中看到
+                String commandLine = command == null ? ""
+                        : command.replace("\r\n", " ; ").replace("\n", " ; ");
+                logWriter.log(taskId, step.getStepIndex(), step.getName(), "INFO", "$ " + commandLine);
                 StepOutcome result = executeStep(task, taskStep, step, command, shell, workDir,
                         env, effectiveDeadline, pollSeconds);
+                if (result == StepOutcome.SUCCESS) {
+                    logWriter.log(taskId, step.getStepIndex(), step.getName(), "INFO",
+                            "步骤成功，退出码=0");
+                } else if (result == StepOutcome.FAILED) {
+                    logWriter.log(taskId, step.getStepIndex(), step.getName(), "ERROR",
+                            "步骤失败，退出码=" + taskStep.getExitCode());
+                } else if (result == StepOutcome.TIMEOUT) {
+                    logWriter.log(taskId, step.getStepIndex(), step.getName(), "ERROR", "步骤超时");
+                } else if (result == StepOutcome.CANCELLED) {
+                    logWriter.log(taskId, step.getStepIndex(), step.getName(), "WARN", "步骤已取消");
+                }
                 taskStep.setLogSize(logWriter.size(taskId, step.getStepIndex()));
                 taskStepRepository.save(taskStep);
 
@@ -346,7 +384,8 @@ public class TaskOrchestrator {
                 taskStepRepository.save(taskStep);
                 return StepOutcome.SUCCESS;
             }
-            if (result.exitCode() == 1) {
+            if (result.exitCode() == 1 && pollsOnExitOne(step)) {
+                // 仅 HTTP/JENKINS 保留 exitCode==1 轮询重试（异步任务未完成）。
                 taskStep.setResultCode(1);
                 taskStepRepository.save(taskStep);
                 long wait = Math.max(minPoll, pollSeconds * 1000L);
@@ -360,6 +399,7 @@ public class TaskOrchestrator {
                 }
                 continue;
             }
+            // SCRIPT 任何非 0 退出码立即失败，不重试、不等到整体超时。
             taskStep.setStatus(TaskEnums.StepStatus.FAILED.name());
             taskStep.setResultCode(result.exitCode());
             taskStep.setFinishedAt(LocalDateTime.now());
@@ -368,7 +408,18 @@ public class TaskOrchestrator {
         }
     }
 
-    private MergeOutcome doMerge(MergeTask task, Project project) {
+    /**
+     * 仅 HTTP/JENKINS 步骤对 exitCode==1 保留轮询重试语义。
+     *
+     * <p>SCRIPT 步骤（Sprint1 唯一脚本类型）任何非 0 退出码都应立即失败，
+     * 避免 Maven BUILD FAILURE 被当成“可重试”直到整体超时。
+     */
+    private boolean pollsOnExitOne(TriggerStep step) {
+        return TaskEnums.StepType.HTTP.name().equals(step.getStepType())
+                || TaskEnums.StepType.JENKINS.name().equals(step.getStepType());
+    }
+
+    private MergeOutcome doMerge(MergeTask task, Project project, long overallDeadline) {
         task.setStatus(TaskEnums.TaskStatus.MERGING.name());
         task.setStage(TaskEnums.TaskStage.MERGE.name());
         if (task.getStartedAt() == null) {
@@ -379,7 +430,9 @@ public class TaskOrchestrator {
                 "开始合并 " + project.getBaseBranch() + " + " + task.getSourceBranches());
         List<String> sources = task.getSourceBranches() == null ? List.of()
                 : List.of(task.getSourceBranches().split(","));
-        MergeOutcome outcome = mergeService.merge(task.getId(), project, sources, task.getAutoBranch());
+        BooleanSupplier cancelCheck = () -> runtime.isCancelled(task.getId());
+        MergeOutcome outcome = mergeService.merge(task.getId(), project, sources, task.getAutoBranch(),
+                cancelCheck, overallDeadline);
         task.setMergeFinishedAt(LocalDateTime.now());
         logWriter.log(task.getId(), null, "MERGE",
                 outcome.success() ? "INFO" : "ERROR", outcome.log());
@@ -420,8 +473,14 @@ public class TaskOrchestrator {
         save(task);
     }
 
+    private boolean isEmptySources(MergeTask task) {
+        return task.getSourceBranches() == null || task.getSourceBranches().isBlank();
+    }
+
     private void upsertAutoBranch(MergeTask task) {
-        if (task.getAutoBranch() == null) {
+        // 无来源或目标即基分支时，不写入 auto_branch 表
+        if (task.getAutoBranch() == null || isEmptySources(task)
+                || task.getAutoBranch().equals(task.getBaseBranch())) {
             return;
         }
         AutoBranch branch = autoBranchRepository
@@ -507,6 +566,45 @@ public class TaskOrchestrator {
             s.setFinishedAt(LocalDateTime.now());
             taskStepRepository.save(s);
         });
+    }
+
+    /**
+     * 阶段边界的取消/整体超时判定：先到先判，同到以 TIMEOUT 优先，命中即写终态。
+     *
+     * @param task 任务
+     * @param deadline 整体截止时间（Epoch 毫秒）
+     * @param stage 当前阶段
+     * @return 已写入终态返回 true
+     */
+    private boolean abortIfNeeded(MergeTask task, long deadline, TaskEnums.TaskStage stage) {
+        Long taskId = task.getId();
+        boolean cancelled = runtime.isCancelled(taskId);
+        boolean timedOut = System.currentTimeMillis() >= deadline;
+        if (timedOut && (!cancelled || !runtime.isCancelledBefore(taskId, deadline))) {
+            finishTimeout(task, stage);
+            return true;
+        }
+        if (cancelled) {
+            finishCancelled(task);
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * 写入整体超时终态（项目锁由 finally 统一释放，不在此重复释放）。
+     *
+     * @param task 任务
+     * @param stage 失败阶段
+     */
+    private void finishTimeout(MergeTask task, TaskEnums.TaskStage stage) {
+        task.setStatus(TaskEnums.TaskStatus.TIMEOUT.name());
+        task.setFailedStage(stage.name());
+        task.setErrorMsg("整体超时");
+        task.setMessage("整体超时");
+        task.setFinishedAt(LocalDateTime.now());
+        save(task);
+        logWriter.log(task.getId(), null, stage.name(), "WARN", "整体超时");
     }
 
     private void finishCancelled(MergeTask task) {

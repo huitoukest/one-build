@@ -1,0 +1,158 @@
+/* 步骤页私有样式（M5）；共享组件/外壳样式在 app.css，本文件只作用于 .steps-page。 */
+
+.steps-page .steps-route-hint {
+    display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center;
+    padding: 10px 16px; margin-bottom: 16px;
+    background: #CFE2FF; border: 1px solid #B6CDF7; border-radius: 6px;
+    color: #084298; font-size: var(--fs-sm);
+}
+
+.steps-page .steps-filter { margin-bottom: 8px; }
+.steps-page .filter-row {
+    display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0;
+}
+.steps-page .filter-label {
+    flex: 0 0 76px; color: var(--ob-muted); font-size: var(--fs-sm); font-weight: 600;
+}
+.steps-page #projectSearch { max-width: 420px; }
+.steps-page .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.steps-page .chip {
+    border: 1px solid var(--ob-border); background: #fff; border-radius: 16px;
+    padding: 4px 12px; cursor: pointer; color: var(--ob-muted); font-size: var(--fs-sm);
+    white-space: nowrap;
+}
+.steps-page .chip:hover { border-color: var(--ob-primary); color: var(--ob-primary); }
+.steps-page .chip.active {
+    background: var(--ob-primary); border-color: var(--ob-primary); color: #fff;
+}
+.steps-page .chip.disabled {
+    background: var(--ob-bg); border-color: var(--ob-border);
+    color: #ADB5BD; cursor: not-allowed; opacity: .7;
+}
+.steps-page .chip.disabled:hover { border-color: var(--ob-border); color: #ADB5BD; }
+.steps-page .chip .chip-sub { opacity: .8; margin-left: 4px; font-size: 11px; }
+.steps-page .current-project {
+    margin: 4px 0 8px; padding: 6px 12px; border-radius: 4px;
+    background: #E7F1FF; color: #084298; font-size: var(--fs-sm);
+}
+.steps-page .current-project.empty { background: var(--ob-bg); color: var(--ob-muted); }
+
+.steps-page .steps-toolbar {
+    display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+    margin: 12px 0; padding-top: 12px; border-top: 1px solid var(--ob-border);
+}
+.steps-page .steps-toolbar #stepNew:disabled { opacity: .5; cursor: not-allowed; }
+
+.steps-page .steps-table th { font-size: var(--fs-sm); white-space: nowrap; }
+.steps-page .steps-table td { vertical-align: middle; font-size: var(--fs-base); }
+.steps-page .steps-table .col-order { width: 64px; }
+.steps-page .steps-table .col-index { width: 56px; }
+.steps-page .steps-table .col-type { width: 88px; }
+.steps-page .steps-table .col-timeout { width: 72px; }
+.steps-page .steps-table .col-enabled { width: 72px; }
+.steps-page .steps-table .col-actions { width: 220px; }
+.steps-page .command-cell {
+    cursor: pointer; display: inline-block; max-width: 420px; overflow: hidden;
+    text-overflow: ellipsis; white-space: nowrap; vertical-align: top;
+    color: var(--ob-primary);
+}
+.steps-page .step-name .env-tag { color: var(--ob-muted); font-size: 11px; margin-left: 6px; }
+.steps-page .row-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.steps-page .row-actions button { padding: 3px 9px; font-size: var(--fs-sm); }
+.steps-page .row-actions button.danger { color: #fff; }
+
+.steps-page .steps-footer {
+    display: flex; flex-wrap: wrap; gap: 12px; align-items: center;
+    margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--ob-border);
+}
+
+.steps-page .detail-head {
+    display: flex; flex-wrap: wrap; gap: 12px; align-items: center;
+    justify-content: space-between; margin-bottom: 16px;
+}
+.steps-page .detail-head h2 { margin: 0; }
+.steps-page .detail-grid { display: flex; gap: 16px; align-items: flex-start; }
+.steps-page .detail-card { flex: 1; min-width: 0; }
+.steps-page .detail-code {
+    background: var(--ob-bg); border: 1px solid var(--ob-border); border-radius: 6px;
+    padding: 10px 12px; margin: 6px 0 14px; font-family: Consolas, "Courier New", monospace;
+    font-size: var(--fs-sm); white-space: pre-wrap; word-break: break-all;
+    max-height: 220px; overflow: auto;
+}
+.steps-page .tree-toolbar { margin: 6px 0; }
+.steps-page .tree-list {
+    list-style: none; margin: 0 0 8px; padding: 0;
+    border: 1px solid var(--ob-border); border-radius: 6px; max-height: 220px; overflow: auto;
+}
+.steps-page .tree-list li {
+    padding: 4px 9px; border-bottom: 1px solid #F2F4F7; font-size: var(--fs-sm);
+}
+.steps-page .tree-list li:last-child { border-bottom: none; }
+.steps-page .tree-list li.dir { font-weight: 600; cursor: pointer; }
+.steps-page .tree-list li.dir:hover { background: #F8F9FA; }
+.steps-page .tree-list li.file { color: var(--ob-muted); cursor: pointer; }
+
+.steps-page .env-resolve {
+    background: #E7F1FF; border: 1px solid #B6CDF7; border-radius: 6px;
+    padding: 10px 12px; font-size: var(--fs-sm); color: #084298;
+}
+.steps-page .env-resolve ol { margin: 6px 0; padding-left: 22px; }
+.steps-page .env-resolve li { margin: 2px 0; }
+.steps-page .env-resolve .env-meta { color: var(--ob-muted); font-size: 12px; }
+.steps-page .env-resolve .env-keys { font-family: Consolas, "Courier New", monospace; word-break: break-all; }
+
+.steps-page .detail-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.steps-page .detail-actions button { font-size: var(--fs-sm); }
+.steps-page .sort-field { max-width: 220px; margin-bottom: 0; }
+.steps-page .sort-field input { width: 100%; }
+
+.steps-page .rules-box {
+    margin-top: 16px; padding: 12px 16px; background: var(--ob-bg);
+    border: 1px solid var(--ob-border); border-radius: 8px;
+    font-size: 12px; color: var(--ob-muted); line-height: 1.7;
+}
+.steps-page .rules-title { font-size: var(--fs-sm); font-weight: 600; color: var(--ob-text); margin-bottom: 4px; }
+
+/* 步骤弹窗（命令详情 / 新增编辑）内的私有样式 */
+.ob-modal-card .step-form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.ob-modal-card .step-form-grid label { margin-bottom: 0; }
+.ob-modal-card .step-form-full { grid-column: 1 / -1; }
+.ob-modal-card .step-form-full input,
+.ob-modal-card .step-form-full select { width: 100%; }
+.ob-modal-card .step-command-input {
+    width: 100%; min-height: 180px; font-family: Consolas, "Courier New", monospace;
+    font-size: var(--fs-sm); white-space: pre; overflow: auto;
+}
+.ob-modal-card .step-modal-tree {
+    border: 1px solid var(--ob-border); border-radius: 6px; max-height: 160px;
+    overflow: auto; padding: 6px 10px; margin: 6px 0 12px;
+}
+.ob-modal-card .step-modal-tree .tree-item { padding: 3px 6px; cursor: pointer; }
+.ob-modal-card .step-modal-tree .tree-item:hover { background: #F8F9FA; }
+.ob-modal-card .step-modal-tree .tree-item .copy-path { color: var(--ob-primary); margin-left: 4em; }
+.ob-modal-card .step-modal-tree .tree-item.tree-up { color: var(--ob-primary); }
+.ob-modal-card .step-modal-tree .tree-item .tree-current-path {
+    color: var(--ob-muted); margin-left: 4em; font-family: Consolas, "Courier New", monospace;
+}
+.ob-modal-card .step-modal-hint { font-size: 12px; color: var(--ob-muted); }
+.ob-modal-card .step-modal-error { color: #B3261E; font-size: var(--fs-sm); margin-top: 8px; }
+.ob-modal-card .step-modal-code {
+    background: var(--ob-bg); border: 1px solid var(--ob-border); border-radius: 6px;
+    padding: 10px 12px; max-height: 260px; overflow: auto;
+    font-family: Consolas, "Courier New", monospace; font-size: var(--fs-sm);
+    white-space: pre-wrap; word-break: break-all;
+}
+.ob-modal-card .step-modal-rules {
+    background: var(--ob-bg); border: 1px solid var(--ob-border); border-radius: 6px;
+    padding: 8px 12px; margin-top: 10px; font-size: 12px; color: var(--ob-muted); line-height: 1.6;
+}
+
+@media (max-width: 1100px) {
+    .steps-page .detail-grid { flex-direction: column; }
+    .steps-page .detail-card { width: 100%; }
+}
+@media (max-width: 760px) {
+    .steps-page .filter-label { flex-basis: 100%; }
+    .steps-page .steps-table .command-cell { max-width: 180px; }
+    .steps-page .detail-head h2 { font-size: var(--fs-section); }
+}

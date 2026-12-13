@@ -15,11 +15,19 @@ public interface MergeTaskRepository extends JpaRepository<MergeTask, Long>,
 
     List<MergeTask> findByProjectIdOrderByIdDesc(Long projectId);
 
+    Optional<MergeTask> findFirstByProjectIdOrderByIdDesc(Long projectId);
+
+    Optional<MergeTask> findFirstByProjectIdAndEnvironmentIdOrderByIdDesc(
+            Long projectId, Long environmentId);
+
     boolean existsByProjectIdAndEnvironmentId(Long projectId, Long environmentId);
 
     Optional<MergeTask> findFirstByProjectIdAndCreatedByNameIsNotNullOrderByCreatedAtDesc(Long projectId);
 
     Optional<MergeTask> findFirstByProjectIdAndStatusOrderByFinishedAtDesc(Long projectId, String status);
+
+    Optional<MergeTask> findFirstByProjectIdAndEnvironmentIdAndStatusOrderByFinishedAtDesc(
+            Long projectId, Long environmentId, String status);
 
     Optional<MergeTask> findFirstByProjectIdAndStatusInOrderByFinishedAtDesc(
             Long projectId, List<String> statuses);

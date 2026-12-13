@@ -2,13 +2,16 @@ package com.onebuild.auth;
 
 import com.onebuild.common.ApiException;
 import com.onebuild.common.ApiResponse;
+import com.onebuild.config.AppProperties;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.HttpSession;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.authentication.logout.SecurityContextLogoutHandler;
 import org.springframework.security.web.context.SecurityContextRepository;
 import org.springframework.security.web.csrf.CsrfToken;
@@ -18,25 +21,42 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.time.LocalDateTime;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 @RestController
 @RequestMapping("/api/auth")
 public class AuthController {
 
+    /** 会话超时固定为 8 小时（需求文档 §9），设置页展示实际值。 */
+    private static final int SESSION_TIMEOUT_MINUTES = 8 * 60;
+
     private final AuthenticationManager authenticationManager;
     private final SecurityContextRepository securityContextRepository;
     private final LoginFailLimiter limiter;
+    private final AppUserRepository userRepository;
+    private final PasswordEncoder passwordEncoder;
+    private final AppProperties props;
 
     public AuthController(AuthenticationManager authenticationManager,
                           SecurityContextRepository securityContextRepository,
-                          LoginFailLimiter limiter) {
+                          LoginFailLimiter limiter,
+                          AppUserRepository userRepository,
+                          PasswordEncoder passwordEncoder,
+                          AppProperties props) {
         this.authenticationManager = authenticationManager;
         this.securityContextRepository = securityContextRepository;
         this.limiter = limiter;
+        this.userRepository = userRepository;
+        this.passwordEncoder = passwordEncoder;
+        this.props = props;
     }
 
     public record LoginRequest(String username, String password) {
+    }
+
+    public record PasswordRequest(String oldPassword, String newPassword) {
     }
 
     @PostMapping("/login")
@@ -60,6 +80,13 @@ public class AuthController {
             context.setAuthentication(authentication);
             SecurityContextHolder.setContext(context);
             securityContextRepository.saveContext(context, request, response);
+            userRepository.findByUsername(authentication.getName()).ifPresent(user -> {
+                HttpSession session = request.getSession(false);
+                if (session != null) {
+                    session.setAttribute(SessionVersionFilter.SESSION_VERSION_ATTRIBUTE,
+                            user.getSessionVersion() == null ? 0 : user.getSessionVersion());
+                }
+            });
             limiter.recordSuccess(key);
             return ApiResponse.ok(me(authentication));
         } catch (Exception e) {
@@ -72,6 +99,57 @@ public class AuthController {
     public ApiResponse<Void> logout(HttpServletRequest request, HttpServletResponse response) {
         new SecurityContextLogoutHandler().logout(request, response,
                 SecurityContextHolder.getContext().getAuthentication());
+        return ApiResponse.ok();
+    }
+
+    /**
+     * 修改当前登录用户密码：校验原密码 → bcrypt 新密码 → session_version++ → 当前会话失效。
+     */
+    @PostMapping("/password")
+    public ApiResponse<Void> changePassword(@RequestBody PasswordRequest body,
+                                            HttpServletRequest request) {
+        if (body == null || body.newPassword() == null || body.newPassword().isBlank()
+                || body.newPassword().length() < 8) {
+            throw ApiException.badRequest("新密码不能为空且长度不能少于 8 位");
+        }
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication == null || !authentication.isAuthenticated()
+                || "anonymousUser".equals(authentication.getPrincipal())) {
+            throw ApiException.unauthorized("未登录");
+        }
+        String username = authentication.getName();
+        LocalDateTime now = LocalDateTime.now();
+        AppUser user = userRepository.findByUsername(username).orElse(null);
+        if (user != null) {
+            if (body.oldPassword() == null
+                    || !passwordEncoder.matches(body.oldPassword(), user.getPasswordHash())) {
+                throw new ApiException(401, "BAD_CREDENTIALS", "原密码错误");
+            }
+            user.setPasswordHash(passwordEncoder.encode(body.newPassword()));
+            user.setSessionVersion((user.getSessionVersion() == null ? 0 : user.getSessionVersion()) + 1);
+            user.setUpdatedAt(now);
+            userRepository.save(user);
+        } else {
+            if (body.oldPassword() == null
+                    || !body.oldPassword().equals(props.getAdmin().getPassword())) {
+                throw new ApiException(401, "BAD_CREDENTIALS", "原密码错误");
+            }
+            AppUser created = new AppUser();
+            created.setUsername(username);
+            created.setPasswordHash(passwordEncoder.encode(body.newPassword()));
+            created.setRole("ADMIN");
+            created.setEnabled(true);
+            created.setSessionVersion(1);
+            created.setCreatedBy(0L);
+            created.setCreatedAt(now);
+            created.setUpdatedAt(now);
+            userRepository.save(created);
+        }
+        HttpSession session = request.getSession(false);
+        if (session != null) {
+            session.invalidate();
+        }
+        SecurityContextHolder.clearContext();
         return ApiResponse.ok();
     }
 
@@ -91,9 +169,11 @@ public class AuthController {
     }
 
     private Map<String, Object> me(Authentication authentication) {
-        return Map.of(
-                "username", authentication.getName(),
-                "roles", authentication.getAuthorities().stream()
-                        .map(a -> a.getAuthority()).toList());
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("username", authentication.getName());
+        result.put("roles", authentication.getAuthorities().stream()
+                .map(a -> a.getAuthority()).toList());
+        result.put("sessionTimeoutMinutes", SESSION_TIMEOUT_MINUTES);
+        return result;
     }
 }
