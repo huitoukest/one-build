@@ -14,6 +14,7 @@ public class AppProperties {
     private Merge merge = new Merge();
     private Step step = new Step();
     private Trigger trigger = new Trigger();
+    private Init init = new Init();
     private Project project = new Project();
     private Instance instance = new Instance();
     private Scheduler scheduler = new Scheduler();
@@ -68,6 +69,12 @@ public class AppProperties {
     @Data
     public static class Trigger {
         private int defaultOverallTimeoutSeconds = 3600;
+    }
+
+    @Data
+    public static class Init {
+        private int defaultTimeoutSeconds = 300;
+        private String dir = "init";
     }
 
     @Data

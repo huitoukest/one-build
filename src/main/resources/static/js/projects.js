@@ -137,7 +137,7 @@
             showView('view-logdetail');
             const params = new URLSearchParams(match[2] || '');
             const rawStep = params.get('step');
-            const stepIndex = rawStep !== null && /^\d+$/.test(rawStep) ? Number(rawStep) : undefined;
+            const stepIndex = rawStep !== null && /^-?\d+$/.test(rawStep) ? Number(rawStep) : undefined;
             loadLogDetail(Number(match[1]), stepIndex, params.get('from') === 'task');
             return;
         }
@@ -748,6 +748,9 @@
         if (!task) {
             return false;
         }
+        if (task.status === 'INITIALIZING' || task.failedStage === 'INIT') {
+            return false;
+        }
         if (['PENDING', 'MERGING', 'PUSHING', 'CONFLICT'].indexOf(task.status) >= 0) {
             return false;
         }
@@ -763,6 +766,12 @@
         if (!task) {
             return '准备中…';
         }
+        if (task.status === 'INITIALIZING') {
+            return '初始化钩子';
+        }
+        if (task.failedStage === 'INIT') {
+            return task.status === 'TIMEOUT' ? '初始化超时' : '初始化失败';
+        }
         if (['PENDING', 'MERGING'].indexOf(task.status) >= 0) {
             return '自动合并';
         }
@@ -773,12 +782,15 @@
             return '准备工作空间';
         }
         if (['EXECUTING', 'FAILED', 'TIMEOUT', 'CANCELLED', 'INTERRUPTED'].indexOf(task.status) >= 0) {
-            const running = steps.find(function (step) {
+            const business = steps.filter(function (step) {
+                return Number(step.stepIndex) >= 0;
+            });
+            const running = business.find(function (step) {
                 return step.status === 'RUNNING';
             });
             const failed = task.failedStepIndex === null || task.failedStepIndex === undefined
                 ? null
-                : steps.find(function (step) {
+                : business.find(function (step) {
                     return step.stepIndex === task.failedStepIndex;
                 });
             const current = running || failed;
@@ -809,7 +821,7 @@
     function updateProgress(task, steps) {
         const total = (task.stepTotal || 0) + 1;
         const completed = steps.filter(function (step) {
-            return step.status === 'SUCCESS';
+            return Number(step.stepIndex) >= 0 && step.status === 'SUCCESS';
         }).length;
         const done = (mergeDone(task) ? 1 : 0) + completed;
         const terminal = TERMINAL.indexOf(task.status) >= 0;
@@ -1253,6 +1265,12 @@
     }
 
     function stageStatus(task) {
+        if (task.status === 'INITIALIZING') {
+            return 'PENDING';
+        }
+        if (task.failedStage === 'INIT') {
+            return 'SKIPPED';
+        }
         if (task.status === 'CONFLICT' || task.failedStage === 'MERGE') {
             return 'FAILED';
         }
@@ -1265,6 +1283,18 @@
     function renderStages() {
         const task = state.logTask;
         const cards = [];
+        const initStep = state.logSteps.find(function (step) {
+            return Number(step.stepIndex) === -1;
+        });
+        if (initStep) {
+            cards.push({
+                key: 'step--1',
+                name: '⓪ 初始化钩子',
+                status: initStep.status,
+                duration: duration(initStep.startedAt, initStep.finishedAt),
+                stepIndex: -1
+            });
+        }
         cards.push({
             key: 'merge',
             name: '自动合并',
@@ -1273,6 +1303,9 @@
             stepIndex: null
         });
         state.logSteps.forEach(function (step) {
+            if (Number(step.stepIndex) < 0) {
+                return;
+            }
             cards.push({
                 key: 'step-' + step.stepIndex,
                 name: (step.name || '步骤 ' + step.stepIndex),

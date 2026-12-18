@@ -19,7 +19,7 @@ public class StartupRecovery {
 
     private static final Logger log = LoggerFactory.getLogger(StartupRecovery.class);
     private static final List<String> NON_TERMINAL = List.of(
-            "PENDING", "MERGING", "PUSHING", "PREPARING", "EXECUTING", "VERIFYING");
+            "PENDING", "INITIALIZING", "MERGING", "PUSHING", "PREPARING", "EXECUTING", "VERIFYING");
 
     private final MergeTaskRepository taskRepository;
     private final ProjectLockRepository lockRepository;

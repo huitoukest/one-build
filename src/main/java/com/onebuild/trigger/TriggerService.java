@@ -43,6 +43,7 @@ public class TriggerService {
 
     private final TriggerConfigRepository configRepository;
     private final TriggerStepRepository stepRepository;
+    private final TriggerInitHookRepository initRepository;
     private final ProjectRepository projectRepository;
     private final EnvironmentRepository environmentRepository;
     private final MergeTaskRepository mergeTaskRepository;
@@ -56,6 +57,7 @@ public class TriggerService {
     private final AppProperties props;
 
     public TriggerService(TriggerConfigRepository configRepository, TriggerStepRepository stepRepository,
+                          TriggerInitHookRepository initRepository,
                           ProjectRepository projectRepository, EnvironmentRepository environmentRepository,
                           MergeTaskRepository mergeTaskRepository, ProjectLockRepository lockRepository,
                           GitService gitService, GitCommandRunner runner, ScriptExecutor scriptExecutor,
@@ -63,6 +65,7 @@ public class TriggerService {
                           EnvAssembler envAssembler, PersonalEnvService personalEnvService, AppProperties props) {
         this.configRepository = configRepository;
         this.stepRepository = stepRepository;
+        this.initRepository = initRepository;
         this.projectRepository = projectRepository;
         this.environmentRepository = environmentRepository;
         this.mergeTaskRepository = mergeTaskRepository;
@@ -81,12 +84,51 @@ public class TriggerService {
                               Integer pollIntervalSeconds, Boolean enabled) {
     }
 
+    public record InitRequest(String name, String command, String shell, String workdir,
+                              Map<String, String> env, Integer timeoutSeconds, Boolean enabled) {
+    }
+
+    public Map<String, Object> getInit(Long configId) {
+        TriggerConfig config = getActiveConfig(configId);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("configId", config.getId());
+        result.put("init", initRepository.findByTriggerConfigId(config.getId())
+                .map(this::initView).orElse(null));
+        return result;
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> saveInit(Long configId, InitRequest request) {
+        TriggerConfig config = getActiveConfig(configId);
+        String operator = CurrentUser.username();
+        LocalDateTime now = LocalDateTime.now();
+        TriggerInitHook hook = initRepository.findByTriggerConfigId(config.getId())
+                .orElseGet(TriggerInitHook::new);
+        if (hook.getId() == null) {
+            hook.setTriggerConfigId(config.getId());
+            hook.setCreatedBy(operator);
+            hook.setCreatedAt(now);
+        }
+        applyInit(hook, request);
+        hook.setUpdatedBy(operator);
+        hook.setUpdatedAt(now);
+        return initView(initRepository.save(hook));
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteInit(Long configId) {
+        TriggerConfig config = getActiveConfig(configId);
+        initRepository.deleteByTriggerConfigId(config.getId());
+    }
+
     public Map<String, Object> getConfig(Long projectId, Long environmentId) {
         Optional<TriggerConfig> config = configRepository
                 .findByProjectIdAndEnvironmentIdAndDeleteBatchId(projectId, environmentId, ACTIVE_BATCH);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("config", config.map(this::configView).orElse(null));
         result.put("steps", config.map(c -> listSteps(c.getId())).orElse(List.of()));
+        result.put("init", config.map(c -> initRepository.findByTriggerConfigId(c.getId())
+                .map(this::initView).orElse(null)).orElse(null));
         return result;
     }
 
@@ -203,6 +245,22 @@ public class TriggerService {
             copy.setUpdatedAt(now);
             stepRepository.save(copy);
         }
+        TriggerConfig finalTarget = target;
+        initRepository.findByTriggerConfigId(id).ifPresent(sourceInit -> {
+            TriggerInitHook copy = new TriggerInitHook();
+            copy.setTriggerConfigId(finalTarget.getId());
+            copy.setName(sourceInit.getName());
+            copy.setEnabled(sourceInit.getEnabled());
+            copy.setConfigJson(sourceInit.getConfigJson());
+            copy.setWorkdir(sourceInit.getWorkdir());
+            copy.setEnvJson(sourceInit.getEnvJson());
+            copy.setTimeoutSeconds(sourceInit.getTimeoutSeconds());
+            copy.setCreatedBy(operator);
+            copy.setUpdatedBy(operator);
+            copy.setCreatedAt(now);
+            copy.setUpdatedAt(now);
+            initRepository.save(copy);
+        });
         return configView(target);
     }
 
@@ -271,6 +329,7 @@ public class TriggerService {
                 config.getProjectId(), config.getEnvironmentId())) {
             throw ApiException.conflict("CONFIG_IN_USE", "存在历史任务引用，禁止删除触发配置", null);
         }
+        initRepository.deleteByTriggerConfigId(id);
         stepRepository.deleteAll(
                 stepRepository.findByTriggerConfigIdOrderByStepIndexAsc(id));
         configRepository.deleteById(id);
@@ -378,6 +437,7 @@ public class TriggerService {
                     CurrentUser.username(), config.getEnvironmentId());
             Map<String, String> env = envAssembler.assemble(project, environment,
                     personalEnv, null, "", -1L, temp, "", "1");
+            env.put("OB_INIT_DIR", initDir(project.getId(), config.getEnvironmentId()).toString());
             env.putAll(parseEnv(step.getEnvJson()));
             try {
                 command = expressionEvaluator.renderCommand(command, env,
@@ -446,6 +506,32 @@ public class TriggerService {
         }
     }
 
+    private void applyInit(TriggerInitHook hook, InitRequest request) {
+        int timeout = request.timeoutSeconds() == null
+                ? props.getInit().getDefaultTimeoutSeconds() : request.timeoutSeconds();
+        if (timeout <= 0) {
+            throw ApiException.badRequest("初始化超时必须 > 0");
+        }
+        String workdir = request.workdir() == null || request.workdir().isBlank()
+                ? "." : request.workdir();
+        com.onebuild.common.PathGuard.resolveWithin(Path.of(".").toAbsolutePath().normalize(), workdir);
+        Map<String, String> env = request.env() == null ? Map.of() : request.env();
+        for (Map.Entry<String, String> entry : env.entrySet()) {
+            if (entry.getValue() != null && entry.getValue().contains("${secret.")) {
+                throw ApiException.badRequest("Sprint1 不支持 ${secret.*} 引用（Sprint3 提供）");
+            }
+        }
+        hook.setName(request.name() == null || request.name().isBlank() ? "初始化" : request.name());
+        hook.setEnabled(request.enabled() == null || request.enabled());
+        hook.setConfigJson(JSONUtil.createObj()
+                .set("command", request.command() == null ? "" : request.command())
+                .set("shell", request.shell() == null ? props.getStep().getShell() : request.shell())
+                .toString());
+        hook.setWorkdir(workdir);
+        hook.setEnvJson(JSONUtil.toJsonStr(env));
+        hook.setTimeoutSeconds(timeout);
+    }
+
     private TriggerConfig getActiveConfig(Long id) {
         TriggerConfig config = configRepository.findById(id)
                 .orElseThrow(() -> ApiException.notFound("触发配置不存在"));
@@ -493,6 +579,31 @@ public class TriggerService {
         map.put("command", cfg.getStr("command", ""));
         map.put("shell", cfg.getStr("shell", "auto"));
         map.put("env", parseEnv(step.getEnvJson()));
+        return map;
+    }
+
+    private Path initDir(Long projectId, Long environmentId) {
+        return gitService.home().resolve(props.getInit().getDir())
+                .resolve(String.valueOf(projectId))
+                .resolve(String.valueOf(environmentId));
+    }
+
+    private Map<String, Object> initView(TriggerInitHook hook) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("id", hook.getId());
+        map.put("configId", hook.getTriggerConfigId());
+        map.put("name", hook.getName());
+        map.put("enabled", hook.getEnabled());
+        map.put("workdir", hook.getWorkdir());
+        map.put("timeoutSeconds", hook.getTimeoutSeconds());
+        map.put("createdBy", hook.getCreatedBy());
+        map.put("updatedBy", hook.getUpdatedBy());
+        map.put("createdAt", hook.getCreatedAt());
+        map.put("updatedAt", hook.getUpdatedAt());
+        JSONObject cfg = parse(hook.getConfigJson());
+        map.put("command", cfg.getStr("command", ""));
+        map.put("shell", cfg.getStr("shell", "auto"));
+        map.put("env", parseEnv(hook.getEnvJson()));
         return map;
     }
 

@@ -2,7 +2,8 @@
     'use strict';
 
     const terminal = ['MERGED', 'SUCCESS', 'FAILED', 'TIMEOUT', 'CONFLICT', 'CANCELLED', 'INTERRUPTED'];
-    const RUNNING_STATUSES = ['PENDING', 'MERGING', 'PUSHING', 'MERGED', 'PREPARING', 'EXECUTING', 'VERIFYING'];
+    const RUNNING_STATUSES = ['PENDING', 'INITIALIZING', 'MERGING', 'PUSHING', 'MERGED',
+        'PREPARING', 'EXECUTING', 'VERIFYING'];
     const FAILED_STATUSES = ['FAILED', 'TIMEOUT', 'CONFLICT', 'INTERRUPTED'];
 
     const state = {
@@ -69,6 +70,12 @@
     }
 
     function mergeCardStatus(task) {
+        if (task.status === 'INITIALIZING') {
+            return 'PENDING';
+        }
+        if (task.failedStage === 'INIT') {
+            return 'SKIPPED';
+        }
         if (['PENDING', 'MERGING', 'PUSHING'].indexOf(task.status) >= 0) {
             return 'RUNNING';
         }
@@ -235,14 +242,29 @@
                 + '<span class="tk-v">' + esc(String(row[1])) + '</span></div>';
         }).join('');
 
-        const cards = [{
+        const cards = [];
+        const initStep = steps.find(function (step) {
+            return Number(step.stepIndex) === -1;
+        });
+        if (initStep) {
+            cards.push({
+                name: '⓪ 初始化钩子',
+                status: initStep.status,
+                duration: duration(initStep),
+                step: -1
+            });
+        }
+        cards.push({
             name: '① 自动合并',
             status: mergeCardStatus(task),
             duration: duration({ startedAt: task.startedAt, finishedAt: task.mergeFinishedAt || task.finishedAt }),
-            step: -1
-        }];
+            step: ''
+        });
         steps.forEach(function (step) {
             const index = (step.stepIndex === null || step.stepIndex === undefined) ? -1 : Number(step.stepIndex);
+            if (index < 0) {
+                return;
+            }
             cards.push({
                 name: step.name || ('步骤 ' + step.stepIndex),
                 status: step.status,
@@ -271,11 +293,11 @@
 
     /** 原型 01.6 语义：查看日志跳 M3 日志详情页，并带步骤下标定位。 */
     function openLogDetail(taskId, step) {
-        const raw = (step === null || step === undefined || step === '') ? -1 : Number(step);
-        const index = Number.isFinite(raw) ? raw : -1;
         const params = new URLSearchParams();
-        if (index >= 0) {
-            params.set('step', String(index));
+        // 空值表示全部日志（自动合并卡）；数字（含 -1，INIT）作为 step 过滤参数。
+        const raw = (step === null || step === undefined || step === '') ? null : Number(step);
+        if (raw !== null && Number.isFinite(raw)) {
+            params.set('step', String(raw));
         }
         // 标记来源，日志详情页可“返回任务”，而不是只能回项目日志列表。
         params.set('from', 'task');

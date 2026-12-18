@@ -17,6 +17,7 @@ import com.onebuild.task.ProjectLock;
 import com.onebuild.task.ProjectLockRepository;
 import com.onebuild.trigger.TriggerConfig;
 import com.onebuild.trigger.TriggerConfigRepository;
+import com.onebuild.trigger.TriggerInitHookRepository;
 import com.onebuild.trigger.TriggerStep;
 import com.onebuild.trigger.TriggerStepRepository;
 import org.slf4j.Logger;
@@ -28,6 +29,8 @@ import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -59,6 +62,7 @@ public class ProjectService {
     private final AutoBranchRepository autoBranchRepository;
     private final TriggerConfigRepository configRepository;
     private final TriggerStepRepository stepRepository;
+    private final TriggerInitHookRepository initRepository;
     private final MergeTaskRepository taskRepository;
     private final ProjectDeploymentService deploymentService;
     private final AppProperties props;
@@ -67,6 +71,7 @@ public class ProjectService {
                           EnvironmentRepository environmentRepository, GitService gitService,
                           ProjectLockRepository lockRepository, AutoBranchRepository autoBranchRepository,
                           TriggerConfigRepository configRepository, TriggerStepRepository stepRepository,
+                          TriggerInitHookRepository initRepository,
                           MergeTaskRepository taskRepository, ProjectDeploymentService deploymentService,
                           AppProperties props) {
         this.repository = repository;
@@ -77,6 +82,7 @@ public class ProjectService {
         this.autoBranchRepository = autoBranchRepository;
         this.configRepository = configRepository;
         this.stepRepository = stepRepository;
+        this.initRepository = initRepository;
         this.taskRepository = taskRepository;
         this.deploymentService = deploymentService;
         this.props = props;
@@ -315,6 +321,7 @@ public class ProjectService {
         repository.delete(project);
         gitService.deleteRecursively(gitService.barePath(id));
         gitService.deleteRecursively(gitService.workspacePath(id));
+        gitService.deleteRecursively(initRoot().resolve(String.valueOf(id)));
         log.info("彻底清理项目 id={}, name={}", id, project.getName());
     }
 
@@ -702,10 +709,17 @@ public class ProjectService {
 
     private void purgeConfigs(Long projectId) {
         for (TriggerConfig config : configRepository.findByProjectId(projectId)) {
+            initRepository.deleteByTriggerConfigId(config.getId());
             stepRepository.deleteAll(
                     stepRepository.findByTriggerConfigIdOrderByStepIndexAsc(config.getId()));
             configRepository.delete(config);
         }
+    }
+
+    private Path initRoot() {
+        String home = props.getHome();
+        Path base = home == null || home.isBlank() ? Paths.get("") : Paths.get(home);
+        return base.toAbsolutePath().normalize().resolve(props.getInit().getDir());
     }
 
     private void refreshMetaQuietly(Project project) {

@@ -63,6 +63,9 @@ one-build:
     shell: auto
   trigger:
     default-overall-timeout-seconds: 3600
+  init:
+    default-timeout-seconds: 300
+    dir: init                      # 相对 <home>；INIT 目录根
   instance:
     lock-file: one-build.lock
   scheduler:

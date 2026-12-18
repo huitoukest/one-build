@@ -363,6 +363,37 @@ class FrontendContractTest {
                 "\"/vendor/**\"", "SecurityConfig.java");
     }
 
+    /** W3 INIT：配置区 ID、执行编排与时间线、-1 日志深链、远程类型文案静态契约。 */
+    @Test
+    void initHookFrontendContract() throws IOException {
+        hasIds(page("steps.html"), "steps.html INIT",
+                "initHookCard", "initEnabled", "initName", "initCommand", "initShell",
+                "initWorkdir", "initTimeout", "initEnv", "initSave", "initDelete", "initMsg");
+        String steps = js("steps.js");
+        contains(steps, "+ '/init'", "steps.js INIT 接口");
+        contains(steps, "saveInit", "steps.js INIT 保存");
+        contains(steps, "deleteInit", "steps.js INIT 删除");
+
+        String tasks = js("tasks.js");
+        contains(tasks, "'INITIALIZING'", "tasks.js 初始化中状态");
+        contains(tasks, "⓪ 初始化钩子", "tasks.js INIT 时间线卡");
+        contains(tasks, "step: -1", "tasks.js INIT 日志下标");
+        contains(tasks, "index < 0", "tasks.js 业务步骤仅 >=0");
+        contains(tasks, "params.set('step', String(raw))", "tasks.js step 深链参数");
+
+        String projects = js("projects.js");
+        contains(projects, "/^-?\\d+$/", "projects.js -1 日志路由");
+        contains(projects, "step--1", "projects.js INIT 阶段卡");
+        contains(projects, "failedStage === 'INIT'", "projects.js INIT 失败阶段");
+        contains(projects, "Number(step.stepIndex) >= 0", "projects.js 进度排除 INIT");
+
+        String index = page("index.html");
+        contains(index, "GIT_HTTP", "index.html 远程 HTTP 类型");
+        contains(index, "GIT_SSH", "index.html 远程 SSH 类型");
+        absent(index, "预留", "index.html 远程类型不应标预留");
+        contains(js("projects.js"), "repoType: el('pjFRepoType').value", "projects.js 校验带类型");
+    }
+
     /** 文档约束已同步：文本包含断言，不硬编码行号。 */
     @Test
     void documentConstraintsSynchronized() throws IOException {

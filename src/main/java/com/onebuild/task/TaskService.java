@@ -37,7 +37,7 @@ public class TaskService {
 
     /** result 分组别名：status 参数存在时优先，不走分组。 */
     private static final Map<String, Set<String>> RESULT_GROUPS = Map.of(
-            "RUNNING", Set.of("PENDING", "MERGING", "PUSHING", "MERGED",
+            "RUNNING", Set.of("PENDING", "INITIALIZING", "MERGING", "PUSHING", "MERGED",
                     "PREPARING", "EXECUTING", "VERIFYING"),
             "SUCCESS", Set.of("SUCCESS"),
             "FAILED", Set.of("FAILED", "TIMEOUT", "CONFLICT", "INTERRUPTED"),

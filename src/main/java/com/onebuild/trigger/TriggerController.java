@@ -73,6 +73,23 @@ public class TriggerController {
         return ApiResponse.ok();
     }
 
+    @GetMapping("/{id}/init")
+    public ApiResponse<Map<String, Object>> getInit(@PathVariable Long id) {
+        return ApiResponse.ok(service.getInit(id));
+    }
+
+    @PutMapping("/{id}/init")
+    public ApiResponse<Map<String, Object>> saveInit(@PathVariable Long id,
+                                                     @RequestBody TriggerService.InitRequest request) {
+        return ApiResponse.ok(service.saveInit(id, request));
+    }
+
+    @DeleteMapping("/{id}/init")
+    public ApiResponse<Void> deleteInit(@PathVariable Long id) {
+        service.deleteInit(id);
+        return ApiResponse.ok();
+    }
+
     @GetMapping("/{id}/steps")
     public ApiResponse<List<Map<String, Object>>> steps(@PathVariable Long id) {
         return ApiResponse.ok(service.listSteps(id));

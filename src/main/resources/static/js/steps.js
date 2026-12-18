@@ -22,6 +22,7 @@
         configList: [],
         config: null,
         configId: null,
+        init: null,                // 当前项目+环境的初始化钩子视图
         rows: [],                  // 步骤视图行（附加 configId/environmentId/environmentName/_key）
         visibleRows: [],
         execMap: {},               // '${environmentId}:${stepIndex}' -> 最近任务步骤状态
@@ -204,6 +205,85 @@
             OB.toast(e.message, true);
         }
         renderConfigMsg();
+        await loadInit();
+    }
+
+    async function loadInit() {
+        state.init = null;
+        if (state.configId) {
+            try {
+                const data = await OB.api('/api/trigger-configs/' + state.configId + '/init');
+                state.init = data.init || null;
+            } catch (e) {
+                state.init = null;
+            }
+        }
+        renderInit();
+    }
+
+    function renderInit() {
+        const canEdit = !!state.configId;
+        $('initSave').disabled = !canEdit;
+        $('initDelete').disabled = !canEdit || !state.init;
+        const msg = $('initMsg');
+        if (!state.projectId || state.envFilter === 'all') {
+            msg.textContent = '请选择项目与具体环境后再配置初始化钩子';
+        } else if (!state.configId) {
+            msg.textContent = '请先新增步骤创建触发配置，再配置初始化钩子';
+        } else {
+            msg.textContent = state.init
+                ? '初始化钩子已配置，先于合并与全部步骤执行' : '尚未配置初始化钩子，保存后先于合并执行';
+        }
+        const init = state.init || {};
+        $('initEnabled').checked = init.enabled === undefined ? true : !!init.enabled;
+        $('initName').value = init.name || '初始化';
+        $('initCommand').value = init.command || '';
+        $('initShell').value = init.shell || 'auto';
+        $('initWorkdir').value = init.workdir || '.';
+        $('initTimeout').value = init.timeoutSeconds || 300;
+        $('initEnv').value = envText(init.env || {});
+    }
+
+    async function saveInit() {
+        if (!state.configId) {
+            OB.toast('请先新增步骤创建触发配置', true);
+            return;
+        }
+        const payload = {
+            name: $('initName').value.trim() || '初始化',
+            command: $('initCommand').value,
+            shell: $('initShell').value || 'auto',
+            workdir: $('initWorkdir').value.trim() || '.',
+            env: parseEnv($('initEnv').value),
+            timeoutSeconds: Number($('initTimeout').value) || 300,
+            enabled: $('initEnabled').checked
+        };
+        try {
+            state.init = await OB.api('/api/trigger-configs/' + state.configId + '/init', {
+                method: 'PUT', body: JSON.stringify(payload)
+            });
+            renderInit();
+            OB.toast('初始化钩子已保存');
+        } catch (e) {
+            OB.toast('保存失败：' + e.message, true);
+        }
+    }
+
+    async function deleteInit() {
+        if (!state.configId) {
+            return;
+        }
+        if (!await OB.confirm('确认删除初始化钩子？删除后触发任务将不再执行。')) {
+            return;
+        }
+        try {
+            await OB.api('/api/trigger-configs/' + state.configId + '/init', { method: 'DELETE' });
+            state.init = null;
+            renderInit();
+            OB.toast('初始化钩子已删除');
+        } catch (e) {
+            OB.toast('删除失败：' + e.message, true);
+        }
     }
 
     function decorate(step, configId, environmentId, environmentName, envKey) {
@@ -1130,6 +1210,8 @@
             renderProjectChips();
         });
         $('refreshProjects').addEventListener('click', loadBaseData);
+        $('initSave').addEventListener('click', saveInit);
+        $('initDelete').addEventListener('click', deleteInit);
         $('stepNew').addEventListener('click', function () {
             openStepModal(null);
         });

@@ -23,6 +23,8 @@ import com.onebuild.project.Project;
 import com.onebuild.project.ProjectRepository;
 import com.onebuild.trigger.TriggerConfig;
 import com.onebuild.trigger.TriggerConfigRepository;
+import com.onebuild.trigger.TriggerInitHook;
+import com.onebuild.trigger.TriggerInitHookRepository;
 import com.onebuild.trigger.TriggerStep;
 import com.onebuild.trigger.TriggerStepRepository;
 import org.slf4j.Logger;
@@ -30,7 +32,9 @@ import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.ArrayList;
@@ -50,6 +54,7 @@ public class TaskOrchestrator {
     private final EnvironmentRepository environmentRepository;
     private final TriggerConfigRepository configRepository;
     private final TriggerStepRepository triggerStepRepository;
+    private final TriggerInitHookRepository initRepository;
     private final AutoBranchRepository autoBranchRepository;
     private final MergeService mergeService;
     private final WorkspaceService workspaceService;
@@ -65,6 +70,7 @@ public class TaskOrchestrator {
     public TaskOrchestrator(MergeTaskRepository taskRepository, TaskStepRepository taskStepRepository,
                             ProjectRepository projectRepository, EnvironmentRepository environmentRepository,
                             TriggerConfigRepository configRepository, TriggerStepRepository triggerStepRepository,
+                            TriggerInitHookRepository initRepository,
                             AutoBranchRepository autoBranchRepository, MergeService mergeService,
                              WorkspaceService workspaceService, ScriptExecutor scriptExecutor,
                              StepExpressionEvaluator expressionEvaluator,
@@ -76,6 +82,7 @@ public class TaskOrchestrator {
         this.environmentRepository = environmentRepository;
         this.configRepository = configRepository;
         this.triggerStepRepository = triggerStepRepository;
+        this.initRepository = initRepository;
         this.autoBranchRepository = autoBranchRepository;
         this.mergeService = mergeService;
         this.workspaceService = workspaceService;
@@ -130,6 +137,17 @@ public class TaskOrchestrator {
                 return;
             }
             Project project = loadProject(task);
+            TriggerConfig config = configRepository
+                    .findByProjectIdAndEnvironmentIdAndDeleteBatchId(
+                            task.getProjectId(), task.getEnvironmentId(), 0L)
+                    .orElseThrow(() -> new IllegalStateException("触发配置不存在"));
+            // INIT 先于自动合并、工作空间准备与全部业务步骤；停用/未配置时原流程不变
+            TriggerInitHook initHook = initRepository.findByTriggerConfigId(config.getId()).orElse(null);
+            if (initHook != null && Boolean.TRUE.equals(initHook.getEnabled())) {
+                if (!runInit(task, project, config, initHook, overallDeadline)) {
+                    return;
+                }
+            }
             MergeOutcome outcome;
             if (isEmptySources(task)) {
                 // 无来源分支：直接使用基分支（master），跳过合并与推送
@@ -170,10 +188,6 @@ public class TaskOrchestrator {
             }
             logWriter.log(taskId, null, "PREPARE", "INFO", "工作空间就绪: " + workspace);
 
-                TriggerConfig config = configRepository
-                        .findByProjectIdAndEnvironmentIdAndDeleteBatchId(
-                                task.getProjectId(), task.getEnvironmentId(), 0L)
-                        .orElseThrow(() -> new IllegalStateException("触发配置不存在"));
             List<TriggerStep> steps = triggerStepRepository
                     .findByTriggerConfigIdAndDeleteBatchIdOrderByStepIndexAsc(config.getId(), 0L)
                     .stream().filter(s -> Boolean.TRUE.equals(s.getEnabled())).toList();
@@ -235,6 +249,7 @@ public class TaskOrchestrator {
                 Map<String, String> env = envAssembler.assemble(project, environment,
                         personalEnv, task.getAutoBranch(), task.getSourceBranches(),
                         task.getId(), workspace, task.getAutoCommitSha(), "1");
+                env.put("OB_INIT_DIR", initDir(task).toString());
                 injectStepResults(env, priorSteps);
                 env.putAll(parseEnv(step.getEnvJson()));
                 try {
@@ -333,6 +348,162 @@ public class TaskOrchestrator {
             runtime.clear(taskId);
             logWriter.clear(taskId);
         }
+    }
+
+    /**
+     * 执行初始化钩子：先于合并/工作空间/全部业务步骤。
+     *
+     * @return true 表示成功可继续原流程；false 表示已写入终态，调用方应 return
+     */
+    private boolean runInit(MergeTask task, Project project, TriggerConfig config,
+                            TriggerInitHook hook, long overallDeadline) {
+        Long taskId = task.getId();
+        String name = hook.getName() == null || hook.getName().isBlank() ? "初始化" : hook.getName();
+        if (abortIfNeeded(task, overallDeadline, TaskEnums.TaskStage.INIT)) {
+            return false;
+        }
+        task.setStatus(TaskEnums.TaskStatus.INITIALIZING.name());
+        task.setStage(TaskEnums.TaskStage.INIT.name());
+        task.setMessage("初始化环境");
+        if (task.getStartedAt() == null) {
+            task.setStartedAt(LocalDateTime.now());
+        }
+        save(task);
+
+        TaskStep taskStep = taskStepRepository.findByTaskIdAndStepIndex(taskId, -1)
+                .orElseGet(TaskStep::new);
+        taskStep.setTaskId(taskId);
+        taskStep.setStepIndex(-1);
+        taskStep.setStepType("INIT");
+        taskStep.setName(name);
+        taskStep.setStatus(TaskEnums.StepStatus.RUNNING.name());
+        taskStep.setAttempts(0);
+        taskStep.setLogSize(0L);
+        taskStep.setStartedAt(LocalDateTime.now());
+        taskStep.setFinishedAt(null);
+        taskStep.setResultCode(null);
+        taskStep.setExitCode(null);
+        taskStep = taskStepRepository.save(taskStep);
+
+        logWriter.log(taskId, -1, "INIT", "INFO", "开始初始化钩子: " + name);
+        try {
+            Long environmentId = task.getEnvironmentId() != null
+                    ? task.getEnvironmentId() : config.getEnvironmentId();
+            Path initDir = homeDir().resolve(props.getInit().getDir())
+                    .resolve(String.valueOf(task.getProjectId()))
+                    .resolve(String.valueOf(environmentId));
+            Files.createDirectories(initDir);
+            Path workDir = PathGuard.resolveWithin(initDir, hook.getWorkdir());
+            Environment environment = task.getEnvironmentId() == null ? null
+                    : environmentRepository.findById(task.getEnvironmentId()).orElse(null);
+            Map<String, String> personalEnv = personalEnvService.loadForUser(
+                    task.getCreatedByName(), task.getEnvironmentId());
+            Map<String, String> env = envAssembler.assemble(project, environment, personalEnv,
+                    task.getAutoBranch(), task.getSourceBranches(), taskId, initDir, "", "1");
+            env.put("OB_INIT_DIR", initDir.toString());
+            env.putAll(parseEnv(hook.getEnvJson()));
+
+            JSONObject cfg = parse(hook.getConfigJson());
+            String command = cfg.getStr("command", "");
+            String shell = cfg.getStr("shell", props.getStep().getShell());
+            try {
+                command = expressionEvaluator.renderCommand(command, env,
+                        new StepExpressionRoot(List.of(), taskContext(task), env));
+            } catch (Exception e) {
+                return failInit(task, taskStep, "初始化脚本渲染失败: " + Masking.mask(e.getMessage()));
+            }
+            String commandLine = command == null ? ""
+                    : command.replace("\r\n", " ; ").replace("\n", " ; ");
+            logWriter.log(taskId, -1, "INIT", "INFO", "$ " + commandLine);
+
+            long timeout = hook.getTimeoutSeconds() == null
+                    ? props.getInit().getDefaultTimeoutSeconds() : hook.getTimeoutSeconds();
+            if (timeout <= 0) {
+                timeout = props.getInit().getDefaultTimeoutSeconds();
+            }
+            long initDeadline = System.currentTimeMillis() + timeout * 1000L;
+            long effectiveDeadline = Math.min(initDeadline, overallDeadline);
+            ScriptExecutor.AttemptResult result = scriptExecutor.runOnce(
+                    workDir, taskId, taskStep, "INIT", command, shell, effectiveDeadline, env);
+            taskStep.setExitCode(result.exitCode());
+            taskStep.setLastBodyExcerpt(truncate(result.excerpt()));
+            taskStep.setLogSize(logWriter.size(taskId, -1));
+            if (result.cancelled()) {
+                taskStep.setStatus(TaskEnums.StepStatus.CANCELLED.name());
+                taskStep.setFinishedAt(LocalDateTime.now());
+                taskStepRepository.save(taskStep);
+                logWriter.log(taskId, -1, "INIT", "WARN", "初始化钩子已取消");
+                finishCancelled(task);
+                return false;
+            }
+            if (result.timedOut()) {
+                taskStep.setStatus(TaskEnums.StepStatus.TIMEOUT.name());
+                taskStep.setResultCode(-1);
+                taskStep.setFinishedAt(LocalDateTime.now());
+                taskStepRepository.save(taskStep);
+                boolean overall = System.currentTimeMillis() >= overallDeadline;
+                task.setStatus(overall ? TaskEnums.TaskStatus.TIMEOUT.name()
+                        : TaskEnums.TaskStatus.FAILED.name());
+                task.setFailedStage(TaskEnums.TaskStage.INIT.name());
+                task.setErrorMsg(overall ? "整体超时" : "初始化钩子超时: " + name);
+                task.setMessage(overall ? "整体超时" : "初始化钩子超时");
+                task.setFinishedAt(LocalDateTime.now());
+                save(task);
+                logWriter.log(taskId, -1, "INIT", "ERROR", "初始化钩子超时");
+                return false;
+            }
+            if (result.exitCode() == 0) {
+                taskStep.setStatus(TaskEnums.StepStatus.SUCCESS.name());
+                taskStep.setResultCode(0);
+                taskStep.setFinishedAt(LocalDateTime.now());
+                taskStepRepository.save(taskStep);
+                logWriter.log(taskId, -1, "INIT", "INFO", "初始化钩子成功，退出码=0");
+                return true;
+            }
+            taskStep.setStatus(TaskEnums.StepStatus.FAILED.name());
+            taskStep.setResultCode(result.exitCode());
+            taskStep.setFinishedAt(LocalDateTime.now());
+            taskStepRepository.save(taskStep);
+            task.setStatus(TaskEnums.TaskStatus.FAILED.name());
+            task.setFailedStage(TaskEnums.TaskStage.INIT.name());
+            task.setErrorMsg("初始化钩子失败: " + name + " 退出码=" + result.exitCode());
+            task.setMessage("初始化失败");
+            task.setFinishedAt(LocalDateTime.now());
+            save(task);
+            logWriter.log(taskId, -1, "INIT", "ERROR", "初始化钩子失败，退出码=" + result.exitCode());
+            return false;
+        } catch (Exception e) {
+            return failInit(task, taskStep, "初始化钩子异常: " + Masking.mask(e.getMessage()));
+        }
+    }
+
+    /** INIT 失败/渲染/目录异常统一写终态：任务 FAILED、failed_stage=INIT、step(-1) FAILED。 */
+    private boolean failInit(MergeTask task, TaskStep taskStep, String message) {
+        taskStep.setStatus(TaskEnums.StepStatus.FAILED.name());
+        taskStep.setFinishedAt(LocalDateTime.now());
+        taskStep.setLogSize(logWriter.size(task.getId(), -1));
+        taskStepRepository.save(taskStep);
+        task.setStatus(TaskEnums.TaskStatus.FAILED.name());
+        task.setFailedStage(TaskEnums.TaskStage.INIT.name());
+        task.setErrorMsg(message);
+        task.setMessage("初始化失败");
+        task.setFinishedAt(LocalDateTime.now());
+        save(task);
+        logWriter.log(task.getId(), -1, "INIT", "ERROR", message);
+        return false;
+    }
+
+    /** INIT 持久目录与业务步骤共用：<home>/<init.dir>/<projectId>/<environmentId>。 */
+    private Path initDir(MergeTask task) {
+        return homeDir().resolve(props.getInit().getDir())
+                .resolve(String.valueOf(task.getProjectId()))
+                .resolve(String.valueOf(task.getEnvironmentId()));
+    }
+
+    private Path homeDir() {
+        String home = props.getHome();
+        Path base = home == null || home.isBlank() ? Paths.get("") : Paths.get(home);
+        return base.toAbsolutePath().normalize();
     }
 
     private StepOutcome executeStep(MergeTask task, TaskStep taskStep, TriggerStep step, String command,
