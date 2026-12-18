@@ -93,12 +93,11 @@
             + (showUsername ? '' : ' style="display:none"') + '>'
             + '<label for="crFUsername">' + usernameLabel + '</label>'
             + '<input id="crFUsername" type="text" value="' + esc(item ? item.username : '') + '"></div>';
-        let secretHint = isEdit
+        const baseSecretHint = isEdit
             ? '留空表示不修改；已保存的值 AES-GCM 加密存储并脱敏展示。'
             : '值将 AES-GCM 加密存储并脱敏展示。';
-        if (authType === 'SSH_KEY') {
-            secretHint += ' SSH_KEY 请粘贴 PEM/OpenSSH 私钥全文（含 BEGIN / END 行）。';
-        }
+        const sshSecretHint = ' SSH_KEY 请粘贴 PEM/OpenSSH 私钥全文（含 BEGIN / END 行）。';
+        const secretHint = baseSecretHint + (authType === 'SSH_KEY' ? sshSecretHint : '');
         const modal = OB.modal({
             title: isEdit ? '弹窗 · 编辑凭证' : '弹窗 · 新增凭证',
             body: '<div class="cr-form-field"><label for="crFType">类型</label>' + typeControl
@@ -108,7 +107,7 @@
                 + usernameRow
                 + '<div class="cr-form-field"><label for="crFSecret">值</label>'
                 + '<input id="crFSecret" type="password" autocomplete="new-password">'
-                + '<div class="hint">' + secretHint + '</div></div>'
+                + '<div class="hint" id="crFSecretHint">' + secretHint + '</div></div>'
                 + '<div id="crFormErr" class="cr-modal-err"></div>',
             actions: [
                 { label: '取消', onClick: function () { modal.close(); } },
@@ -145,14 +144,15 @@
         });
         if (!isEdit) {
             modal.element.querySelector('#crFType').addEventListener('change', function (event) {
-                const needUsername = event.target.value === 'USERNAME_PASSWORD'
-                    || event.target.value === 'TOKEN';
+                const type = event.target.value;
+                const needUsername = type === 'USERNAME_PASSWORD' || type === 'TOKEN';
                 modal.element.querySelector('#crUserRow').style.display = needUsername ? '' : 'none';
                 const label = modal.element.querySelector('label[for="crFUsername"]');
                 if (label) {
-                    label.textContent = event.target.value === 'TOKEN'
-                        ? '用户名（可选，默认 oauth2）' : '用户名';
+                    label.textContent = type === 'TOKEN' ? '用户名（可选，默认 oauth2）' : '用户名';
                 }
+                modal.element.querySelector('#crFSecretHint').textContent =
+                    baseSecretHint + (type === 'SSH_KEY' ? sshSecretHint : '');
             });
         }
     }
