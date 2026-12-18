@@ -2,12 +2,16 @@ package com.onebuild.credential;
 
 import com.onebuild.common.ApiException;
 import com.onebuild.common.CryptoService;
+import com.onebuild.common.SecretScrubber;
 import com.onebuild.environment.EnvironmentRepository;
+import com.onebuild.git.GitService;
 import com.onebuild.project.Project;
 import com.onebuild.project.ProjectRepository;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -17,19 +21,30 @@ import java.util.Set;
 public class CredentialService {
 
     private static final Set<String> AUTH_TYPES = Set.of("TOKEN", "SSH_KEY", "USERNAME_PASSWORD");
+    private static final int RESULT_MAX = 255;
 
     private final CredentialRepository repository;
     private final CryptoService cryptoService;
     private final ProjectRepository projectRepository;
     private final EnvironmentRepository environmentRepository;
+    private final GitService gitService;
 
+    /** 兼容既有单测构造：无 GitService（远程测试回退本地校验）。 */
     public CredentialService(CredentialRepository repository, CryptoService cryptoService,
                              ProjectRepository projectRepository,
                              EnvironmentRepository environmentRepository) {
+        this(repository, cryptoService, projectRepository, environmentRepository, null);
+    }
+
+    @Autowired
+    public CredentialService(CredentialRepository repository, CryptoService cryptoService,
+                             ProjectRepository projectRepository,
+                             EnvironmentRepository environmentRepository, GitService gitService) {
         this.repository = repository;
         this.cryptoService = cryptoService;
         this.projectRepository = projectRepository;
         this.environmentRepository = environmentRepository;
+        this.gitService = gitService;
     }
 
     public List<Map<String, Object>> list() {
@@ -85,28 +100,109 @@ public class CredentialService {
     }
 
     /**
-     * 凭证测试（解密有效性占位，不做真实 git ls-remote）。
-     *
-     * <p>成功或失败均回写 last_tested_at / last_test_result；凭证不存在沿用 NOT_FOUND 业务码。
+     * 凭证测试（兼容旧签名）：无显式远程上下文时，自动取引用项目，否则本地校验。
      */
     public Map<String, Object> test(Long id) {
+        return test(id, null, null);
+    }
+
+    /**
+     * 凭证测试：有远程上下文则执行真实 git ls-remote；否则回退本地解密/格式校验。
+     *
+     * <p>成功或失败均回写 last_tested_at / last_test_result（脱敏、截断 255）；
+     * 凭证不存在沿用 NOT_FOUND，失败以 message 返回不抛 5xx。
+     */
+    public Map<String, Object> test(Long id, String repoUrl, String repoType) {
         Credential credential = get(id);
-        String result;
+        boolean valid = true;
+        String secret = null;
         try {
-            String secret = decryptSecret(id);
+            secret = decryptSecret(id);
             if ("SSH_KEY".equals(credential.getAuthType())) {
                 validateSshKey(secret);
-                result = "SSH_KEY 凭证可解密、格式有效（未做远程认证）";
-            } else {
-                result = "本地 FILE_PATH 凭证有效/可解密，无需远程认证";
             }
         } catch (Exception e) {
-            result = "凭证失效：测试未通过（" + e.getMessage() + "）";
+            valid = false;
         }
+        List<String> secrets = secret == null ? List.of() : List.of(secret);
+        String result;
+        if (!valid) {
+            result = "凭证失效：测试未通过（凭证不可解密或格式不正确）";
+        } else {
+            Context context = resolveContext(id, repoUrl, repoType);
+            if (context == null || "FILE_PATH".equals(context.type()) || gitService == null) {
+                result = localMessage(credential.getAuthType());
+            } else if (!compatible(credential.getAuthType(), context.type())) {
+                result = "凭证类型与仓库类型不匹配：测试未通过";
+            } else {
+                try {
+                    gitService.lsRemote(context.url(), context.type(), id);
+                    result = "远程仓库认证成功，凭证有效（git ls-remote）";
+                } catch (Exception e) {
+                    result = "凭证失效：测试未通过（"
+                            + SecretScrubber.scrub(String.valueOf(e.getMessage()), secrets) + "）";
+                }
+            }
+        }
+        String safe = truncate(SecretScrubber.scrub(result, secrets), RESULT_MAX);
         credential.setLastTestedAt(LocalDateTime.now());
-        credential.setLastTestResult(result);
+        credential.setLastTestResult(safe);
         repository.save(credential);
-        return Map.of("message", result);
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("message", safe);
+        data.put("success", safe.contains("成功") || safe.contains("有效"));
+        return data;
+    }
+
+    private Context resolveContext(Long id, String repoUrl, String repoType) {
+        if (repoUrl != null && !repoUrl.isBlank()) {
+            String type = repoType == null || repoType.isBlank() ? infer(repoUrl) : repoType;
+            return new Context(repoUrl, type);
+        }
+        return projectRepository.findByCredentialIdAndDeletedAtIsNull(id).stream()
+                .min(Comparator.comparing(Project::getId,
+                        Comparator.nullsLast(Comparator.naturalOrder())))
+                .map(p -> new Context(p.getRepoUrl(), p.getRepoType()))
+                .orElse(null);
+    }
+
+    private static String infer(String url) {
+        String lower = url.toLowerCase();
+        if (lower.startsWith("http://") || lower.startsWith("https://")) {
+            return "GIT_HTTP";
+        }
+        if (lower.startsWith("ssh://")
+                || lower.matches("^[A-Za-z0-9._-]+@[A-Za-z0-9._:-]+:[^\\s]+$")) {
+            return "GIT_SSH";
+        }
+        return "FILE_PATH";
+    }
+
+    private static boolean compatible(String authType, String repoType) {
+        if ("GIT_SSH".equalsIgnoreCase(repoType)) {
+            return "SSH_KEY".equals(authType);
+        }
+        if ("GIT_HTTP".equalsIgnoreCase(repoType)) {
+            return "TOKEN".equals(authType) || "USERNAME_PASSWORD".equals(authType);
+        }
+        return false;
+    }
+
+    private static String localMessage(String authType) {
+        if ("SSH_KEY".equals(authType)) {
+            return "SSH_KEY 凭证可解密、格式有效（未做远程认证）";
+        }
+        return "本地 FILE_PATH 凭证有效/可解密，无需远程认证";
+    }
+
+    private static String truncate(String text, int max) {
+        if (text == null) {
+            return "";
+        }
+        return text.length() > max ? text.substring(0, max) : text;
+    }
+
+    private record Context(String url, String type) {
     }
 
     private void validateSshKey(String secret) {

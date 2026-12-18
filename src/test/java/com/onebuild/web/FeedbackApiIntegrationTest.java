@@ -214,6 +214,7 @@ class FeedbackApiIntegrationTest {
     @Test
     @WithMockUser(username = "admin", roles = "ADMIN")
     void projectTypeOnlyUpdateSucceeds() throws Exception {
+        // 新契约：本地路径改 GIT_HTTP 被拒绝（400，明确原因），不再返回“顺延”。
         String suffix = String.valueOf(System.nanoTime());
         Project project = newProject("type-" + suffix);
         String body = "{\"name\":\"" + project.getName() + "\",\"repoUrl\":\""
@@ -221,10 +222,11 @@ class FeedbackApiIntegrationTest {
                 + "\",\"repoType\":\"GIT_HTTP\",\"baseBranch\":\"master\"}";
         mockMvc.perform(put("/api/projects/" + project.getId()).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content(body))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.code").value(0))
-                .andExpect(jsonPath("$.data.repoType").value("GIT_HTTP"))
-                .andExpect(jsonPath("$.data.message", containsString("顺延")));
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message", containsString("http")))
+                .andExpect(jsonPath("$.message", org.hamcrest.Matchers.not(containsString("顺延"))));
+        org.junit.jupiter.api.Assertions.assertEquals("FILE_PATH",
+                projectRepository.findById(project.getId()).orElseThrow().getRepoType());
     }
 
     @Test

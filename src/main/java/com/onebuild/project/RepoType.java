@@ -3,7 +3,7 @@ package com.onebuild.project;
 /**
  * 仓库地址类型。
  *
- * 本期仅 {@link #FILE_PATH} 可用；远程类型字段预留。
+ * Sprint 2.1 起 {@link #FILE_PATH} / {@link #GIT_HTTP} / {@link #GIT_SSH} 均可用。
  */
 public enum RepoType {
     FILE_PATH,
@@ -28,11 +28,11 @@ public enum RepoType {
     }
 
     /**
-     * 是否为本期可用类型。
+     * 是否为可用类型（保留方法兼容旧调用；当前三种类型均可用）。
      *
-     * @return 文件路径返回 true
+     * @return 始终返回 true
      */
     public boolean available() {
-        return this == FILE_PATH;
+        return true;
     }
 }

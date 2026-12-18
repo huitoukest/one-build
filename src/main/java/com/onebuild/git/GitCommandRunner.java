@@ -97,7 +97,7 @@ public class GitCommandRunner {
     }
 
     /**
-     * 带取消谓词与整体超时预算的 git 命令执行（增量 overload，现有 run 行为不变）。
+     * 带取消谓词与整体超时预算的 git 命令执行（旧签名保留，委托新 overload）。
      *
      * @param workDir 工作目录，可为空
      * @param repoKey 仓库锁键
@@ -109,6 +109,19 @@ public class GitCommandRunner {
      */
     public GitResult run(Path workDir, String repoKey, Long taskId, BooleanSupplier cancelCheck,
                          long deadlineMillis, String... command) {
+        return run(workDir, repoKey, taskId, cancelCheck, deadlineMillis, null, command);
+    }
+
+    /**
+     * 带认证 env 的取消/整体超时版（新增 overload，旧签名全部保留）。
+     *
+     * <p>基础 env 先写入，再 {@code env.putAll(extraEnv)} 让认证变量覆盖；命令参数不含秘密，
+     * env 不记日志。
+     *
+     * @param extraEnv 认证等附加环境变量，可为空
+     */
+    public GitResult run(Path workDir, String repoKey, Long taskId, BooleanSupplier cancelCheck,
+                         long deadlineMillis, Map<String, String> extraEnv, String... command) {
         Object lock = locks.computeIfAbsent(repoKey, k -> new Object());
         synchronized (lock) {
             Process process = null;
@@ -131,6 +144,9 @@ public class GitCommandRunner {
                 env.put("GIT_AUTHOR_EMAIL", props.getGit().getIdentityEmail());
                 env.put("GIT_COMMITTER_NAME", props.getGit().getIdentityName());
                 env.put("GIT_COMMITTER_EMAIL", props.getGit().getIdentityEmail());
+                if (extraEnv != null) {
+                    env.putAll(extraEnv);
+                }
                 pb.redirectErrorStream(true);
                 Process started = pb.start();
                 process = started;

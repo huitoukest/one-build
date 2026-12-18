@@ -42,6 +42,9 @@ one-build:
     identity-email: one-build@local
     push-option: ""
     command-timeout-seconds: 600
+    ssh-known-hosts: accept-new   # accept-new | strict
+    known-hosts-file: ""          # 空 => <home>/known_hosts
+    ssh-program: ssh              # 管理员可配自定义 OpenSSH 路径/命令
   merge:
     branch-prefix: auto_merge/
     max-branches: 20

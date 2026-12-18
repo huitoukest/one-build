@@ -38,7 +38,8 @@ public class ProjectController {
                                  Long credentialId, String baseBranch) {
     }
 
-    public record ValidateRequest(String repoUrl) {
+    /** 缺省 repoType/credentialId 等价 FILE_PATH，兼容旧前端调用。 */
+    public record ValidateRequest(String repoUrl, String repoType, Long credentialId) {
     }
 
     public record EnabledRequest(Boolean enabled) {
@@ -71,7 +72,8 @@ public class ProjectController {
 
     @PostMapping("/validate")
     public ApiResponse<Map<String, Object>> validate(@RequestBody ValidateRequest request) {
-        return ApiResponse.ok(service.validateRepo(request.repoUrl()));
+        return ApiResponse.ok(service.validateRepo(request.repoUrl(), request.repoType(),
+                request.credentialId()));
     }
 
     @PutMapping("/{id}")

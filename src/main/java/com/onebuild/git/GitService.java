@@ -1,11 +1,11 @@
 package com.onebuild.git;
 
 import com.onebuild.common.ApiException;
-import com.onebuild.common.Masking;
 import com.onebuild.config.AppProperties;
 import com.onebuild.project.Project;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.nio.file.Files;
@@ -28,10 +28,18 @@ public class GitService {
 
     private final AppProperties props;
     private final GitCommandRunner runner;
+    private final GitAuthProvider authProvider;
 
+    /** 兼容旧测试构造：无认证提供者（远程调用使用 noop 会话）。 */
     public GitService(AppProperties props, GitCommandRunner runner) {
+        this(props, runner, null);
+    }
+
+    @Autowired
+    public GitService(AppProperties props, GitCommandRunner runner, GitAuthProvider authProvider) {
         this.props = props;
         this.runner = runner;
+        this.authProvider = authProvider;
     }
 
     public Path home() {
@@ -50,13 +58,37 @@ public class GitService {
         return "bare:" + project.getId();
     }
 
+    private GitAuthSession open(String repoUrl, String repoType, Long credentialId) {
+        return authProvider == null ? GitAuthSession.noop() : authProvider.open(repoUrl, repoType, credentialId);
+    }
+
+    private GitAuthSession open(Project project) {
+        return authProvider == null ? GitAuthSession.noop() : authProvider.open(project);
+    }
+
+    /** 旧签名保持：FILE_PATH / 本地仓库校验，不解密凭证。 */
     public String lsRemote(String repoUrl) {
         GitResult result = runner.run(null, "lsremote:" + repoUrl, null, 30,
                 "git", "ls-remote", repoUrl);
         if (!result.ok()) {
-            throw ApiException.badRequest("仓库连接失败: " + Masking.mask(trim(result.output())));
+            throw ApiException.badRequest("仓库连接失败: "
+                    + GitErrorMapper.describe(result, "FILE_PATH", List.of(), "仓库连接失败"));
         }
         return result.output();
+    }
+
+    /** 远程签名：带一次性认证材料执行 git ls-remote。 */
+    public String lsRemote(String repoUrl, String repoType, Long credentialId) {
+        try (GitAuthSession auth = open(repoUrl, repoType, credentialId)) {
+            GitResult result = runner.run(null, "lsremote:" + repoUrl, null, null,
+                    System.currentTimeMillis() + 30_000L, auth.env(),
+                    "git", "ls-remote", repoUrl);
+            if (!result.ok()) {
+                throw ApiException.badRequest("仓库连接失败: "
+                        + GitErrorMapper.describe(result, repoType, auth.secrets(), "仓库连接失败"));
+            }
+            return result.output();
+        }
     }
 
     public void ensureBare(Project project) {
@@ -64,27 +96,37 @@ public class GitService {
         if (Files.exists(bare)) {
             return;
         }
-        try {
-            Files.createDirectories(bare.getParent());
-            GitResult result = runner.run(null, repoKey(project),
-                    "git", "clone", "--bare", project.getRepoUrl(), bare.toString());
-            if (!result.ok()) {
-                throw ApiException.badRequest("初始化 bare 缓存失败: " + Masking.mask(trim(result.output())));
+        try (GitAuthSession auth = open(project)) {
+            try {
+                Files.createDirectories(bare.getParent());
+                GitResult result = runner.run(null, repoKey(project), auth.env(), 0,
+                        "git", "clone", "--bare", project.getRepoUrl(), bare.toString());
+                if (!result.ok()) {
+                    throw ApiException.badRequest("初始化 bare 缓存失败: "
+                            + GitErrorMapper.describe(result, project.getRepoType(), auth.secrets(),
+                            "初始化 bare 缓存失败"));
+                }
+            } catch (ApiException e) {
+                throw e;
+            } catch (Exception e) {
+                throw new IllegalStateException("创建 bare 缓存失败", e);
             }
-        } catch (Exception e) {
-            if (e instanceof ApiException apiException) {
-                throw apiException;
-            }
-            throw new IllegalStateException("创建 bare 缓存失败", e);
+        } catch (GitAuthException e) {
+            throw ApiException.badRequest(e.getMessage());
         }
     }
 
     public void fetchPrune(Project project) {
         ensureBare(project);
-        GitResult result = runner.run(null, repoKey(project),
-                "git", "--git-dir", barePath(project.getId()).toString(), "fetch", "--prune", "origin");
-        if (!result.ok()) {
-            throw ApiException.badRequest("fetch 失败: " + Masking.mask(trim(result.output())));
+        try (GitAuthSession auth = open(project)) {
+            GitResult result = runner.run(null, repoKey(project), auth.env(), 0,
+                    "git", "--git-dir", barePath(project.getId()).toString(), "fetch", "--prune", "origin");
+            if (!result.ok()) {
+                throw ApiException.badRequest("fetch 失败: "
+                        + GitErrorMapper.describe(result, project.getRepoType(), auth.secrets(), "fetch 失败"));
+            }
+        } catch (GitAuthException e) {
+            throw ApiException.badRequest(e.getMessage());
         }
     }
 
@@ -95,7 +137,7 @@ public class GitService {
                 "for-each-ref", "--format=%(refname:short)%09%(committerdate:unix)%09%(authorname)",
                 "refs/heads");
         if (!result.ok()) {
-            throw ApiException.badRequest("读取分支失败: " + Masking.mask(trim(result.output())));
+            throw ApiException.badRequest("读取分支失败: " + GitErrorMapper.trim(result.output()));
         }
         ZoneId zone = ZoneId.of(props.getScheduler().getTimezone());
         String prefix = props.getMerge().getBranchPrefix();
@@ -132,14 +174,6 @@ public class GitService {
                 "git", "--git-dir", barePath(project.getId()).toString(),
                 "rev-parse", "--verify", "--quiet", "refs/heads/" + branch);
         return result.ok();
-    }
-
-    private String trim(String text) {
-        if (text == null) {
-            return "";
-        }
-        String t = text.strip();
-        return t.length() > 500 ? t.substring(0, 500) : t;
     }
 
     public void deleteRecursively(Path root) {

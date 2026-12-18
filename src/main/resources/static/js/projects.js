@@ -92,8 +92,8 @@
     function repoTypeLabel(type) {
         return {
             FILE_PATH: '文件路径',
-            GIT_HTTP: 'Git HTTP（预留）',
-            GIT_SSH: 'Git SSH（预留）'
+            GIT_HTTP: 'Git HTTP（HTTPS/HTTP）',
+            GIT_SSH: 'Git SSH'
         }[type] || type || '-';
     }
 
@@ -1029,10 +1029,16 @@
     }
 
     async function validateRepo() {
+        const credential = el('pjFCredential').value;
+        const body = {
+            repoUrl: el('pjFRepo').value.trim(),
+            repoType: el('pjFRepoType').value,
+            credentialId: credential ? Number(credential) : null
+        };
         try {
             const info = await OB.api('/api/projects/validate', {
                 method: 'POST',
-                body: JSON.stringify({ repoUrl: el('pjFRepo').value.trim() })
+                body: JSON.stringify(body)
             });
             el('pjValidateMsg').textContent = info.message || '仓库连接成功';
         } catch (e) {
@@ -1551,6 +1557,16 @@
         });
 
         el('pjValidate').addEventListener('click', validateRepo);
+        el('pjFRepoType').addEventListener('change', function () {
+            const type = el('pjFRepoType').value;
+            if (type === 'GIT_SSH') {
+                el('pjValidateMsg').textContent = 'Git SSH 需绑定 SSH_KEY 凭证，地址为 ssh:// 或 user@host:path';
+            } else if (type === 'GIT_HTTP') {
+                el('pjValidateMsg').textContent = 'Git HTTP 凭证可选：TOKEN（用户名默认 oauth2）/ USERNAME_PASSWORD';
+            } else {
+                el('pjValidateMsg').textContent = '';
+            }
+        });
         el('pjFormSubmit').addEventListener('click', submitForm);
         el('pjFormCancel').addEventListener('click', function () {
             // 编辑取消回到原项目详情；新建取消回列表

@@ -135,8 +135,8 @@
                 <div class="pj-field"><label for="pjFRepoType">地址类型</label>
                     <select id="pjFRepoType">
                         <option value="FILE_PATH">文件路径</option>
-                        <option value="GIT_HTTP" disabled>Git HTTP（预留）</option>
-                        <option value="GIT_SSH" disabled>Git SSH（预留）</option>
+                        <option value="GIT_HTTP">Git HTTP（HTTPS/HTTP）</option>
+                        <option value="GIT_SSH">Git SSH</option>
                     </select>
                 </div>
                 <div class="pj-field"><label for="pjFCredential">凭证</label><select id="pjFCredential"></select></div>
@@ -150,8 +150,8 @@
                 <h3>业务规则</h3>
                 <ul>
                     <li>名称 / repo_url 全局唯一（含禁用与回收站）。</li>
-                    <li>文件路径类型保存前执行 git ls-remote 校验，失败给出原因。</li>
-                    <li>git http / ssh 字段预留，本期置灰不可选；不支持按账号远程检索。</li>
+                    <li>所有类型保存前执行 git ls-remote 连通性校验（远程带凭证），失败不保存并脱敏展示原因。</li>
+                    <li>Git HTTP 支持 TOKEN / USERNAME_PASSWORD（TOKEN 用户名默认 oauth2），Git SSH 必须绑定 SSH_KEY；地址禁止内嵌账号密码；不支持按账号远程检索。</li>
                     <li>仅管理员可创建项目。</li>
                     <li>编辑：忙碌时仓库地址 / 基准分支 / 凭证置灰不可改；禁用项目只能查看。</li>
                 </ul>

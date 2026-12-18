@@ -3,6 +3,7 @@ package com.onebuild.project;
 import com.onebuild.common.ApiException;
 import com.onebuild.common.PageResult;
 import com.onebuild.config.AppProperties;
+import com.onebuild.credential.Credential;
 import com.onebuild.credential.CredentialRepository;
 import com.onebuild.environment.Environment;
 import com.onebuild.environment.EnvironmentRepository;
@@ -127,7 +128,8 @@ public class ProjectService {
         }
         RepoType type = parseType(repoType);
         validateCredential(credentialId);
-        String deferNotice = validateRepoConnection(repoUrl, type);
+        validateRemoteRules(repoUrl, type, credentialId);
+        validateRepoConnection(repoUrl, type, credentialId);
         Project project = new Project();
         project.setName(name);
         project.setRepoUrl(repoUrl);
@@ -140,17 +142,34 @@ public class ProjectService {
         project.setUpdatedAt(LocalDateTime.now());
         project = repository.save(project);
         refreshMetaQuietly(project);
-        return withDeferNotice(view(project), deferNotice);
+        return view(project);
     }
 
     /**
-     * 校验仓库连接。
+     * 校验仓库连接（兼容旧签名，等价 FILE_PATH）。
      *
      * @param repoUrl 仓库地址
      * @return 校验结果
      */
     public Map<String, Object> validateRepo(String repoUrl) {
-        gitService.lsRemote(repoUrl);
+        return validateRepo(repoUrl, "FILE_PATH", null);
+    }
+
+    /**
+     * 校验仓库连接：远程类型按类型与凭证做真实 ls-remote。
+     *
+     * @param repoUrl 仓库地址
+     * @param repoType 地址类型，可空（默认 FILE_PATH）
+     * @param credentialId 凭证 ID，可空
+     * @return 校验结果
+     */
+    public Map<String, Object> validateRepo(String repoUrl, String repoType, Long credentialId) {
+        if (repoUrl == null || repoUrl.isBlank()) {
+            throw ApiException.badRequest("仓库地址不能为空");
+        }
+        RepoType type = parseType(repoType);
+        validateRemoteRules(repoUrl, type, credentialId);
+        validateRepoConnection(repoUrl, type, credentialId);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("success", true);
         result.put("message", "仓库连接成功");
@@ -194,9 +213,9 @@ public class ProjectService {
         if (changedCredential) {
             validateCredential(credentialId);
         }
-        String deferNotice = null;
-        if (changedRepo) {
-            deferNotice = validateRepoConnection(repoUrl, type);
+        if (changedRepo || (type != RepoType.FILE_PATH && changedCredential)) {
+            validateRemoteRules(repoUrl, type, credentialId);
+            validateRepoConnection(repoUrl, type, credentialId);
         }
         project.setName(name);
         project.setRepoUrl(repoUrl);
@@ -210,7 +229,7 @@ public class ProjectService {
             gitService.deleteRecursively(gitService.workspacePath(project.getId()));
         }
         refreshMetaQuietly(project);
-        return withDeferNotice(view(project), deferNotice);
+        return view(project);
     }
 
     /**
@@ -551,35 +570,64 @@ public class ProjectService {
     }
 
     /**
-     * 校验仓库连接，远程类型顺延提示而不硬拒绝。
-     *
-     * @param repoUrl 仓库地址
-     * @param type 地址类型
-     * @return 远程类型的顺延提示，本地类型返回 null
+     * 远程 URL 语法与凭证类型兼容校验（FILE_PATH 保持现状，不校验凭证类型）。
      */
-    private String validateRepoConnection(String repoUrl, RepoType type) {
-        if (type.available()) {
-            gitService.lsRemote(repoUrl);
-            return null;
+    private void validateRemoteRules(String repoUrl, RepoType type, Long credentialId) {
+        if (type == RepoType.FILE_PATH) {
+            return;
         }
-        String deferNotice = "远程类型顺延 S2，当前不做连通性校验/凭证注入";
-        log.info("远程仓库类型顺延,跳过连通性校验与凭证注入 type={}, repoUrl={}, 提示={}",
-                type, repoUrl, deferNotice);
-        return deferNotice;
+        if (type == RepoType.GIT_HTTP) {
+            if (!repoUrl.matches("(?i)https?://.+")) {
+                throw ApiException.badRequest("Git HTTP 仓库地址必须为 http:// 或 https:// 开头");
+            }
+            if (repoUrl.matches("(?i)^[^\\s]+://[^/@\\s]+@")) {
+                throw ApiException.badRequest("仓库地址禁止内嵌用户名/密码");
+            }
+            if (credentialId != null) {
+                Credential credential = credentialRepository.findById(credentialId)
+                        .orElseThrow(() -> ApiException.badRequest("凭证不存在"));
+                String authType = credential.getAuthType();
+                if (!"TOKEN".equals(authType) && !"USERNAME_PASSWORD".equals(authType)) {
+                    throw ApiException.badRequest("GIT_HTTP 仅支持 TOKEN 或 USERNAME_PASSWORD 凭证");
+                }
+                if ("USERNAME_PASSWORD".equals(authType)
+                        && (credential.getUsername() == null || credential.getUsername().isBlank())) {
+                    throw ApiException.badRequest("USERNAME_PASSWORD 凭证的用户名不能为空");
+                }
+            }
+            return;
+        }
+        boolean sshUrl = repoUrl.matches("(?i)ssh://.+")
+                || repoUrl.matches("^[A-Za-z0-9._-]+@[A-Za-z0-9._:-]+:[^\\s]+$");
+        if (!sshUrl) {
+            throw ApiException.badRequest("GIT_SSH 仓库地址必须为 ssh:// 或 user@host:path 格式");
+        }
+        if (credentialId == null) {
+            throw ApiException.badRequest("GIT_SSH 需要绑定 SSH_KEY 凭证");
+        }
+        Credential credential = credentialRepository.findById(credentialId)
+                .orElseThrow(() -> ApiException.badRequest("凭证不存在"));
+        if (!"SSH_KEY".equals(credential.getAuthType())) {
+            throw ApiException.badRequest("GIT_SSH 需要绑定 SSH_KEY 凭证");
+        }
     }
 
     /**
-     * 为项目视图附加顺延提示，供响应体透出。
-     *
-     * @param view 项目视图
-     * @param deferNotice 顺延提示，可为 null
-     * @return 项目视图
+     * 真实连通性校验：失败抛 400，调用方在写库前调用，失败不落库。
      */
-    private Map<String, Object> withDeferNotice(Map<String, Object> view, String deferNotice) {
-        if (deferNotice != null && !deferNotice.isBlank()) {
-            view.put("message", deferNotice);
+    private void validateRepoConnection(String repoUrl, RepoType type, Long credentialId) {
+        try {
+            if (type == RepoType.FILE_PATH) {
+                gitService.lsRemote(repoUrl);
+            } else {
+                gitService.lsRemote(repoUrl, type.name(), credentialId);
+            }
+        } catch (ApiException e) {
+            throw e;
+        } catch (Exception e) {
+            throw ApiException.badRequest("仓库连接失败: "
+                    + com.onebuild.common.Masking.mask(String.valueOf(e.getMessage())));
         }
-        return view;
     }
 
     private void cascadeConfigEnabled(Long projectId, boolean enabled) {

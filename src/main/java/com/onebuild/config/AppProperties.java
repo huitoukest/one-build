@@ -40,6 +40,9 @@ public class AppProperties {
         private String workspaceDir = "workspace";
         private String pushOption = "";
         private int commandTimeoutSeconds = 600;
+        private String sshKnownHosts = "accept-new";
+        private String knownHostsFile = "";
+        private String sshProgram = "ssh";
     }
 
     @Data

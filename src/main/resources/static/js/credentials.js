@@ -87,13 +87,18 @@
             : '<select id="crFType">' + AUTH_TYPES.map(function (type) {
                 return '<option value="' + type + '"' + (type === authType ? ' selected' : '') + '>' + type + '</option>';
             }).join('') + '</select>';
+        const showUsername = authType === 'USERNAME_PASSWORD' || authType === 'TOKEN';
+        const usernameLabel = authType === 'TOKEN' ? '用户名（可选，默认 oauth2）' : '用户名';
         const usernameRow = '<div class="cr-form-field" id="crUserRow"'
-            + (authType === 'USERNAME_PASSWORD' ? '' : ' style="display:none"') + '>'
-            + '<label for="crFUsername">用户名</label>'
+            + (showUsername ? '' : ' style="display:none"') + '>'
+            + '<label for="crFUsername">' + usernameLabel + '</label>'
             + '<input id="crFUsername" type="text" value="' + esc(item ? item.username : '') + '"></div>';
-        const secretHint = isEdit
+        let secretHint = isEdit
             ? '留空表示不修改；已保存的值 AES-GCM 加密存储并脱敏展示。'
             : '值将 AES-GCM 加密存储并脱敏展示。';
+        if (authType === 'SSH_KEY') {
+            secretHint += ' SSH_KEY 请粘贴 PEM/OpenSSH 私钥全文（含 BEGIN / END 行）。';
+        }
         const modal = OB.modal({
             title: isEdit ? '弹窗 · 编辑凭证' : '弹窗 · 新增凭证',
             body: '<div class="cr-form-field"><label for="crFType">类型</label>' + typeControl
@@ -112,7 +117,7 @@
                     const body = {
                         name: modal.element.querySelector('#crFName').value.trim(),
                         authType: type,
-                        username: type === 'USERNAME_PASSWORD'
+                        username: (type === 'USERNAME_PASSWORD' || type === 'TOKEN')
                             ? modal.element.querySelector('#crFUsername').value.trim() : null,
                         secret: modal.element.querySelector('#crFSecret').value
                     };
@@ -140,8 +145,14 @@
         });
         if (!isEdit) {
             modal.element.querySelector('#crFType').addEventListener('change', function (event) {
-                modal.element.querySelector('#crUserRow').style.display =
-                    event.target.value === 'USERNAME_PASSWORD' ? '' : 'none';
+                const needUsername = event.target.value === 'USERNAME_PASSWORD'
+                    || event.target.value === 'TOKEN';
+                modal.element.querySelector('#crUserRow').style.display = needUsername ? '' : 'none';
+                const label = modal.element.querySelector('label[for="crFUsername"]');
+                if (label) {
+                    label.textContent = event.target.value === 'TOKEN'
+                        ? '用户名（可选，默认 oauth2）' : '用户名';
+                }
             });
         }
     }
