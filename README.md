@@ -2,11 +2,11 @@
 
 > 内部自动化构建工具：多分支自动合并、推送与部署编排，前后端一体。
 >
-> 当前阶段：**Sprint 1（开发中）**。接口、配置与数据库结构可能随迭代调整。
+> 当前阶段：**Sprint 2.1（远程 Git HTTPS/SSH + 初始化钩子 INIT）开发中（W0.5 原型/PRD 评审与 W1 文档门禁阶段）**。接口、配置与数据库结构可能随迭代调整。
 
 ## 项目简介
 
-one-build 是一个面向内部团队的自动化构建/部署工具。它把多个开发分支按稳定规则合并到临时目标分支，推送回仓库，再按环境执行有序的构建/部署步骤；未选来源分支时直接部署基分支（master）。后续迭代支持回调、部署后验证与更多仓库类型。工具本身不内置具体构建逻辑，具体动作由用户配置的步骤完成。
+one-build 是一个面向内部团队的自动化构建/部署工具。它把多个开发分支按稳定规则合并到临时目标分支，推送回仓库，再按环境执行有序的构建/部署步骤；未选来源分支时直接部署基分支（master）。Sprint 2.1 正在把远程 Git 仓库（HTTPS/SSH）与初始化钩子（INIT）接入闭环；回调协议/状态跟踪/回调驱动步骤顺延 Sprint 2.2，HTTP/JENKINS 步骤与部署后验证等见 Sprint 3。工具本身不内置具体构建逻辑，具体动作由用户配置的步骤完成。
 
 - **AI 辅助开发**：需求分析、设计、编码、测试与文档由 AI 辅助生成，人工负责目标设定、评审与验收。
 - **前后端一体**：Spring Boot 后端 + 原生 HTML/CSS/JS 前端，打包为单个可执行 JAR，适合单机内网部署。
@@ -27,16 +27,27 @@ one-build 是一个面向内部团队的自动化构建/部署工具。它把多
 - **任务编排**：项目锁、合并/触发状态机、整体超时、取消本人任务、启动恢复、增量日志、每步日志截断（默认 3000 行）。
 - **界面**：6 主 tab（项目/任务/步骤/环境/凭证/个人设置，白底顶栏 + 激活下划线、无侧栏）、登录回跳与 URL Hash 深链、1280×720–3840×2160 无横向溢出适配；时间统一 `YYYY-MM-DD HH:MM:SS`。
 
+## 本轮功能范围（Sprint 2.1，开发中；评审通过前不进入编码）
+
+- **远程 Git 接入**：`GIT_HTTP`（http/https，TOKEN / USERNAME_PASSWORD）与 `GIT_SSH`（SSH_KEY）可用；保存/编辑执行真实 `git ls-remote` 连通性校验，失败不落库、原因脱敏；URL 禁止内嵌凭据。
+- **凭证注入**：HTTPS 走 `GIT_ASKPASS` + 禁用 credential helper，SSH 走 `GIT_SSH_COMMAND` + 临时私钥（POSIX 600、用后删除）+ known_hosts（默认 `accept-new`）；临时材料唯一命名、异常/取消清理、日志与响应脱敏；凭证测试连接执行真实远程校验（TOKEN 默认用户 `oauth2`）。
+- **分支/合并/推送/工作空间**：远程全链路认证；普通推送（非 force）；`push-option` 非空追加 `-o <value>`（默认 `""`，不擅改）；冲突不推送中间结果；取消/超时可中断远程操作。
+- **初始化钩子 INIT**：挂「项目 + 环境」的单一 SCRIPT 钩子，仅 TRIGGER 任务先于自动合并与全部业务步骤执行；独立目录 `<home>/init/<projectId>/<environmentId>/` 与 `OB_INIT_DIR`；退出码 0 成功/非 0 立即失败（无轮询）；`INITIALIZING/INIT`、`failed_stage=INIT`、`step_index=-1`；进度不计 INIT。
+- **前端与文档**：项目表单远程类型去“预留”、凭证页真实测试结果、步骤页 INIT 配置区、任务/日志页 INIT 时间线与 `stepIndex=-1` 过滤；无 CDN/构建链；PRD/Sprint 文档按 `doc/需求文档.md` v1.5 同步。
+
+> 2.1 范围与验收见 `doc/sprint2.1.md`；回调协议/状态跟踪/回调驱动步骤顺延 2.2（`doc/sprint2.2.md`）。
+
 ## 迭代计划
 
 | Sprint | 状态 | 主题与主要内容 |
 |---|---|---|
-| Sprint 1 | **开发中（当前）** | 基础骨架、本地 Git 合并推送、SCRIPT 步骤、任务/锁/日志、前端闭环；按 v1.3/v1.4 使用反馈持续修订 |
-| Sprint 2 | 规划 | 远程 Git（HTTPS/SSH）拉取与凭证注入；`POST /api/callback` 回调协议；任务/步骤状态与增量日志跟踪 |
+| Sprint 1 | 已交付（v1.4） | 基础骨架、本地 Git 合并推送、SCRIPT 步骤、任务/锁/日志、前端闭环；按 v1.3/v1.4 使用反馈持续修订 |
+| Sprint 2.1 | **当前（开发中，文档门禁）** | 远程 Git（HTTPS/SSH）拉取与凭证注入、连通性校验、凭证真实测试、分支/合并/推送/工作空间全链路；初始化钩子 INIT |
+| Sprint 2.2 | 规划（顺延） | `POST /api/callback` 回调协议；任务/步骤状态跟踪增量与回调驱动步骤（见 `doc/sprint2.2.md`） |
 | Sprint 3 | 规划 | HTTP / JENKINS 步骤；部署后验证；撤销；取消/强制取消；目标分支与日志清理；普通用户与审计；远程 SSH 部署 |
 | Sprint 4 | 规划 | SVN 来源、分支/路径浏览、SVN 合并与提交推送 |
 
-> 计划可能随使用反馈调整；详细需求与迭代拆解见 `doc/需求文档.md`、`doc/sprint1.md` ~ `doc/sprint4.md`。
+> 计划可能随使用反馈调整；详细需求与迭代拆解见 `doc/需求文档.md` v1.5、`doc/sprint1.md`、`doc/sprint2.md`（2.1/2.2 总览）、`doc/sprint2.1.md`、`doc/sprint2.2.md`、`doc/sprint3.md`、`doc/sprint4.md`。
 
 ## 技术栈
 
@@ -66,9 +77,12 @@ java -jar target/one-build-1.0.0-SNAPSHOT.jar
 
 ```bash
 mvn test
+# 仅跑前端/文档静态契约机检（快速门禁）
+mvn -q -Dtest=FrontendContractTest test
 ```
 
 - 单元/集成测试使用临时目录，不依赖外部测试仓库。
+- Sprint 2.1 远程 Git 自动化测试用本地夹具：smart-HTTP（`http://127.0.0.1:<随机端口>/repo.git`）验证认证/拉取/合并/推送/凭证测试链路，SSH 用命令组合单测与可选 fake-ssh 夹具；**不依赖真实公网 Git 平台/SSH 服务器**，真实远端为人工/环境门控的可选验证。INIT 用本地 `FILE_PATH` 夹具验证顺序/失败/超时/取消/时间线。
 - 前端 E2E：在 `../test-support/e2e` 下执行 `node run-e2e.mjs`。
 - `test-support` 是与本仓库同级的**本地测试项目**（其中 `hello-world` 为独立 Git 仓库），仅用于测试夹具与 E2E；它不属于本仓库、不提交到 GitHub，也不是 git submodule。
 
