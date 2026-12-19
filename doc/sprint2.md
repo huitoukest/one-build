@@ -1,20 +1,20 @@
-# Sprint 2 总览：2.1 远程 Git 接入 + INIT（本轮） / 2.2 回调与状态跟踪（顺延）
+# Sprint 2 总览：2.1 远程 Git 接入 + INIT（本轮） / 2.2 回调与状态跟踪 + 部署时自动分支清理（顺延）
 
 > 状态：v1.5 拆分定稿。依赖 Sprint1 完成并验收通过。
 > 依据：`需求文档.md` v1.5、`req.md`、`design.md`。
-> 拆分口径（唯一）：**2.1（本轮）= 远程 Git `GIT_HTTP`/`GIT_SSH` 全链路 + 初始化钩子 INIT；2.2（顺延）= 回调协议 / 任务与步骤状态跟踪增量 / 回调驱动步骤**。2.1 与 2.2 范围互斥、验收不重叠。
+> 拆分口径（唯一）：**2.1（本轮）= 远程 Git `GIT_HTTP`/`GIT_SSH` 全链路 + 初始化钩子 INIT；2.2（顺延）= 回调协议 / 任务与步骤状态跟踪增量 / 回调驱动步骤 / 部署时自动分支清理**（每次部署检查 30 日（可配置）内无提交的自动生成 `auto_xxx` 分支并自动删除，本次仅记录需求）。2.1 与 2.2 范围互斥、验收不重叠。
 
 ## 1. 迭代目标与拆分
 
 在 Sprint1 本地 Git + 本地脚本闭环基础上：
 
 - **2.1（本轮实施）**：支持远程 Git 仓库接入（`GIT_HTTP` http/https + TOKEN/USERNAME_PASSWORD，`GIT_SSH` + SSH_KEY），打通凭证注入、保存/编辑连通性校验、分支读取、合并临时副本、持久工作空间、普通推送全链路；新增初始化钩子 INIT（TRIGGER 任务先于自动合并与全部业务步骤执行）。
-- **2.2（顺延，不在本轮编码）**：`POST /api/callback` 回调协议、任务/步骤状态跟踪增量、回调驱动步骤（SCRIPT「执行后等待回调」、为 JENKINS 复用）。范围与验收迁移至 `doc/sprint2.2.md`。
+- **2.2（顺延，不在本轮编码）**：`POST /api/callback` 回调协议、任务/步骤状态跟踪增量、回调驱动步骤（SCRIPT「执行后等待回调」、为 JENKINS 复用）、部署时自动分支清理（每次部署检查 30 日（可配置）内无提交的自动生成 `auto_xxx` 分支并自动删除，本次仅记录需求）。范围与验收迁移至 `doc/sprint2.2.md`。
 
 | 子迭代 | 范围（唯一口径） | 文档 | 实施波次 |
 |---|---|---|---|
 | **2.1（本轮）** | 远程 Git（HTTPS/SSH）凭证注入 / 拉取 / 分支 / 合并 / 推送 / 凭证真实测试 / 脱敏 / known_hosts / 临时材料清理 + 初始化钩子 INIT | `doc/sprint2.1.md` | W1（文档）+ W2（远程 Git）+ W3（INIT） |
-| **2.2（顺延）** | 回调协议 / 状态跟踪增量 / 回调驱动步骤（含原 `sprint2.md` 这部分内容） | `doc/sprint2.2.md` | 后续 2.2 轮次（依赖 2.1 完成） |
+| **2.2（顺延）** | 回调协议 / 状态跟踪增量 / 回调驱动步骤 / 部署时自动分支清理（含原 `sprint2.md` 这部分内容） | `doc/sprint2.2.md` | 后续 2.2 轮次（依赖 2.1 完成） |
 
 ## 2. 闭环演示
 
@@ -24,7 +24,7 @@
 
 ### 2.2（顺延）
 
-触发一个「回调驱动」步骤（脚本或外部系统上报）→ 通过 `POST /api/callback` 上报 `RUNNING/SUCCESS/FAILED` → 任务与步骤状态、`externalId`、增量日志实时推进 → 成功或失败。详见 `doc/sprint2.2.md`。
+触发一个「回调驱动」步骤（脚本或外部系统上报）→ 通过 `POST /api/callback` 上报 `RUNNING/SUCCESS/FAILED` → 任务与步骤状态、`externalId`、增量日志实时推进 → 成功或失败。每次部署另检查本工具自动生成的 `auto_xxx` 分支，30 日（可配置）内无提交则自动删除。详见 `doc/sprint2.2.md`。
 
 ## 3. 功能范围（需求映射）
 
@@ -45,6 +45,7 @@
 | 回调协议（2.2） | `POST /api/callback`、一次性令牌常量时间比较、`stepIndex` 校验、`status` 枚举、`resultCode` 映射、`detailUrl` 校验、消息追加、终态不可覆盖、进度只前进 | 4.8，REQ（2.2） |
 | 状态跟踪（2.2） | `task_step` 运行态、`callback_total_steps/current_step`、`external_id`、双时间线、增量日志 `afterId` 的 2.2 增量 | 4.12/5.10/5.11 |
 | 回调驱动步骤（2.2） | SCRIPT「执行后等待回调」模式，注入 `callbackUrl/callbackToken/taskId/stepIndex`；为 JENKINS 复用 | 4.7.3/4.8 |
+| 自动分支清理（2.2 新增需求记录） | 每次部署时检查本工具自动生成的目标分支 `auto_xxx`（默认前缀 `auto_merge/`，以 `one-build.merge.branch-prefix` 为准）是否在 30 日（可配置，默认 30）内有提交，无提交则自动删除；不处理非本工具生成分支；本次仅记录需求 | 4.11（补充；与定时清理关系待 2.2 设计确认） |
 
 ## 4. 关键设计要点
 
@@ -56,7 +57,7 @@
 ## 5. 不在本迭代
 
 - **2.1 不做（写入 gaps/后续迭代）**：回调协议、回调令牌、回调幂等/终态不可覆盖；回调驱动 SCRIPT 模式、JENKINS/HTTP 步骤（2.2/Sprint3）；任务/步骤状态跟踪 2.2 增量；`${secret.NAME}` 密钥引用（Sprint3）；新 Maven 依赖；改 `push-option` 默认值/强制 `[skip ci]`；代理/自定义 CA/跳过 TLS 校验；真实公网/SSH 服务器自动化验证；修改原原型 `doc/pencil/on-build.epgz`。
-- **2.2 不在本轮 2.1 编码**：回调通道与状态跟踪增量（见 `doc/sprint2.2.md`）。
+- **2.2 不在本轮 2.1 编码**：回调通道与状态跟踪增量、部署时自动分支清理（见 `doc/sprint2.2.md`）。
 - Sprint3/Sprint4 范围见 `doc/sprint3.md`、`doc/sprint4.md`（HTTP/JENKINS 步骤、部署后验证、撤销、清理、用户/审计、SVN 等）。
 
 ## 6. 验收（对应需求 10.x / `req.md`）
