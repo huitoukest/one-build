@@ -363,35 +363,92 @@ class FrontendContractTest {
                 "\"/vendor/**\"", "SecurityConfig.java");
     }
 
-    /** W3 INIT：配置区 ID、执行编排与时间线、-1 日志深链、远程类型文案静态契约。 */
+    /**
+     * W3 统一步骤模型静态契约（REQ-10 / AC-23）。
+     *
+     * <p>旧 INIT 卡片、{@code /init}、{@code /steps/order}、{@code step:-1}、硬编码 ⓪/① 卡片与
+     * {@code step--1} 守卫已按设计 §11.2 删除；此处断言新 UI 的真实标识与仍适用的共享守卫。</p>
+     */
     @Test
-    void initHookFrontendContract() throws IOException {
-        hasIds(page("steps.html"), "steps.html INIT",
-                "initHookCard", "initEnabled", "initName", "initCommand", "initShell",
-                "initWorkdir", "initTimeout", "initEnv", "initSave", "initDelete", "initMsg");
+    void unifiedStepsFrontendContract() throws IOException {
+        // 步骤页：无 INIT 卡片与旧排序值文案；类别筛选 / 排序值 / 内置 / AUTO 关键标识真实存在
+        String stepsHtml = page("steps.html");
+        absent(stepsHtml, "initHookCard", "steps.html 不应保留独立 INIT 配置卡片");
+        absent(stepsHtml, "排序值（≥1）", "steps.html 不应保留旧「排序值 ≥1」文案");
+        hasIds(stepsHtml, "steps.html", "typeChips", "stepBody", "stepNew", "stepsPager",
+                "viewCommand", "stepsDetail", "detailCommand", "detailCopyConfig", "envResolveList",
+                "detailSortValue", "copyRelPath", "copyAbsPath", "useWorkdir", "treeBreadcrumb",
+                "treeList", "treeMsg");
+        for (String label : List.of("预处理", "自动处理", "自定义步骤", "结束前步骤")) {
+            contains(stepsHtml, label, "steps.html 类别标签");
+        }
+        contains(stepsHtml, "排序值 0–1000", "steps.html 排序值 0-1000 口径");
+        contains(stepsHtml, "AUTO1≤AUTO2≤AUTO3", "steps.html 内置排序值约束");
+        contains(stepsHtml, "autoPush", "steps.html AUTO3 与 autoPush 映射");
+        contains(stepsHtml, "自动推送目标分支到远端", "steps.html autoPush 开关文案");
+        contains(stepsHtml, "FILE_PATH", "steps.html 工作空间/FILE_PATH 规则");
+
         String steps = js("steps.js");
-        contains(steps, "+ '/init'", "steps.js INIT 接口");
-        contains(steps, "saveInit", "steps.js INIT 保存");
-        contains(steps, "deleteInit", "steps.js INIT 删除");
+        absent(steps, "+ '/init'", "steps.js 不应调用 /init");
+        absent(steps, "steps/order", "steps.js 不应调用 /steps/order");
+        absent(steps, "saveInit", "steps.js 不应保留 INIT 保存逻辑");
+        absent(steps, "deleteInit", "steps.js 不应保留 INIT 删除逻辑");
+        absent(steps, "reorderAfterInsert", "steps.js 不应保留旧自由重排");
+        for (String field : List.of("stepCategory", "sortValue", "builtinKey", "systemManaged",
+                "effectiveEnabled", "categoryLabel")) {
+            contains(steps, field, "steps.js 统一步骤字段");
+        }
+        contains(steps, "排序值必须为 0-1000 的整数", "steps.js 排序值前端校验");
+        contains(steps, "AUTO1≤AUTO2≤AUTO3", "steps.js 内置排序值约束");
+        contains(steps, "由项目自动推送开关控制", "steps.js AUTO3 有效启用文案");
+        contains(steps, "预处理", "steps.js 类别文案");
+        contains(steps, "结束前步骤", "steps.js 类别文案");
+        // 仍适用的共享守卫（设计 §9.2 / §11.2）
+        contains(steps, "OB.ensureRoute('steps')", "steps.js 路由守卫");
+        contains(steps, "pickEnvironment", "steps.js 复制配置环境选择");
+        contains(steps, "copyTargetEnv", "steps.js 复制配置守卫");
+        contains(steps, "copyRelPath", "steps.js 目录树复制相对路径");
+        contains(steps, "copyAbsPath", "steps.js 目录树复制绝对路径");
+        contains(steps, "useWorkdir", "steps.js 目录树填入工作目录");
+        contains(steps, "await OB.confirm", "steps.js 二次确认");
 
+        // 任务页：移除硬编码 INIT/合并卡与 -1 索引，按 task.steps 统一渲染
         String tasks = js("tasks.js");
-        contains(tasks, "'INITIALIZING'", "tasks.js 初始化中状态");
-        contains(tasks, "⓪ 初始化钩子", "tasks.js INIT 时间线卡");
-        contains(tasks, "step: -1", "tasks.js INIT 日志下标");
-        contains(tasks, "index < 0", "tasks.js 业务步骤仅 >=0");
-        contains(tasks, "params.set('step', String(raw))", "tasks.js step 深链参数");
+        absent(tasks, "⓪ 初始化钩子", "tasks.js 不应有 INIT 时间线卡");
+        absent(tasks, "① 自动合并", "tasks.js 不应有硬编码合并卡");
+        absent(tasks, "step: -1", "tasks.js 不应有 -1 日志下标");
+        absent(tasks, "index < 0", "tasks.js 不应有仅 >=0 特判");
+        absent(tasks, "mergeCardStatus", "tasks.js 不应保留合并卡状态函数");
+        contains(tasks, "task.steps", "tasks.js 统一时间线渲染");
+        contains(tasks, "stepCategory", "tasks.js 类别徽标");
+        contains(tasks, "builtinKey", "tasks.js 内置标签");
+        contains(tasks, "OB.ensureRoute('tasks')", "tasks.js 路由守卫");
+        contains(tasks, "afterId", "tasks.js 日志增量");
+        contains(tasks, "await OB.confirm", "tasks.js 二次确认");
+        contains(tasks, "data-open", "tasks.js 任务打开守卫");
+        contains(tasks, "data-log", "tasks.js 日志深链守卫");
+        contains(tasks, "params.set('step', String(raw))", "tasks.js 统一 step 深链参数");
 
+        // 项目页：autoPush 开关与详情、无 INIT/-1 特判、统一阶段卡与日志过滤
         String projects = js("projects.js");
-        contains(projects, "/^-?\\d+$/", "projects.js -1 日志路由");
-        contains(projects, "step--1", "projects.js INIT 阶段卡");
-        contains(projects, "failedStage === 'INIT'", "projects.js INIT 失败阶段");
-        contains(projects, "Number(step.stepIndex) >= 0", "projects.js 进度排除 INIT");
+        contains(projects, "pjFAutoPush", "projects.js 自动推送开关");
+        contains(projects, "pjAutoPush", "projects.js 项目详情自动推送");
+        contains(projects, "autoPush", "projects.js 提交 autoPush 字段");
+        absent(projects, "step--1", "projects.js 不应有 INIT 阶段卡");
+        absent(projects, "failedStage === 'INIT'", "projects.js 不应有 INIT 失败阶段特判");
+        absent(projects, "Number(step.stepIndex) >= 0", "projects.js 不应有排除 INIT 的进度特判");
+        absent(projects, "/^-?\\d+$/", "projects.js 不应有 -1 日志路由");
+        contains(projects, "OB.ensureRoute('projects')", "projects.js 路由守卫");
+        contains(projects, "progressLabel", "projects.js 进度标签");
+        contains(projects, "repoType: el('pjFRepoType').value", "projects.js 校验带类型");
 
         String index = page("index.html");
+        hasIds(index, "index.html", "pjFAutoPush", "pjAutoPush");
+        contains(index, "自动推送目标分支到远端", "index.html autoPush 开关标签");
+        contains(index, "FILE_PATH", "index.html FILE_PATH 工作空间警告");
         contains(index, "GIT_HTTP", "index.html 远程 HTTP 类型");
         contains(index, "GIT_SSH", "index.html 远程 SSH 类型");
         absent(index, "预留", "index.html 远程类型不应标预留");
-        contains(js("projects.js"), "repoType: el('pjFRepoType').value", "projects.js 校验带类型");
     }
 
     /** 文档约束已同步：文本包含断言，不硬编码行号。 */

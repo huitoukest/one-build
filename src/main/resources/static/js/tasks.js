@@ -69,23 +69,23 @@
         return '<span class="ob-badge ' + item[1] + '">' + esc(item[0]) + '</span>';
     }
 
-    function mergeCardStatus(task) {
-        if (task.status === 'INITIALIZING') {
-            return 'PENDING';
+    const CATEGORY_LABELS = {1: '预处理', 2: '自动处理', 3: '自定义步骤', 4: '结束前步骤'};
+    const CATEGORY_CLASS = {1: 'pre', 2: 'auto', 3: 'custom', 4: 'post'};
+    const BUILTIN_LABELS = {
+        AUTO_CHECK_OR_PULL: 'AUTO1', AUTO_MERGE_LOCAL: 'AUTO2', AUTO_PUSH_REMOTE: 'AUTO3'
+    };
+
+    function categoryBadge(step) {
+        const label = CATEGORY_LABELS[step.stepCategory] || ('类别 ' + (step.stepCategory || '-'));
+        const cls = CATEGORY_CLASS[step.stepCategory] || 'custom';
+        return '<span class="tk-cat-badge cat-' + cls + '">' + esc(label) + '</span>';
+    }
+
+    function builtinTag(step) {
+        if (!step.builtinKey) {
+            return '';
         }
-        if (task.failedStage === 'INIT') {
-            return 'SKIPPED';
-        }
-        if (['PENDING', 'MERGING', 'PUSHING'].indexOf(task.status) >= 0) {
-            return 'RUNNING';
-        }
-        if (task.status === 'CONFLICT' || task.failedStage === 'MERGE') {
-            return 'FAILED';
-        }
-        if (task.status === 'CANCELLED') {
-            return 'CANCELLED';
-        }
-        return 'SUCCESS';
+        return '<span class="tk-builtin-tag">' + esc(BUILTIN_LABELS[step.builtinKey] || '内置') + '</span>';
     }
 
     function showView(id) {
@@ -242,44 +242,42 @@
                 + '<span class="tk-v">' + esc(String(row[1])) + '</span></div>';
         }).join('');
 
-        const cards = [];
-        const initStep = steps.find(function (step) {
-            return Number(step.stepIndex) === -1;
-        });
-        if (initStep) {
-            cards.push({
-                name: '⓪ 初始化钩子',
-                status: initStep.status,
-                duration: duration(initStep),
-                step: -1
-            });
-        }
-        cards.push({
-            name: '① 自动合并',
-            status: mergeCardStatus(task),
-            duration: duration({ startedAt: task.startedAt, finishedAt: task.mergeFinishedAt || task.finishedAt }),
-            step: ''
-        });
-        steps.forEach(function (step) {
-            const index = (step.stepIndex === null || step.stepIndex === undefined) ? -1 : Number(step.stepIndex);
-            if (index < 0) {
-                return;
-            }
-            cards.push({
+        // 统一时间线：按 task.steps 的 0 基 stepIndex 渲染全部计划步骤（含预处理与内置自动步骤）
+        const cards = steps.slice().sort(function (a, b) {
+            return a.stepIndex - b.stepIndex;
+        }).map(function (step) {
+            return {
+                index: step.stepIndex,
                 name: step.name || ('步骤 ' + step.stepIndex),
+                category: categoryBadge(step),
+                builtin: builtinTag(step),
                 status: step.status,
                 duration: duration(step),
-                step: index
-            });
+                attempts: step.attempts,
+                exitCode: step.exitCode
+            };
         });
-        el('tkSteps').innerHTML = cards.map(function (card) {
-            return '<div class="tk-step-card">'
-                + '<div class="tk-step-head"><h4>' + esc(card.name) + '</h4>'
-                + '<div class="tk-step-meta">' + stepBadge(card.status)
-                + '<span class="hint">耗时：' + esc(card.duration) + '</span></div></div>'
-                + '<button type="button" class="tk-log-btn" data-log="' + card.step + '">查看日志</button>'
-                + '</div>';
-        }).join('');
+        const done = (task.stepCurrent === null || task.stepCurrent === undefined)
+            ? steps.filter(function (s) { return s.status === 'SUCCESS'; }).length : task.stepCurrent;
+        const total = (task.stepTotal === null || task.stepTotal === undefined) ? steps.length : task.stepTotal;
+        const failed = (task.failedStepIndex === null || task.failedStepIndex === undefined)
+            ? '-' : task.failedStepIndex;
+        el('tkSteps').innerHTML = '<div class="hint tk-progress-line">进度 ' + done + '/' + total
+            + '（含预处理与内置自动步骤） · 失败步骤序号 ' + failed
+            + ' · 失败阶段 ' + esc(task.failedStage || '-') + '</div>'
+            + cards.map(function (card) {
+                return '<div class="tk-step-card">'
+                    + '<div class="tk-step-head"><h4>#' + card.index + ' ' + esc(card.name) + '</h4>'
+                    + '<div class="tk-step-meta">' + card.category + card.builtin
+                    + stepBadge(card.status)
+                    + '<span class="hint">耗时：' + esc(card.duration) + '</span>'
+                    + '<span class="hint">尝试：' + (card.attempts === null || card.attempts === undefined
+                        ? '-' : card.attempts) + ' · 退出码：'
+                    + (card.exitCode === null || card.exitCode === undefined ? '-' : card.exitCode) + '</span>'
+                    + '</div></div>'
+                    + '<button type="button" class="tk-log-btn" data-log="' + card.index + '">查看日志</button>'
+                    + '</div>';
+            }).join('');
         Array.prototype.forEach.call(el('tkSteps').querySelectorAll('button[data-log]'), function (button) {
             button.addEventListener('click', function () {
                 openLogDetail(task.id, button.getAttribute('data-log'));
@@ -291,10 +289,10 @@
         el('tkCancelHint').textContent = isTerminal ? '任务已结束，不可取消' : '取消将终止当前本地进程';
     }
 
-    /** 原型 01.6 语义：查看日志跳 M3 日志详情页，并带步骤下标定位。 */
+    /** 查看日志跳日志详情页，并带统一 0 基 stepIndex 定位。 */
     function openLogDetail(taskId, step) {
         const params = new URLSearchParams();
-        // 空值表示全部日志（自动合并卡）；数字（含 -1，INIT）作为 step 过滤参数。
+        // 空值表示全部日志；数字为统一 0 基 stepIndex 过滤参数（无 -1 约定）。
         const raw = (step === null || step === undefined || step === '') ? null : Number(step);
         if (raw !== null && Number.isFinite(raw)) {
             params.set('step', String(raw));

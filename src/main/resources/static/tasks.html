@@ -81,20 +81,21 @@
                 <div id="tkCancelHint" class="hint"></div>
             </div>
             <div id="tkSummary" class="tk-summary"></div>
-            <h3 class="tk-section-title">步骤时间线（按时间从前到后）</h3>
+            <h3 class="tk-section-title">步骤时间线（按统一 0 基执行序号）</h3>
             <div id="tkSteps" class="tk-steps"></div>
+            <div class="hint">按 task.steps 统一渲染：预处理 / 内置自动步骤 / 自定义步骤 / 结束前步骤，含类别徽标与内置标签；无独立 INIT/合并卡片。</div>
             <div id="tkLiveBox" class="tk-live" style="display:none">
                 <div class="tk-live-head">实时日志（每步最多保留前 3000 行）</div>
                 <pre id="tkLiveLog" class="log tk-live-log"></pre>
             </div>
             <div class="tk-rules">
-                <div class="tk-rules-title">规则说明（逐字复制自 sprint1.md §18）</div>
+                <div class="tk-rules-title">规则说明（统一步骤模型 v1.7）</div>
                 <ul>
-                    <li>6. 自动合并计 1 步，写入任务步骤时间线 — 02-任务 / 02.1-任务运行详情</li>
-                    <li>7. 冲突即中止合并且不推送，可定位冲突分支与文件 — 02.1-任务运行详情 / 01.6-部署日志详情</li>
-                    <li>8. 禁止 force push，推送只用常规 push — 02.1-任务运行详情 / 01-项目</li>
-                    <li>9. 每步日志最多 3000 行，日志级别加粗显示 — 01.5-部署日志列表 / 01.6-部署日志详情 / 02.1-任务运行详情</li>
-                    <li>12. URL hash 深链：<code>#/projects/{id}</code>、<code>#/task/{id}</code>、<code>#/tasks</code>、<code>#/steps/{projectId}/{environmentId}</code>，登录后回跳 — 全页</li>
+                    <li>所有步骤（预处理 / 自动处理 / 自定义 / 结束前，含 3 个系统内置）统一按 task.steps 与 0 基 stepIndex 渲染时间线，计入 stepTotal/stepCurrent；无独立 INIT/合并卡片。</li>
+                    <li>失败步骤以 failedStepIndex（统一序号）+ failedStage 定位；INITIALIZING/INIT 等历史阶段仅在状态徽标兼容展示，无 step=-1 约定。</li>
+                    <li>冲突即中止合并且不推送；AUTO3 仅远程 + autoPush 开启 + 来源非空时普通 push（禁止 force）。</li>
+                    <li>每步日志最多 3000 行，日志级别加粗显示；日志深链按统一 stepIndex 过滤。</li>
+                    <li>URL hash 深链：<code>#/task/{id}</code>、<code>#/tasks</code>、<code>#/steps/{projectId}/{environmentId}</code>，登录后回跳。</li>
                 </ul>
             </div>
         </section>

@@ -97,6 +97,15 @@
         }[type] || type || '-';
     }
 
+    const STEP_CATEGORY_LABELS = {1: '预处理', 2: '自动处理', 3: '自定义步骤', 4: '结束前步骤'};
+    const BUILTIN_STEP_LABELS = {
+        AUTO_CHECK_OR_PULL: 'AUTO1', AUTO_MERGE_LOCAL: 'AUTO2', AUTO_PUSH_REMOTE: 'AUTO3'
+    };
+
+    function stepCategoryLabel(step) {
+        return STEP_CATEGORY_LABELS[step.stepCategory] || ('类别 ' + (step.stepCategory || '-'));
+    }
+
     function selectedArray() {
         return Array.from(state.selected).sort();
     }
@@ -137,7 +146,7 @@
             showView('view-logdetail');
             const params = new URLSearchParams(match[2] || '');
             const rawStep = params.get('step');
-            const stepIndex = rawStep !== null && /^-?\d+$/.test(rawStep) ? Number(rawStep) : undefined;
+            const stepIndex = rawStep !== null && /^\d+$/.test(rawStep) ? Number(rawStep) : undefined;
             loadLogDetail(Number(match[1]), stepIndex, params.get('from') === 'task');
             return;
         }
@@ -338,6 +347,10 @@
             + (project.busy || state.busy ? OB.badge('BUSY') : '');
         el('pjRepo').textContent = project.repoUrl || '-';
         el('pjRepoType').textContent = repoTypeLabel(project.repoType);
+        const autoPush = project.autoPush !== false;
+        el('pjAutoPush').textContent = project.repoType === 'FILE_PATH'
+            ? (autoPush ? '开启（FILE_PATH 不适用：仅本地写回）' : '关闭（FILE_PATH 不适用：仅本地写回）')
+            : (autoPush ? '开启' : '关闭（目标仅本地 bare 缓存）');
         el('pjBase').textContent = project.baseBranch || '-';
         el('pjLock').innerHTML = (project.busy || state.busy)
             ? '<span class="ob-badge busy">忙碌 · 任务 #' + esc(state.currentTaskId || '-') + '</span>'
@@ -740,37 +753,17 @@
 
     /** 新任务：只重置内联进度卡，不再创建进度弹窗。 */
     function openProgress() {
-        state.progressInfo = { done: 0, total: 1, label: '自动合并', taskId: state.currentTaskId };
+        state.progressInfo = { done: 0, total: 1, label: '准备中…', taskId: state.currentTaskId };
         renderProgress();
     }
 
-    function mergeDone(task) {
-        if (!task) {
-            return false;
-        }
-        if (task.status === 'INITIALIZING' || task.failedStage === 'INIT') {
-            return false;
-        }
-        if (['PENDING', 'MERGING', 'PUSHING', 'CONFLICT'].indexOf(task.status) >= 0) {
-            return false;
-        }
-        if (['CANCELLED', 'INTERRUPTED'].indexOf(task.status) >= 0
-            && (!task.stage || ['MERGE', 'PUSH'].indexOf(task.stage) >= 0)) {
-            return false;
-        }
-        return task.failedStage !== 'MERGE';
-    }
-
-    /** 进度标签：合并 / 推送 / 准备 / 当前步骤 / 完成。 */
+    /** 进度标签：阶段兼容文案 + 统一步骤（含预处理与内置）当前步骤 / 完成。 */
     function progressLabel(task, steps) {
         if (!task) {
             return '准备中…';
         }
         if (task.status === 'INITIALIZING') {
-            return '初始化钩子';
-        }
-        if (task.failedStage === 'INIT') {
-            return task.status === 'TIMEOUT' ? '初始化超时' : '初始化失败';
+            return '预处理步骤';
         }
         if (['PENDING', 'MERGING'].indexOf(task.status) >= 0) {
             return '自动合并';
@@ -782,17 +775,9 @@
             return '准备工作空间';
         }
         if (['EXECUTING', 'FAILED', 'TIMEOUT', 'CANCELLED', 'INTERRUPTED'].indexOf(task.status) >= 0) {
-            const business = steps.filter(function (step) {
-                return Number(step.stepIndex) >= 0;
-            });
-            const running = business.find(function (step) {
-                return step.status === 'RUNNING';
-            });
+            const running = steps.find(function (step) { return step.status === 'RUNNING'; });
             const failed = task.failedStepIndex === null || task.failedStepIndex === undefined
-                ? null
-                : business.find(function (step) {
-                    return step.stepIndex === task.failedStepIndex;
-                });
+                ? null : steps.find(function (step) { return step.stepIndex === task.failedStepIndex; });
             const current = running || failed;
             if (current) {
                 return '步骤 ' + current.stepIndex + '：' + (current.name || '执行中');
@@ -819,11 +804,14 @@
     }
 
     function updateProgress(task, steps) {
-        const total = (task.stepTotal || 0) + 1;
+        // 统一步骤计数：stepTotal/stepCurrent 含预处理与内置自动步骤，无需合并卡额外 +1
+        const total = (task.stepTotal === null || task.stepTotal === undefined)
+            ? steps.length : task.stepTotal;
         const completed = steps.filter(function (step) {
-            return Number(step.stepIndex) >= 0 && step.status === 'SUCCESS';
+            return step.status === 'SUCCESS';
         }).length;
-        const done = (mergeDone(task) ? 1 : 0) + completed;
+        const done = (task.stepCurrent === null || task.stepCurrent === undefined)
+            ? completed : task.stepCurrent;
         const terminal = TERMINAL.indexOf(task.status) >= 0;
         const label = terminal ? terminalLabel(task) : progressLabel(task, steps);
         state.progressInfo = {
@@ -1003,6 +991,7 @@
                 el('pjFRepo').value = project.repoUrl || '';
                 el('pjFRepoType').value = project.repoType || 'FILE_PATH';
                 el('pjFBase').value = project.baseBranch || 'master';
+                el('pjFAutoPush').checked = project.autoPush !== false;
                 el('pjFCredential').value = project.credentialId == null
                     ? '' : String(project.credentialId);
                 state.formBusy = !!project.busy;
@@ -1017,6 +1006,7 @@
             el('pjFRepo').value = '';
             el('pjFRepoType').value = 'FILE_PATH';
             el('pjFBase').value = 'master';
+            el('pjFAutoPush').checked = true;
             el('pjFCredential').value = '';
             state.formBusy = false;
             state.formEnabled = true;
@@ -1033,6 +1023,15 @@
         el('pjFRepoType').disabled = !state.formEnabled;
         el('pjValidate').disabled = !state.formEnabled || state.formBusy;
         el('pjFormSubmit').disabled = !state.formEnabled;
+        const filePath = el('pjFRepoType').value === 'FILE_PATH';
+        el('pjFAutoPush').disabled = !!lockTarget || filePath;
+        const pushHint = el('pjFAutoPushHint');
+        if (pushHint) {
+            pushHint.textContent = filePath
+                ? '文件路径（FILE_PATH）不适用自动推送，仍会本地写回目标分支供准备使用。'
+                : (lockTarget ? '忙碌或禁用时不可修改自动推送开关。'
+                    : '默认开启；仅远程项目生效，映射内置 AUTO3。');
+        }
         if (!state.formEnabled) {
             el('pjValidateMsg').textContent = '项目已禁用，只能查看';
         } else if (state.formBusy) {
@@ -1074,7 +1073,8 @@
             repoUrl: repoUrl,
             repoType: el('pjFRepoType').value,
             credentialId: credential ? Number(credential) : null,
-            baseBranch: el('pjFBase').value.trim() || 'master'
+            baseBranch: el('pjFBase').value.trim() || 'master',
+            autoPush: el('pjFAutoPush').checked
         };
         try {
             const saved = state.formMode === 'new'
@@ -1264,55 +1264,22 @@
         return 0;
     }
 
-    function stageStatus(task) {
-        if (task.status === 'INITIALIZING') {
-            return 'PENDING';
-        }
-        if (task.failedStage === 'INIT') {
-            return 'SKIPPED';
-        }
-        if (task.status === 'CONFLICT' || task.failedStage === 'MERGE') {
-            return 'FAILED';
-        }
-        if (mergeDone(task)) {
-            return 'SUCCESS';
-        }
-        return task.status === 'MERGED' ? 'SUCCESS' : 'RUNNING';
-    }
-
     function renderStages() {
         const task = state.logTask;
-        const cards = [];
-        const initStep = state.logSteps.find(function (step) {
-            return Number(step.stepIndex) === -1;
-        });
-        if (initStep) {
-            cards.push({
-                key: 'step--1',
-                name: '⓪ 初始化钩子',
-                status: initStep.status,
-                duration: duration(initStep.startedAt, initStep.finishedAt),
-                stepIndex: -1
-            });
-        }
-        cards.push({
-            key: 'merge',
-            name: '自动合并',
-            status: stageStatus(task),
-            duration: duration(task.startedAt, task.mergeFinishedAt || task.finishedAt),
-            stepIndex: null
-        });
-        state.logSteps.forEach(function (step) {
-            if (Number(step.stepIndex) < 0) {
-                return;
-            }
-            cards.push({
+        // 阶段卡统一从 task.steps 的 0 基 stepIndex 生成（无 INIT/-1 或硬编码合并卡）
+        const cards = state.logSteps.slice().sort(function (a, b) {
+            return a.stepIndex - b.stepIndex;
+        }).map(function (step) {
+            const builtin = step.builtinKey
+                ? (' · ' + (BUILTIN_STEP_LABELS[step.builtinKey] || '内置')) : '';
+            return {
                 key: 'step-' + step.stepIndex,
-                name: (step.name || '步骤 ' + step.stepIndex),
+                name: '#' + step.stepIndex + ' ' + stepCategoryLabel(step) + '：'
+                    + (step.name || ('步骤 ' + step.stepIndex)) + builtin,
                 status: step.status,
                 duration: duration(step.startedAt, step.finishedAt),
                 stepIndex: step.stepIndex
-            });
+            };
         });
         if (task.status === 'VERIFYING' || task.stage === 'VERIFY') {
             cards.push({
@@ -1599,6 +1566,7 @@
             } else {
                 el('pjValidateMsg').textContent = '';
             }
+            applyFormState();
         });
         el('pjFormSubmit').addEventListener('click', submitForm);
         el('pjFormCancel').addEventListener('click', function () {

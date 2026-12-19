@@ -54,6 +54,16 @@
 .tk-step-head { min-width: 0; }
 .tk-step-head h4 { font-size: var(--fs-base); margin: 0 0 6px; }
 .tk-step-meta { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.tk-cat-badge, .tk-builtin-tag {
+    display: inline-block; padding: 1px 7px; border-radius: 10px;
+    font-size: 11px; white-space: nowrap;
+}
+.tk-cat-badge.cat-pre { background: #E7F1FF; color: #084298; }
+.tk-cat-badge.cat-auto { background: #E8F4EA; color: #146C43; }
+.tk-cat-badge.cat-custom { background: #F1EFFD; color: #5A3EC8; }
+.tk-cat-badge.cat-post { background: #FFF3CD; color: #8A6100; }
+.tk-builtin-tag { background: #DEE2E6; color: #495057; }
+.tk-progress-line { margin-bottom: 4px; }
 .tk-log-btn { flex: none; font-size: var(--fs-sm); padding: 5px 12px; }
 
 .tk-live { margin-top: 16px; }

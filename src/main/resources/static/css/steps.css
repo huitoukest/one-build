@@ -45,9 +45,22 @@
 
 .steps-page .steps-table th { font-size: var(--fs-sm); white-space: nowrap; }
 .steps-page .steps-table td { vertical-align: middle; font-size: var(--fs-base); }
-.steps-page .steps-table .col-order { width: 64px; }
+.steps-page .steps-table .col-category { width: 168px; }
+.steps-page .steps-table .col-sort { width: 68px; }
 .steps-page .steps-table .col-index { width: 56px; }
 .steps-page .steps-table .col-type { width: 88px; }
+.steps-page .steps-table .cat-badge,
+.steps-page .steps-table .builtin-tag {
+    display: inline-block; padding: 1px 7px; border-radius: 10px;
+    font-size: 11px; white-space: nowrap; margin-right: 4px;
+}
+.steps-page .steps-table .cat-badge.cat-pre { background: #E7F1FF; color: #084298; }
+.steps-page .steps-table .cat-badge.cat-auto { background: #E8F4EA; color: #146C43; }
+.steps-page .steps-table .cat-badge.cat-custom { background: #F1EFFD; color: #5A3EC8; }
+.steps-page .steps-table .cat-badge.cat-post { background: #FFF3CD; color: #8A6100; }
+.steps-page .steps-table .builtin-tag { background: #DEE2E6; color: #495057; }
+.steps-page .rules-card { margin-top: 16px; }
+.steps-page .rules-card .rules-box { margin-top: 0; }
 .steps-page .steps-table .col-timeout { width: 72px; }
 .steps-page .steps-table .col-enabled { width: 72px; }
 .steps-page .steps-table .col-actions { width: 220px; }
