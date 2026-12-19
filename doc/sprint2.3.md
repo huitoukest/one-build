@@ -1,6 +1,6 @@
-# Sprint 2.3 实施计划（本轮 / 文档先行）：统一步骤模型 + 工作空间规则 + autoPush
+# Sprint 2.3 实施与验收结果（v1.7 已实现，本地提交待 push）：统一步骤模型 + 工作空间规则 + autoPush
 
-> 状态：20261219-unified-steps 本轮迭代（文档先行/开发中）。依赖 Sprint 2.1 验收通过、W0.5 文档评审通过。
+> 状态：20261219-unified-steps 本轮迭代（v1.7 已实现并本地提交，待 push）。波次 W0.5 文档/原型 → W1+W2 后端 → W3 前端 → W4 浏览器 E2E 均已完成；依赖 Sprint 2.1 验收通过、W0.5 文档评审通过。
 > 依据：`需求文档.md` v1.7、`.code/state/20261219-unified-steps/{req.md,design.md}`（REQ-1..12 / AC-1..26 / A-1..A-14 已裁定）、`sprint2.md`（总览）、`sprint2.2.md`（顺延项加注）。
 > 与 2.1/2.2 关系：2.1 = 远程 Git + INIT（INIT 在本轮升级为类型 1 预处理步骤）；2.2（回调/状态跟踪/回调驱动步骤/部署时自动分支清理）仍顺延，其 `stepIndex` 语义按本轮统一模型调整（见 `doc/sprint2.2.md` 注记）。本轮不含 2.2 实现。
 
@@ -52,7 +52,7 @@
 - 类型 4 失败也执行（finally）/ 清理模式（仅成功路径，A-6）。
 - 内置自动步骤增删/改动作、关闭 AUTO1/AUTO2；项目目录名自定义；`keep-on-failure-days` 实现；旧 `<home>/workspace/` 自动迁移删除。
 - 并行/DAG/从失败步骤续跑；`${secret.NAME}` 密钥引用（Sprint 3）；linked worktree / 锁键统一重构。
-- 新增第三方依赖；提交 `test-support`/凭据；自动 push 本仓库或外部仓库；本轮不 commit/push（由主流程按门禁执行）。
+- 新增第三方依赖；提交 `test-support`/凭据；自动 push 本仓库或外部仓库（发布 push 由用户执行；本轮实现已按门禁本地 commit，未 push）。
 
 ## 6. 验收映射（`req.md §3` AC-1..AC-26）
 
@@ -87,6 +87,41 @@
 
 ## 7. 前置与风险
 
-- 前置：Sprint 2.1 验收通过；W0.5 文档（PRD v1.7/README/本 Sprint）评审通过；W1 编码前 H2 DDL 与 FILE_PATH HEAD detach spike 门禁通过（design §11.5）。
+- 前置（均已满足）：Sprint 2.1 验收通过；W0.5 文档（PRD v1.7/README/本 Sprint）评审通过；W1 编码前 H2 DDL 与 FILE_PATH HEAD detach spike 门禁通过（design §11.5，结论见 §8.2）。
 - 风险：旧 `FrontendContractTest`/集成测试大量受控改写（INIT/-1/重排/合并直推），不删除测试文件；`#{steps[i]}` 索引语义破坏性需迁移提示与脚本作者同步；幂等 ALTER/唯一索引 NULL 行为需 H2 spike 实测；FILE_PATH 破坏性准备需界面/文档明确告知；`autoPush` 关闭远端无目标分支属预期、避免误判；Windows 盘符根落盘需测试隔离覆盖；GitHub 外部夹具无凭据写操作红线；`/home/one-build` 发布扫描例外登记。
-- 收尾：各功能校验通过后由主流程本地 commit（不 push，身份 repo-local `huitoukest <huitoukest@users.noreply.github.com>`）；独立验收由 reviewer 执行，本文不宣称已通过。
+- 收尾：各功能校验通过后已由主流程按门禁本地 commit（后端 `062fe8a`、前端 `d855769`；不 push，身份 repo-local `huitoukest <huitoukest@users.noreply.github.com>`）；独立验收由 reviewer 执行，本文记录实现与验收结果、不替代独立验收。
+
+## 8. 实现与验收结果（W0.5 → W1–W4 已完成）
+
+### 8.1 波次与交付
+
+| 波次 | 实现范围 | 结果 |
+|------|---|---|
+| W0.5 | PRD v1.7、README、本 Sprint 计划与原型复核 | 完成并评审通过，作为冻结口径 |
+| W1+W2 后端 | 统一步骤模型 / `trigger_step` 单一数据源、4 类别 + 排序值 `[0,1000]` + 0 基 `step_index`、`schema_version=3` 幂等迁移（旧 INIT→类型 1、旧步骤补类别、内置 3 步补齐）、统一执行管线/状态机、AUTO1-3、工作空间（FILE_PATH 直连 + HEAD detach、远程 `<root>/<id>_<cleanName20>`）、`autoPush` 开关与本地 bare 缓存 | 本地 commit `062fe8a`；全量 `mvn test` **195 tests / 0 failures / 0 errors / 0 skipped** |
+| W3 前端 | 步骤页统一列表/类别筛选/内置行/新增弹窗与规则区、项目页 `pjFAutoPush`、任务页统一时间线、日志统一 `stepIndex`；受控改写 `FrontendContractTest`（删旧 INIT/-1 守卫、增新契约、保留 Bootstrap 5.3 约束） | 本地 commit `d855769`；`FrontendContractTest` 14 tests / 0F / 0E；全量仍 195 tests / 0F / 0E |
+| W4 浏览器 E2E | 真实后端 + 前端上的 headless Chromium + Playwright 走查（项目表单、步骤页、FILE_PATH 部署/时间线/日志/API、连续触发、远程可达性、5 分辨率） | **74 PASS / 0 FAIL / 2 SKIP**；console error=0、page error=0；仓库源码/文档零改动 |
+
+### 8.2 前置 spike 结论（W1，design §11.5）
+
+- **Git HEAD detach（通过）**：`git version 2.56.1.windows.2` 下 `git update-ref --no-deref HEAD <sha>` 可用，操作前后工作树文件 SHA256 与索引 `write-tree` 不变（detach 后 `symbolic-ref` 为空、恢复后回到 `refs/heads/master`）。`MergeService.landFilePath` 采用该命令，失败回退 `git checkout --detach <sha>`。
+- **H2 DDL 方言与并发事务语义（通过）**：H2 `2.2.224 (2023-09-17)` 支持 `CREATE TABLE IF NOT EXISTS`、`ALTER TABLE ... ADD COLUMN IF NOT EXISTS ... NOT NULL DEFAULT`、`CHECK (sort_value BETWEEN 0 AND 1000)`、`CHECK (step_category IN (1,2,3,4))`、唯一索引含 NULL、`DROP TABLE IF NOT EXISTS` 与 schema 双跑幂等；并发唯一键冲突后「捕获 `DataIntegrityViolationException` → 新事务重读」可提交且结果恰 3 内置行。`StepCatalogService.ensureBuiltins` 以 `TransactionTemplate(PROPAGATION_REQUIRES_NEW)` 落地，无需 `DatabaseMetaData` 降级。
+
+### 8.3 浏览器 E2E 要点
+
+- 74 PASS / 0 FAIL / 2 SKIP；5 分辨率（720p / 1080p / 1440p / 2K / 4K）× 项目 / 步骤 / 任务页与表单控件均无横向溢出、无控件重叠，console error=0、page error=0。
+- 统一步骤：无 INIT 卡，请求中无 `/init` 与 `/steps/order`；3 内置行排序值 10/20/30、0 基序号 0/1/2；AUTO3 显示「由项目自动推送开关控制」；类别筛选、排序值边界校验、单步测试均通过。
+- FILE_PATH 部署：任务终态 SUCCESS，`stepIndex=[0..5]` 连续、类别序列 `[1,1,2,2,3,4]`、无 AUTO3 纳入计划；时间线 / 日志过滤 / 源路径直连与连续两次触发通过。
+- GitHub `hello-world`：匿名只读 `git ls-remote https://github.com/huitoukest/hello-world HEAD` 成功（间歇性 20s 超时后重试成功）；远程写 `autoPush=false` 触发场景 **SKIP**（无写凭据、不写外部仓库边界），由 `AutoPushIntegrationTest` 集成测试覆盖；未向任何文件 / 日志 / 输出写入凭据。
+
+### 8.4 已知与遗留
+
+- `AUTO_PUSH_REMOTE`（AUTO3）seed 的 V1–V10 精确分叉向量未逐向量在 E2E 复现，由后端集成测试覆盖。
+- 全新项目 / 环境在尚无 `trigger_config` 时步骤页不显示 3 内置行；首次新增用户步骤自动创建配置后由 `ensureBuiltins` 补齐（E2E 按该真实行为在配置创建后断言）。
+- E2E 期间一次调试的外部目录写入副作用（工作空间外既有开发目录，进程已停止、既有文件未删除）另由 manager 记录 / 裁决是否清理。
+- 旧 `<home>/workspace/` 不再写入、不自动迁移 / 删除，需运维确认后人工清理。
+- `/home/one-build` 为产品默认工作空间根（非个人信息），发布扫描命中按此例外登记；默认管理员口令 `admin123` 与开发主密钥仅本地开发使用，部署前必须修改。
+
+### 8.5 验收口径
+
+AC-1..AC-26 逐项映射见 §6 与 `doc/需求文档.md` §10.11；本节为实现与测试结果的汇总，最终通过与否由独立 reviewer 判定。
