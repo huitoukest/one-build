@@ -3,6 +3,7 @@
 > 状态：本轮实施范围（唯一口径）。依赖 Sprint1 验收通过、W0.5（Pencil 原型 + PRD）与 W1 文档评审通过。
 > 依据：`需求文档.md` v1.5、`req.md`（REQ-1..10）、`design.md`、`sprint2.md`（总览）。
 > 边界：2.1 = 远程 Git `GIT_HTTP`/`GIT_SSH` 全链路 + INIT；回调协议 / 状态跟踪增量 / 回调驱动步骤属 2.2（`doc/sprint2.2.md`），不在本轮。
+> 后续注记（20261219-unified-steps）：2.1 的「初始化钩子 INIT」单一 SCRIPT 钩子已升级为统一步骤模型的**类型 1 预处理步骤**（可多个、统一 CRUD/0 基序号），旧 `/init` API/表/`step_index=-1` 已移除并迁移；本文历史内容保留，现行口径见 `doc/需求文档.md` v1.7、`doc/sprint2.3.md`。
 
 ## 1. 迭代目标
 
