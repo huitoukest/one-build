@@ -11,6 +11,7 @@ public class AppProperties {
     private String home;
     private Security security = new Security();
     private Git git = new Git();
+    private Workspace workspace = new Workspace();
     private Merge merge = new Merge();
     private Step step = new Step();
     private Trigger trigger = new Trigger();
@@ -38,12 +39,19 @@ public class AppProperties {
         private String identityName = "one-build";
         private String identityEmail = "one-build@local";
         private String repoCacheDir = "repos";
-        private String workspaceDir = "workspace";
         private String pushOption = "";
         private int commandTimeoutSeconds = 600;
         private String sshKnownHosts = "accept-new";
         private String knownHostsFile = "";
         private String sshProgram = "ssh";
+    }
+
+    /** 远程持久工作空间根配置。 */
+    @Data
+    public static class Workspace {
+        public static final String DEFAULT_ROOT = "/home/one-build";
+        /** 默认 /home/one-build；空白→默认；相对→相对 one-build.home；不做 ~ 展开。 */
+        private String root = DEFAULT_ROOT;
     }
 
     @Data

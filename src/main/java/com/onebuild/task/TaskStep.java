@@ -23,6 +23,9 @@ public class TaskStep {
     private Long id;
     private Long taskId;
     private Integer stepIndex;
+    private Integer stepCategory;
+    private String builtinKey;
+    private Integer configStepIndex;
     private String name;
     private String stepType;
     private String status;

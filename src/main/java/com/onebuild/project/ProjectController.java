@@ -35,7 +35,7 @@ public class ProjectController {
     }
 
     public record ProjectRequest(String name, String repoUrl, String repoType,
-                                 Long credentialId, String baseBranch) {
+                                 Long credentialId, String baseBranch, Boolean autoPush) {
     }
 
     /** 缺省 repoType/credentialId 等价 FILE_PATH，兼容旧前端调用。 */
@@ -67,7 +67,7 @@ public class ProjectController {
     @PostMapping
     public ApiResponse<Map<String, Object>> create(@RequestBody ProjectRequest request) {
         return ApiResponse.ok(service.create(request.name(), request.repoUrl(),
-                request.repoType(), request.credentialId(), request.baseBranch()));
+                request.repoType(), request.credentialId(), request.baseBranch(), request.autoPush()));
     }
 
     @PostMapping("/validate")
@@ -80,7 +80,7 @@ public class ProjectController {
     public ApiResponse<Map<String, Object>> update(@PathVariable Long id,
                                                    @RequestBody ProjectRequest request) {
         return ApiResponse.ok(service.update(id, request.name(), request.repoUrl(),
-                request.repoType(), request.credentialId(), request.baseBranch()));
+                request.repoType(), request.credentialId(), request.baseBranch(), request.autoPush()));
     }
 
     @PutMapping("/{id}/enabled")

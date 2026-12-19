@@ -47,7 +47,7 @@ public class WorkspaceTreeService {
         if (project.getDeletedAt() != null) {
             throw ApiException.notFound("项目已在回收站");
         }
-        Path root = gitService.workspacePath(projectId).toAbsolutePath().normalize();
+        Path root = gitService.workspacePath(project).toAbsolutePath().normalize();
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("root", root.toString());
         if (!Files.isDirectory(root)) {
@@ -55,7 +55,8 @@ public class WorkspaceTreeService {
             result.put("path", "");
             result.put("parent", null);
             result.put("entries", List.of());
-            result.put("reason", "工作空间尚未初始化，请先执行一次部署");
+            result.put("reason", gitService.isRemote(project)
+                    ? "工作空间尚未初始化，请先执行一次部署" : "项目本地路径不存在或非目录: " + root);
             return result;
         }
         String normalized = normalize(relativePath);

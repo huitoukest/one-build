@@ -64,6 +64,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  */
 @SpringBootTest(properties = {
         "logging.file.name=target/test-home-closedloop/logs/one-build.log",
+        "one-build.workspace.root=target/test-home-closedloop/workspace-root",
         "test.context=closedloop"})
 @AutoConfigureMockMvc
 class ClosedLoopIntegrationTest {
@@ -158,7 +159,7 @@ class ClosedLoopIntegrationTest {
         projectRepository.saveAndFlush(project);
         TriggerConfig config = newConfig(project, environment, 120);
         newStep(config, 0, "echo PRIOR_STEP_MARKER");
-        newStep(config, 1, "echo #{steps[0].output.trim()}");
+        newStep(config, 1, "echo #{steps[2].output.trim()}");
         // Windows cmd /c 不接受参数内换行；多行命令必须能执行并记录日志
         newStep(config, 2, "echo MULTILINE_FIRST\\necho MULTILINE_SECOND");
 
@@ -183,16 +184,17 @@ class ClosedLoopIntegrationTest {
         MvcResult done = awaitTerminal(taskId, "SUCCESS");
         assertEquals("SUCCESS", JsonPath.read(done.getResponse().getContentAsString(),
                 "$.data.task.status"));
-        assertEquals(3, ((Number) JsonPath.read(done.getResponse().getContentAsString(),
+        // 统一计划：AUTO1(0) + AUTO2(1) + 3 个自定义步骤(2/3/4)
+        assertEquals(5, ((Number) JsonPath.read(done.getResponse().getContentAsString(),
                 "$.data.steps.length()")).intValue());
 
-        mockMvc.perform(get("/api/tasks/" + taskId + "/logs").param("stepIndex", "1"))
+        mockMvc.perform(get("/api/tasks/" + taskId + "/logs").param("stepIndex", "2"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(0))
                 .andExpect(jsonPath("$.data[*].content", hasItem(containsString("PRIOR_STEP_MARKER"))));
 
-        // 多行命令第二行确实执行，且按步骤记录日志
-        mockMvc.perform(get("/api/tasks/" + taskId + "/logs").param("stepIndex", "2"))
+        // 多行命令第二行确实执行，且按统一步骤序号 4 记录日志
+        mockMvc.perform(get("/api/tasks/" + taskId + "/logs").param("stepIndex", "4"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data[*].content", hasItem(containsString("MULTILINE_SECOND"))));
 
@@ -246,7 +248,7 @@ class ClosedLoopIntegrationTest {
                 .andExpect(jsonPath("$.data.task.id").value(taskId));
 
         assertFalse(lockRepository.findById(project.getId()).isPresent());
-        assertEquals(3, taskStepRepository.findByTaskIdOrderByStepIndexAsc(taskId).size());
+        assertEquals(5, taskStepRepository.findByTaskIdOrderByStepIndexAsc(taskId).size());
         MergeTask task = taskRepository.findById(taskId).orElseThrow();
         assertEquals("SUCCESS", task.getStatus());
         assertNotNull(task.getAutoBranch());
@@ -354,7 +356,6 @@ class ClosedLoopIntegrationTest {
         Files.writeString(workspace.resolve("keep.ignored"), "should-stay\n");
         gitIn(workspace, "add", ".gitignore");
         gitIn(workspace, "commit", "-m", "add ignore rule");
-        gitIn(workspace, "push", "origin", target);
         Files.writeString(workspace.resolve("untracked.tmp"), "temp\n");
         Files.writeString(workspace.resolve("build.txt"), "locally-modified\n");
 
@@ -493,6 +494,8 @@ class ClosedLoopIntegrationTest {
         TriggerStep step = new TriggerStep();
         step.setTriggerConfigId(config.getId());
         step.setStepIndex(index);
+        step.setStepCategory(3);
+        step.setSortValue(index * 10);
         step.setName("step" + index);
         step.setStepType("SCRIPT");
         step.setConfigJson("{\"command\":\"" + command + "\",\"shell\":\"auto\"}");

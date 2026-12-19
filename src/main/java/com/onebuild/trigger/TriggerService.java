@@ -4,6 +4,7 @@ import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import com.onebuild.common.ApiException;
 import com.onebuild.common.CurrentUser;
+import com.onebuild.common.PathGuard;
 import com.onebuild.config.AppProperties;
 import com.onebuild.environment.EnvAssembler;
 import com.onebuild.environment.Environment;
@@ -33,9 +34,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
-/**
- * 触发配置与步骤服务。
- */
+/** 触发配置与统一步骤服务（INIT 单钩子已移除，类型 1/3/4 统一 CRUD，类型 2 系统内置）。 */
 @Service
 public class TriggerService {
 
@@ -43,7 +42,7 @@ public class TriggerService {
 
     private final TriggerConfigRepository configRepository;
     private final TriggerStepRepository stepRepository;
-    private final TriggerInitHookRepository initRepository;
+    private final StepCatalogService stepCatalogService;
     private final ProjectRepository projectRepository;
     private final EnvironmentRepository environmentRepository;
     private final MergeTaskRepository mergeTaskRepository;
@@ -57,7 +56,7 @@ public class TriggerService {
     private final AppProperties props;
 
     public TriggerService(TriggerConfigRepository configRepository, TriggerStepRepository stepRepository,
-                          TriggerInitHookRepository initRepository,
+                          StepCatalogService stepCatalogService,
                           ProjectRepository projectRepository, EnvironmentRepository environmentRepository,
                           MergeTaskRepository mergeTaskRepository, ProjectLockRepository lockRepository,
                           GitService gitService, GitCommandRunner runner, ScriptExecutor scriptExecutor,
@@ -65,7 +64,7 @@ public class TriggerService {
                           EnvAssembler envAssembler, PersonalEnvService personalEnvService, AppProperties props) {
         this.configRepository = configRepository;
         this.stepRepository = stepRepository;
-        this.initRepository = initRepository;
+        this.stepCatalogService = stepCatalogService;
         this.projectRepository = projectRepository;
         this.environmentRepository = environmentRepository;
         this.mergeTaskRepository = mergeTaskRepository;
@@ -79,46 +78,13 @@ public class TriggerService {
         this.props = props;
     }
 
-    public record StepRequest(String name, String stepType, String command, String shell, String workdir,
-                              Map<String, String> env, Integer timeoutSeconds,
-                              Integer pollIntervalSeconds, Boolean enabled) {
+    /** 统一步骤请求；stepCategory/sortValue 缺省兼容旧客户端。 */
+    public record StepRequest(String name, Integer stepCategory, Integer sortValue, String stepType,
+                              String command, String shell, String workdir, Map<String, String> env,
+                              Integer timeoutSeconds, Integer pollIntervalSeconds, Boolean enabled) {
     }
 
-    public record InitRequest(String name, String command, String shell, String workdir,
-                              Map<String, String> env, Integer timeoutSeconds, Boolean enabled) {
-    }
-
-    public Map<String, Object> getInit(Long configId) {
-        TriggerConfig config = getActiveConfig(configId);
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("configId", config.getId());
-        result.put("init", initRepository.findByTriggerConfigId(config.getId())
-                .map(this::initView).orElse(null));
-        return result;
-    }
-
-    @Transactional(rollbackFor = Exception.class)
-    public Map<String, Object> saveInit(Long configId, InitRequest request) {
-        TriggerConfig config = getActiveConfig(configId);
-        String operator = CurrentUser.username();
-        LocalDateTime now = LocalDateTime.now();
-        TriggerInitHook hook = initRepository.findByTriggerConfigId(config.getId())
-                .orElseGet(TriggerInitHook::new);
-        if (hook.getId() == null) {
-            hook.setTriggerConfigId(config.getId());
-            hook.setCreatedBy(operator);
-            hook.setCreatedAt(now);
-        }
-        applyInit(hook, request);
-        hook.setUpdatedBy(operator);
-        hook.setUpdatedAt(now);
-        return initView(initRepository.save(hook));
-    }
-
-    @Transactional(rollbackFor = Exception.class)
-    public void deleteInit(Long configId) {
-        TriggerConfig config = getActiveConfig(configId);
-        initRepository.deleteByTriggerConfigId(config.getId());
+    public record CopyRequest(Long targetEnvironmentId) {
     }
 
     public Map<String, Object> getConfig(Long projectId, Long environmentId) {
@@ -126,9 +92,13 @@ public class TriggerService {
                 .findByProjectIdAndEnvironmentIdAndDeleteBatchId(projectId, environmentId, ACTIVE_BATCH);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("config", config.map(this::configView).orElse(null));
-        result.put("steps", config.map(c -> listSteps(c.getId())).orElse(List.of()));
-        result.put("init", config.map(c -> initRepository.findByTriggerConfigId(c.getId())
-                .map(this::initView).orElse(null)).orElse(null));
+        if (config.isPresent()) {
+            stepCatalogService.ensureBuiltins(config.get().getId());
+            Project project = projectRepository.findById(config.get().getProjectId()).orElse(null);
+            result.put("steps", listStepsInternal(config.get().getId(), project));
+        } else {
+            result.put("steps", List.of());
+        }
         return result;
     }
 
@@ -155,8 +125,7 @@ public class TriggerService {
             }
         } else {
             config = configRepository
-                    .findByProjectIdAndEnvironmentIdAndDeleteBatchId(
-                            projectId, environmentId, ACTIVE_BATCH)
+                    .findByProjectIdAndEnvironmentIdAndDeleteBatchId(projectId, environmentId, ACTIVE_BATCH)
                     .orElseGet(TriggerConfig::new);
         }
         String operator = CurrentUser.username();
@@ -182,16 +151,11 @@ public class TriggerService {
         config.setUpdatedBy(operator);
         config.setUpdatedAt(LocalDateTime.now());
         config = configRepository.save(config);
+        stepCatalogService.ensureBuiltins(config.getId());
         return configView(config);
     }
 
-    /**
-     * 复制配置到目标环境。
-     *
-     * @param id 源配置 ID
-     * @param targetEnvironmentId 目标环境 ID
-     * @return 新配置
-     */
+    /** 复制配置：复制全部用户步骤并在目标配置补齐内置行（不重复插入内置行）。 */
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> copyConfig(Long id, Long targetEnvironmentId) {
         TriggerConfig source = getActiveConfig(id);
@@ -225,11 +189,15 @@ public class TriggerService {
         target.setCreatedAt(now);
         target.setUpdatedAt(now);
         target = configRepository.save(target);
-        for (TriggerStep step : stepRepository
-                .findByTriggerConfigIdAndDeleteBatchIdOrderByStepIndexAsc(id, ACTIVE_BATCH)) {
+        int idx = 0;
+        // 同事务内复制全部活跃步骤（含内置行，保留 builtinKey，不重复插入）：避免 REQUIRES_NEW 嵌套挂起当前事务
+        for (TriggerStep step : stepCatalogService.activeSorted(id)) {
             TriggerStep copy = new TriggerStep();
             copy.setTriggerConfigId(target.getId());
-            copy.setStepIndex(step.getStepIndex());
+            copy.setStepIndex(idx++);
+            copy.setStepCategory(step.getStepCategory());
+            copy.setSortValue(step.getSortValue());
+            copy.setBuiltinKey(step.getBuiltinKey());
             copy.setName(step.getName());
             copy.setStepType(step.getStepType());
             copy.setConfigJson(step.getConfigJson());
@@ -245,37 +213,13 @@ public class TriggerService {
             copy.setUpdatedAt(now);
             stepRepository.save(copy);
         }
-        TriggerConfig finalTarget = target;
-        initRepository.findByTriggerConfigId(id).ifPresent(sourceInit -> {
-            TriggerInitHook copy = new TriggerInitHook();
-            copy.setTriggerConfigId(finalTarget.getId());
-            copy.setName(sourceInit.getName());
-            copy.setEnabled(sourceInit.getEnabled());
-            copy.setConfigJson(sourceInit.getConfigJson());
-            copy.setWorkdir(sourceInit.getWorkdir());
-            copy.setEnvJson(sourceInit.getEnvJson());
-            copy.setTimeoutSeconds(sourceInit.getTimeoutSeconds());
-            copy.setCreatedBy(operator);
-            copy.setUpdatedBy(operator);
-            copy.setCreatedAt(now);
-            copy.setUpdatedAt(now);
-            initRepository.save(copy);
-        });
         return configView(target);
     }
 
-    /**
-     * 步骤配置汇总列表。
-     *
-     * @param environmentId 环境筛选，可空
-     * @param keyword 项目名称模糊
-     * @return 配置汇总
-     */
     public List<Map<String, Object>> listConfigs(Long projectId, Long environmentId, String keyword) {
         List<TriggerConfig> configs;
         if (projectId != null) {
-            configs = configRepository.findByProjectIdAndDeleteBatchIdOrderByIdAsc(
-                    projectId, ACTIVE_BATCH);
+            configs = configRepository.findByProjectIdAndDeleteBatchIdOrderByIdAsc(projectId, ACTIVE_BATCH);
         } else if (environmentId == null) {
             configs = configRepository.findAll().stream()
                     .filter(c -> ACTIVE_BATCH.equals(c.getDeleteBatchId())).toList();
@@ -302,10 +246,8 @@ public class TriggerService {
             if (environment == null) {
                 continue;
             }
-            long stepCount = stepRepository
-                    .findByTriggerConfigIdAndDeleteBatchIdOrderByStepIndexAsc(
-                            config.getId(), ACTIVE_BATCH)
-                    .stream().filter(s -> Boolean.TRUE.equals(s.getEnabled())).count();
+            stepCatalogService.ensureBuiltins(config.getId());
+            long stepCount = stepCatalogService.resolvePlan(config, project, true).size();
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("id", config.getId());
             item.put("projectId", project.getId());
@@ -329,75 +271,97 @@ public class TriggerService {
                 config.getProjectId(), config.getEnvironmentId())) {
             throw ApiException.conflict("CONFIG_IN_USE", "存在历史任务引用，禁止删除触发配置", null);
         }
-        initRepository.deleteByTriggerConfigId(id);
-        stepRepository.deleteAll(
-                stepRepository.findByTriggerConfigIdOrderByStepIndexAsc(id));
+        stepRepository.deleteAll(stepRepository.findByTriggerConfigIdOrderByStepIndexAsc(id));
         configRepository.deleteById(id);
     }
 
     public List<Map<String, Object>> listSteps(Long configId) {
-        return stepRepository.findByTriggerConfigIdAndDeleteBatchIdOrderByStepIndexAsc(
-                        configId, ACTIVE_BATCH)
-                .stream().map(this::stepView).toList();
+        stepCatalogService.ensureBuiltins(configId);
+        TriggerConfig config = getActiveConfig(configId);
+        Project project = projectRepository.findById(config.getProjectId()).orElse(null);
+        return listStepsInternal(configId, project);
+    }
+
+    private List<Map<String, Object>> listStepsInternal(Long configId, Project project) {
+        return stepCatalogService.activeSorted(configId).stream()
+                .map(s -> stepView(s, project)).toList();
     }
 
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> addStep(Long configId, StepRequest request) {
         getActiveConfig(configId);
-        List<TriggerStep> existing = stepRepository
-                .findByTriggerConfigIdAndDeleteBatchIdOrderByStepIndexAsc(configId, ACTIVE_BATCH);
-        int next = existing.stream().mapToInt(TriggerStep::getStepIndex).max().orElse(-1) + 1;
+        stepCatalogService.ensureBuiltins(configId);
+        int category = stepCatalogService.validateUserCategory(
+                request.stepCategory(), TaskEnums.StepCategory.CUSTOM.code());
+        int sort = stepCatalogService.validateSortValue(request.sortValue(), 0);
+        List<TriggerStep> active = stepCatalogService.activeSorted(configId);
+        int next = active.stream().mapToInt(s -> s.getStepIndex() == null ? 0 : s.getStepIndex())
+                .max().orElse(-1) + 1;
         TriggerStep step = new TriggerStep();
         step.setTriggerConfigId(configId);
         step.setStepIndex(next);
         step.setDeleteBatchId(ACTIVE_BATCH);
         step.setCreatedAt(LocalDateTime.now());
         step.setCreatedBy(CurrentUser.username());
-        applyStep(step, request);
-        return stepView(stepRepository.save(step));
+        applyStep(step, request, category, sort, true);
+        stepRepository.save(step);
+        stepCatalogService.recomputeStepIndex(configId);
+        return stepView(reload(step.getId()), projectOf(configId));
     }
 
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> updateStep(Long configId, Integer stepIndex, StepRequest request) {
         TriggerStep step = getActiveStep(configId, stepIndex);
-        applyStep(step, request);
-        step.setUpdatedBy(CurrentUser.username());
-        return stepView(stepRepository.save(step));
+        Project project = projectOf(configId);
+        if (step.getBuiltinKey() != null) {
+            ensureBuiltinImmutable(step, request);
+            stepCatalogService.updateBuiltin(configId, step, request.sortValue());
+        } else {
+            int category = stepCatalogService.validateUserCategory(
+                    request.stepCategory(),
+                    step.getStepCategory() == null ? TaskEnums.StepCategory.CUSTOM.code()
+                            : step.getStepCategory());
+            int sort = stepCatalogService.validateSortValue(
+                    request.sortValue(), step.getSortValue() == null ? 0 : step.getSortValue());
+            applyStep(step, request, category, sort, false);
+            stepRepository.save(step);
+            stepCatalogService.recomputeStepIndex(configId);
+        }
+        return stepView(reload(step.getId()), project);
     }
 
     @Transactional(rollbackFor = Exception.class)
     public void deleteStep(Long configId, Integer stepIndex) {
         TriggerStep step = getActiveStep(configId, stepIndex);
+        if (step.getBuiltinKey() != null) {
+            throw ApiException.badRequest("BUILTIN_STEP_IMMUTABLE: 内置自动步骤不可删除");
+        }
         stepRepository.delete(step);
+        stepCatalogService.recomputeStepIndex(configId);
     }
 
-    @Transactional(rollbackFor = Exception.class)
-    public void reorder(Long configId, List<Long> stepIds) {
-        List<TriggerStep> steps = stepRepository
-                .findByTriggerConfigIdAndDeleteBatchIdOrderByStepIndexAsc(configId, ACTIVE_BATCH);
-        if (stepIds == null || stepIds.size() != steps.size()) {
-            throw ApiException.badRequest("顺序参数与步骤数量不一致");
-        }
-        Map<Long, TriggerStep> byId = new LinkedHashMap<>();
-        steps.forEach(s -> byId.put(s.getId(), s));
-        if (!new java.util.HashSet<>(stepIds).equals(byId.keySet())) {
-            throw ApiException.badRequest("顺序参数必须包含且仅包含当前配置的全部步骤");
-        }
-        int temp = -1000;
-        for (TriggerStep step : steps) {
-            step.setStepIndex(temp--);
-            stepRepository.saveAndFlush(step);
-        }
-        int index = 0;
-        for (Long stepId : stepIds) {
-            TriggerStep step = byId.get(stepId);
-            step.setStepIndex(index++);
-            stepRepository.saveAndFlush(step);
+    /** 内置步骤仅接受 sortValue；其余任一非空且与现值不同 → 400。 */
+    private void ensureBuiltinImmutable(TriggerStep step, StepRequest request) {
+        if (request.name() != null && !request.name().equals(step.getName())
+                || request.stepCategory() != null
+                || request.stepType() != null && !TaskEnums.StepType.AUTO.name().equals(request.stepType())
+                || request.command() != null
+                || request.shell() != null
+                || request.workdir() != null
+                || request.env() != null && !request.env().isEmpty()
+                || request.timeoutSeconds() != null
+                || request.pollIntervalSeconds() != null
+                || request.enabled() != null) {
+            throw ApiException.badRequest("BUILTIN_STEP_IMMUTABLE: 内置自动步骤仅允许调整排序值");
         }
     }
 
+    /** 分类型单步测试：类型 1 initDir；类型 3/4 按项目类型；内置 400。 */
     public Map<String, Object> testStep(Long configId, Integer stepIndex) {
         TriggerStep step = getActiveStep(configId, stepIndex);
+        if (step.getBuiltinKey() != null) {
+            throw ApiException.badRequest("内置自动步骤不支持单步测试");
+        }
         TriggerConfig config = getActiveConfig(configId);
         Project project = projectRepository.findById(config.getProjectId())
                 .orElseThrow(() -> ApiException.badRequest("项目不存在"));
@@ -407,26 +371,35 @@ public class TriggerService {
         if (lockRepository.findById(project.getId()).isPresent()) {
             throw ApiException.conflict("PROJECT_BUSY", "项目忙碌，无法执行单步测试", null);
         }
-        Path temp = gitService.home().resolve("tmp")
-                .resolve("test-" + project.getId() + "-" + System.nanoTime());
+        int category = step.getStepCategory() == null ? TaskEnums.StepCategory.CUSTOM.code()
+                : step.getStepCategory();
+        Path initDir = initDir(project.getId(), config.getEnvironmentId());
+        Path root;
+        Path temp = null;
+        boolean remoteTemp = false;
         try {
-            try {
-                Files.createDirectories(temp.getParent());
-            } catch (java.io.IOException e) {
-                throw new IllegalStateException("创建临时测试目录失败", e);
-            }
-            gitService.fetchPrune(project);
-            GitResult clone = runner.run(null, "test:" + project.getId(),
-                    "git", "clone", gitService.barePath(project.getId()).toString(), temp.toString());
-            if (!clone.ok()) {
-                return Map.of("success", false, "exitCode", clone.exitCode(),
-                        "excerpt", clone.output());
-            }
-            GitResult checkout = runner.run(temp, "test:" + project.getId(),
-                    "git", "checkout", project.getBaseBranch());
-            if (!checkout.ok()) {
-                return Map.of("success", false, "exitCode", checkout.exitCode(),
-                        "excerpt", checkout.output());
+            if (category == TaskEnums.StepCategory.PRE.code()) {
+                Files.createDirectories(initDir);
+                root = initDir;
+            } else if (gitService.isRemote(project)) {
+                Files.createDirectories(gitService.home().resolve("tmp"));
+                temp = gitService.home().resolve("tmp")
+                        .resolve("test-" + project.getId() + "-" + System.nanoTime());
+                gitService.fetchPrune(project);
+                GitResult clone = runner.run(null, "test:" + project.getId(),
+                        "git", "clone", gitService.barePath(project.getId()).toString(), temp.toString());
+                if (!clone.ok()) {
+                    return Map.of("success", false, "exitCode", clone.exitCode(), "excerpt", clone.output());
+                }
+                GitResult checkout = runner.run(temp, "test:" + project.getId(),
+                        "git", "checkout", project.getBaseBranch());
+                if (!checkout.ok()) {
+                    return Map.of("success", false, "exitCode", checkout.exitCode(), "excerpt", checkout.output());
+                }
+                root = temp;
+                remoteTemp = true;
+            } else {
+                root = gitService.repoPath(project); // FILE_PATH 直连当前工作树，不重置
             }
             JSONObject cfg = parse(step.getConfigJson());
             String command = cfg.getStr("command", "");
@@ -436,8 +409,8 @@ public class TriggerService {
             Map<String, String> personalEnv = personalEnvService.loadForUser(
                     CurrentUser.username(), config.getEnvironmentId());
             Map<String, String> env = envAssembler.assemble(project, environment,
-                    personalEnv, null, "", -1L, temp, "", "1");
-            env.put("OB_INIT_DIR", initDir(project.getId(), config.getEnvironmentId()).toString());
+                    personalEnv, null, "", -1L, root, "", "1");
+            env.put("OB_INIT_DIR", initDir.toString());
             env.putAll(parseEnv(step.getEnvJson()));
             try {
                 command = expressionEvaluator.renderCommand(command, env,
@@ -450,10 +423,12 @@ public class TriggerService {
             }
             TaskStep transientStep = new TaskStep();
             transientStep.setTaskId(-1L);
-            transientStep.setStepIndex(step.getStepIndex());
+            transientStep.setStepIndex(stepIndex);
             transientStep.setName(step.getName());
-            long deadline = System.currentTimeMillis() + step.getTimeoutSeconds() * 1000L;
-            Path workDir = com.onebuild.common.PathGuard.resolveWithin(temp,
+            long deadline = System.currentTimeMillis()
+                    + (step.getTimeoutSeconds() == null ? props.getStep().getDefaultTimeoutSeconds()
+                    : step.getTimeoutSeconds()) * 1000L;
+            Path workDir = PathGuard.resolveWithin(root,
                     step.getWorkdir() == null ? "." : step.getWorkdir());
             ScriptExecutor.AttemptResult result = scriptExecutor.runOnce(workDir, -1L, transientStep,
                     step.getName(), command, shell, deadline, env);
@@ -463,73 +438,94 @@ public class TriggerService {
             response.put("timedOut", result.timedOut());
             response.put("excerpt", result.excerpt());
             return response;
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException("准备单步测试目录失败", e);
         } finally {
-            gitService.deleteRecursively(temp);
+            if (remoteTemp && temp != null) {
+                gitService.deleteRecursively(temp);
+            }
         }
     }
 
-    private void applyStep(TriggerStep step, StepRequest request) {
-        String type = request.stepType() == null ? TaskEnums.StepType.SCRIPT.name() : request.stepType();
-        if (!TaskEnums.StepType.SCRIPT.name().equals(type)) {
-            throw ApiException.badRequest("Sprint1 仅支持 SCRIPT 步骤（HTTP/JENKINS 见 Sprint3）");
+    private void applyStep(TriggerStep step, StepRequest request, int category, int sort,
+                           boolean create) {
+        if (request.stepType() != null
+                && !TaskEnums.StepType.SCRIPT.name().equals(request.stepType())) {
+            throw ApiException.badRequest("Sprint1 仅支持 SCRIPT 步骤（HTTP/JENKINS/AUTO 见 Sprint3/系统内置）");
         }
-        int poll = request.pollIntervalSeconds() == null
-                ? props.getStep().getDefaultPollIntervalSeconds() : request.pollIntervalSeconds();
+        if (!TaskEnums.StepCategory.isUserEditable(category)) {
+            throw ApiException.badRequest("步骤类别必须为 1/3/4（自动处理仅系统内置）");
+        }
+        Integer poll = create
+                ? (request.pollIntervalSeconds() == null
+                        ? props.getStep().getDefaultPollIntervalSeconds() : request.pollIntervalSeconds())
+                : (request.pollIntervalSeconds() == null
+                        ? step.getPollIntervalSeconds() : request.pollIntervalSeconds());
+        if (poll == null) {
+            poll = props.getStep().getDefaultPollIntervalSeconds();
+        }
         if (poll < 0) {
             throw ApiException.badRequest("轮询间隔必须 >= 0");
         }
-        int timeout = request.timeoutSeconds() == null
-                ? props.getStep().getDefaultTimeoutSeconds() : request.timeoutSeconds();
+        Integer timeout = create
+                ? (request.timeoutSeconds() == null
+                        ? props.getStep().getDefaultTimeoutSeconds() : request.timeoutSeconds())
+                : (request.timeoutSeconds() == null
+                        ? step.getTimeoutSeconds() : request.timeoutSeconds());
+        if (timeout == null) {
+            timeout = props.getStep().getDefaultTimeoutSeconds();
+        }
         if (timeout <= 0) {
             throw ApiException.badRequest("单步超时必须 > 0");
         }
-        Map<String, String> env = request.env() == null ? Map.of() : request.env();
+        Map<String, String> env = request.env() == null
+                ? (create ? Map.of() : parseEnv(step.getEnvJson())) : request.env();
         for (Map.Entry<String, String> entry : env.entrySet()) {
             if (entry.getValue() != null && entry.getValue().contains("${secret.")) {
                 throw ApiException.badRequest("Sprint1 不支持 ${secret.*} 引用（Sprint3 提供）");
             }
         }
-        step.setName(request.name() == null || request.name().isBlank() ? "step" : request.name());
-        step.setStepType(type);
+        String workdir = request.workdir() == null
+                ? (create ? "." : step.getWorkdir()) : request.workdir();
+        try {
+            PathGuard.resolveWithin(Path.of(".").toAbsolutePath().normalize(),
+                    workdir == null || workdir.isBlank() ? "." : workdir);
+        } catch (Exception e) {
+            throw ApiException.badRequest("工作目录非法: " + e.getMessage());
+        }
+        String name = create
+                ? (request.name() == null || request.name().isBlank() ? "step" : request.name())
+                : (request.name() == null ? step.getName() : request.name());
+        step.setName(name);
+        step.setStepCategory(category);
+        step.setSortValue(sort);
+        step.setStepType(TaskEnums.StepType.SCRIPT.name());
         step.setConfigJson(JSONUtil.createObj()
-                .set("command", request.command() == null ? "" : request.command())
+                .set("command", request.command() == null
+                        ? (create ? "" : parse(step.getConfigJson()).getStr("command", ""))
+                        : request.command())
                 .set("shell", request.shell() == null ? props.getStep().getShell() : request.shell())
                 .toString());
-        step.setWorkdir(request.workdir() == null ? "." : request.workdir());
+        step.setWorkdir(workdir == null ? "." : workdir);
         step.setEnvJson(JSONUtil.toJsonStr(env));
         step.setTimeoutSeconds(timeout);
         step.setPollIntervalSeconds(poll);
-        step.setEnabled(request.enabled() == null || request.enabled());
+        step.setEnabled(create
+                ? request.enabled() == null || request.enabled()
+                : request.enabled() == null ? step.getEnabled() : request.enabled());
         step.setUpdatedAt(LocalDateTime.now());
         if (step.getCreatedAt() == null) {
             step.setCreatedAt(LocalDateTime.now());
         }
     }
 
-    private void applyInit(TriggerInitHook hook, InitRequest request) {
-        int timeout = request.timeoutSeconds() == null
-                ? props.getInit().getDefaultTimeoutSeconds() : request.timeoutSeconds();
-        if (timeout <= 0) {
-            throw ApiException.badRequest("初始化超时必须 > 0");
-        }
-        String workdir = request.workdir() == null || request.workdir().isBlank()
-                ? "." : request.workdir();
-        com.onebuild.common.PathGuard.resolveWithin(Path.of(".").toAbsolutePath().normalize(), workdir);
-        Map<String, String> env = request.env() == null ? Map.of() : request.env();
-        for (Map.Entry<String, String> entry : env.entrySet()) {
-            if (entry.getValue() != null && entry.getValue().contains("${secret.")) {
-                throw ApiException.badRequest("Sprint1 不支持 ${secret.*} 引用（Sprint3 提供）");
-            }
-        }
-        hook.setName(request.name() == null || request.name().isBlank() ? "初始化" : request.name());
-        hook.setEnabled(request.enabled() == null || request.enabled());
-        hook.setConfigJson(JSONUtil.createObj()
-                .set("command", request.command() == null ? "" : request.command())
-                .set("shell", request.shell() == null ? props.getStep().getShell() : request.shell())
-                .toString());
-        hook.setWorkdir(workdir);
-        hook.setEnvJson(JSONUtil.toJsonStr(env));
-        hook.setTimeoutSeconds(timeout);
+    private TriggerStep reload(Long id) {
+        return stepRepository.findById(id).orElseThrow(() -> ApiException.notFound("步骤不存在"));
+    }
+
+    private Project projectOf(Long configId) {
+        TriggerConfig config = getActiveConfig(configId);
+        return projectRepository.findById(config.getProjectId()).orElse(null);
     }
 
     private TriggerConfig getActiveConfig(Long id) {
@@ -542,6 +538,7 @@ public class TriggerService {
     }
 
     private TriggerStep getActiveStep(Long configId, Integer stepIndex) {
+        stepCatalogService.ensureBuiltins(configId);
         return stepRepository.findByTriggerConfigIdAndStepIndexAndDeleteBatchId(
                         configId, stepIndex, ACTIVE_BATCH)
                 .orElseThrow(() -> ApiException.notFound("步骤不存在"));
@@ -561,16 +558,31 @@ public class TriggerService {
         return map;
     }
 
-    private Map<String, Object> stepView(TriggerStep step) {
+    private Map<String, Object> stepView(TriggerStep step, Project project) {
         Map<String, Object> map = new LinkedHashMap<>();
         map.put("id", step.getId());
         map.put("stepIndex", step.getStepIndex());
+        map.put("stepCategory", step.getStepCategory());
+        TaskEnums.StepCategory category = TaskEnums.StepCategory.fromCode(step.getStepCategory());
+        map.put("categoryLabel", category == null ? null : category.label());
+        map.put("sortValue", step.getSortValue());
         map.put("name", step.getName());
         map.put("stepType", step.getStepType());
+        map.put("builtinKey", step.getBuiltinKey());
+        boolean builtin = step.getBuiltinKey() != null;
+        map.put("systemManaged", builtin);
+        BuiltinStepKeys.Builtin info = builtin ? BuiltinStepKeys.byKey(step.getBuiltinKey()) : null;
+        map.put("description", info == null ? null : info.description());
         map.put("workdir", step.getWorkdir());
         map.put("timeoutSeconds", step.getTimeoutSeconds());
         map.put("pollIntervalSeconds", step.getPollIntervalSeconds());
         map.put("enabled", step.getEnabled());
+        map.put("effectiveEnabled", project == null
+                ? !Boolean.FALSE.equals(step.getEnabled())
+                : stepCatalogService.effectiveEnabled(step, project));
+        map.put("editable", true);
+        map.put("deletable", !builtin);
+        map.put("toggleable", !builtin);
         map.put("createdBy", step.getCreatedBy());
         map.put("updatedBy", step.getUpdatedBy());
         map.put("createdAt", step.getCreatedAt());
@@ -586,25 +598,6 @@ public class TriggerService {
         return gitService.home().resolve(props.getInit().getDir())
                 .resolve(String.valueOf(projectId))
                 .resolve(String.valueOf(environmentId));
-    }
-
-    private Map<String, Object> initView(TriggerInitHook hook) {
-        Map<String, Object> map = new LinkedHashMap<>();
-        map.put("id", hook.getId());
-        map.put("configId", hook.getTriggerConfigId());
-        map.put("name", hook.getName());
-        map.put("enabled", hook.getEnabled());
-        map.put("workdir", hook.getWorkdir());
-        map.put("timeoutSeconds", hook.getTimeoutSeconds());
-        map.put("createdBy", hook.getCreatedBy());
-        map.put("updatedBy", hook.getUpdatedBy());
-        map.put("createdAt", hook.getCreatedAt());
-        map.put("updatedAt", hook.getUpdatedAt());
-        JSONObject cfg = parse(hook.getConfigJson());
-        map.put("command", cfg.getStr("command", ""));
-        map.put("shell", cfg.getStr("shell", "auto"));
-        map.put("env", parseEnv(hook.getEnvJson()));
-        return map;
     }
 
     private JSONObject parse(String json) {

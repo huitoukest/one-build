@@ -3,14 +3,17 @@ package com.onebuild.git;
 import com.onebuild.common.ApiException;
 import com.onebuild.config.AppProperties;
 import com.onebuild.project.Project;
+import com.onebuild.project.RepoType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.text.Normalizer;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -50,8 +53,87 @@ public class GitService {
         return home().resolve(props.getGit().getRepoCacheDir()).resolve(projectId + ".git");
     }
 
+    /**
+     * 远程持久工作空间根：默认 /home/one-build；空白→默认；相对→相对 one-build.home；不 ~ 展开。
+     * 仅解析路径字符串，不创建目录。
+     */
+    public Path workspaceRoot() {
+        String raw = props.getWorkspace().getRoot();
+        if (raw == null || raw.trim().isEmpty()) {
+            raw = AppProperties.Workspace.DEFAULT_ROOT;
+        }
+        raw = raw.trim();
+        Path root = Paths.get(raw);
+        // Windows 下 "/home/..." 是 root-relative（非 absolute），按设计意图视为绝对路径
+        if (root.isAbsolute() || raw.startsWith("/") || raw.startsWith("\\")) {
+            return root.toAbsolutePath().normalize();
+        }
+        return home().resolve(root).toAbsolutePath().normalize();
+    }
+
+    /** 目录名固定 {projectId}_{cleanName20}。 */
+    public String workspaceDirName(Project project) {
+        return project.getId() + "_" + sanitizeWorkspaceName(project.getName());
+    }
+
+    /**
+     * NFC, keep Unicode L/N/M categories only, first 20 code points, fallback project.
+     */
+    public static String sanitizeWorkspaceName(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return "project";
+        }
+        String nfc = Normalizer.normalize(raw, Normalizer.Form.NFC);
+        StringBuilder sb = new StringBuilder();
+        int count = 0;
+        for (int i = 0; i < nfc.length() && count < 20; ) {
+            int cp = nfc.codePointAt(i);
+            i += Character.charCount(cp);
+            boolean keep = switch (Character.getType(cp)) {
+                case Character.UPPERCASE_LETTER, Character.LOWERCASE_LETTER,
+                        Character.TITLECASE_LETTER, Character.MODIFIER_LETTER, Character.OTHER_LETTER,
+                        Character.DECIMAL_DIGIT_NUMBER, Character.LETTER_NUMBER, Character.OTHER_NUMBER,
+                        Character.NON_SPACING_MARK, Character.COMBINING_SPACING_MARK, Character.ENCLOSING_MARK -> true;
+                default -> false;
+            };
+            if (keep) {
+                sb.appendCodePoint(cp);
+                count++;
+            }
+        }
+        return sb.length() == 0 ? "project" : sb.toString();
+    }
+
+    public boolean isRemote(Project project) {
+        return RepoType.of(project.getRepoType()) != RepoType.FILE_PATH;
+    }
+
+    /** FILE_PATH 仓库本地路径（普通路径或 file:// → 绝对规范路径，不检查存在性）。 */
+    public Path repoPath(Project project) {
+        String raw = project.getRepoUrl() == null ? "" : project.getRepoUrl().trim();
+        Path path;
+        if (raw.toLowerCase().startsWith("file:")) {
+            try {
+                path = Paths.get(URI.create(raw));
+            } catch (Exception e) {
+                String stripped = raw.replaceFirst("(?i)^file://", "").replaceFirst("(?i)^file:/", "/");
+                path = Paths.get(stripped);
+            }
+        } else {
+            path = Paths.get(raw);
+        }
+        return path.toAbsolutePath().normalize();
+    }
+
+    /** 工作空间路径：FILE_PATH=源路径；远程=&lt;root&gt;/&lt;id&gt;_&lt;cleanName20&gt;。 */
+    public Path workspacePath(Project project) {
+        return isRemote(project) ? workspaceRoot().resolve(workspaceDirName(project)) : repoPath(project);
+    }
+
+    /** 兼容旧签名（默认根 + 纯 id 子目录）；新代码一律用 workspacePath(Project)。 */
+    @Deprecated
     public Path workspacePath(Long projectId) {
-        return home().resolve(props.getGit().getWorkspaceDir()).resolve(String.valueOf(projectId));
+        return workspaceRoot().resolve(String.valueOf(projectId));
     }
 
     private String repoKey(Project project) {
@@ -92,6 +174,9 @@ public class GitService {
     }
 
     public void ensureBare(Project project) {
+        if (!isRemote(project)) {
+            return; // FILE_PATH 直连源路径，不建 bare
+        }
         Path bare = barePath(project.getId());
         if (Files.exists(bare)) {
             return;
@@ -117,6 +202,9 @@ public class GitService {
     }
 
     public void fetchPrune(Project project) {
+        if (!isRemote(project)) {
+            return; // FILE_PATH 不 fetch
+        }
         ensureBare(project);
         try (GitAuthSession auth = open(project)) {
             GitResult result = runner.run(null, repoKey(project), auth.env(), 0,
@@ -131,11 +219,27 @@ public class GitService {
     }
 
     public List<BranchInfo> listBranches(Project project) {
+        if (!isRemote(project)) {
+            return listBranchesFilePath(project);
+        }
         fetchPrune(project);
         GitResult result = runner.run(null, repoKey(project),
                 "git", "--git-dir", barePath(project.getId()).toString(),
                 "for-each-ref", "--format=%(refname:short)%09%(committerdate:unix)%09%(authorname)",
                 "refs/heads");
+        return parseBranchOutput(result);
+    }
+
+    /** FILE_PATH：直接读本地仓库 refs/heads，不 ensureBare/fetchPrune。 */
+    private List<BranchInfo> listBranchesFilePath(Project project) {
+        GitResult result = runner.run(null, "filepath:" + project.getId(),
+                "git", "-C", repoPath(project).toString(),
+                "for-each-ref", "--format=%(refname:short)%09%(committerdate:unix)%09%(authorname)",
+                "refs/heads");
+        return parseBranchOutput(result);
+    }
+
+    private List<BranchInfo> parseBranchOutput(GitResult result) {
         if (!result.ok()) {
             throw ApiException.badRequest("读取分支失败: " + GitErrorMapper.trim(result.output()));
         }
@@ -169,6 +273,12 @@ public class GitService {
     }
 
     public boolean branchExists(Project project, String branch) {
+        if (!isRemote(project)) {
+            GitResult local = runner.run(null, "filepath:" + project.getId(),
+                    "git", "-C", repoPath(project).toString(),
+                    "rev-parse", "--verify", "--quiet", "refs/heads/" + branch);
+            return local.ok();
+        }
         fetchPrune(project);
         GitResult result = runner.run(null, repoKey(project),
                 "git", "--git-dir", barePath(project.getId()).toString(),

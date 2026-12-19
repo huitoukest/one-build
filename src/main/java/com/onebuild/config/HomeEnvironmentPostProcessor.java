@@ -29,7 +29,8 @@ public class HomeEnvironmentPostProcessor implements EnvironmentPostProcessor, O
                 : Paths.get(home).toAbsolutePath().normalize();
         try {
             Files.createDirectories(homePath);
-            for (String sub : new String[]{"repos", "workspace", "logs", "tmp"}) {
+            // workspace 由 one-build.workspace.root 单独配置；外部默认根不在此强制创建
+            for (String sub : new String[]{"repos", "logs", "tmp"}) {
                 Files.createDirectories(homePath.resolve(sub));
             }
             if (!Files.isWritable(homePath)) {

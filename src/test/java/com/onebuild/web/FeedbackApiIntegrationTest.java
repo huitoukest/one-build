@@ -38,6 +38,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest(properties = {
         "logging.file.name=target/test-home-feedback/logs/one-build.log",
+        "one-build.workspace.root=target/test-home-feedback/workspace-root",
         "test.context=feedback"})
 @AutoConfigureMockMvc
 class FeedbackApiIntegrationTest {
@@ -160,8 +161,9 @@ class FeedbackApiIntegrationTest {
                 .andExpect(jsonPath("$.data[0].environmentId").value(configured.getId()))
                 .andExpect(jsonPath("$.data[0].selectable").value(true))
                 .andExpect(jsonPath("$.data[1].environmentId").value(zeroStep.getId()))
-                .andExpect(jsonPath("$.data[1].selectable").value(false))
-                .andExpect(jsonPath("$.data[1].stepCount").value(0));
+                // 统一模型：零用户步骤配置仍有内置步骤，恒可选（design §8.1）；FILE_PATH 不含 AUTO3
+                .andExpect(jsonPath("$.data[1].selectable").value(true))
+                .andExpect(jsonPath("$.data[1].stepCount").value(2));
     }
 
     @Test
@@ -329,40 +331,48 @@ class FeedbackApiIntegrationTest {
 
     @Test
     @WithMockUser(username = "admin", roles = "ADMIN")
-    void stepsUseZeroBasedIndexAndReorder() throws Exception {
+    void stepsUseUnifiedOrderingAndSortValueReorder() throws Exception {
         String suffix = String.valueOf(System.nanoTime());
         Project project = newProject("step-index-" + suffix);
         Environment environment = newEnvironment("si-" + suffix, "si-" + suffix);
         TriggerConfig config = newConfig(project, environment);
-        String stepBody = "{\"name\":\"%s\",\"stepType\":\"SCRIPT\",\"command\":\"echo %s\","
-                + "\"shell\":\"auto\",\"workdir\":\".\",\"env\":{},\"timeoutSeconds\":60,"
+        String stepBody = "{\"name\":\"%s\",\"stepCategory\":3,\"sortValue\":%d,\"stepType\":\"SCRIPT\","
+                + "\"command\":\"echo %s\",\"shell\":\"auto\",\"workdir\":\".\",\"env\":{},\"timeoutSeconds\":60,"
                 + "\"pollIntervalSeconds\":0,\"enabled\":true}";
+        // 配置创建后已有 3 个内置步骤（排序值 10/20/30），新增用户步骤统一序号从 3 起
         mockMvc.perform(post("/api/trigger-configs/" + config.getId() + "/steps").with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(String.format(stepBody, "s0", "0")))
+                        .content(String.format(stepBody, "s0", 100, "0")))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.stepIndex").value(0));
+                .andExpect(jsonPath("$.data.stepIndex").value(3))
+                .andExpect(jsonPath("$.data.sortValue").value(100));
         mockMvc.perform(post("/api/trigger-configs/" + config.getId() + "/steps").with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(String.format(stepBody, "s1", "1")))
+                        .content(String.format(stepBody, "s1", 200, "1")))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.stepIndex").value(1));
+                .andExpect(jsonPath("$.data.stepIndex").value(4));
 
         java.util.List<TriggerStep> steps = stepRepository
                 .findByTriggerConfigIdAndDeleteBatchIdOrderByStepIndexAsc(config.getId(), 0L);
-        org.junit.jupiter.api.Assertions.assertEquals(2, steps.size());
-        String order = "{\"stepIds\":[" + steps.get(1).getId() + "," + steps.get(0).getId() + "]}";
-        mockMvc.perform(put("/api/trigger-configs/" + config.getId() + "/steps/order").with(csrf())
-                        .contentType(MediaType.APPLICATION_JSON).content(order))
-                .andExpect(status().isOk());
+        org.junit.jupiter.api.Assertions.assertEquals(5, steps.size());
 
+        // /steps/order 已移除
+        String order = "{\"stepIds\":[" + steps.get(4).getId() + "," + steps.get(3).getId() + "]}";
+        org.springframework.test.web.servlet.MvcResult removed = mockMvc.perform(put("/api/trigger-configs/" + config.getId() + "/steps/order").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(order))
+                .andReturn();
+        org.junit.jupiter.api.Assertions.assertTrue(removed.getResponse().getStatus() >= 400);
+
+        // 通过 PUT 调整 sortValue 重排（同类别内）
+        mockMvc.perform(put("/api/trigger-configs/" + config.getId() + "/steps/4").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"sortValue\":50}"))
+                .andExpect(status().isOk());
         mockMvc.perform(get("/api/trigger-configs").param("projectId", String.valueOf(project.getId()))
                         .param("environmentId", String.valueOf(environment.getId())))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.steps[0].name").value("s1"))
-                .andExpect(jsonPath("$.data.steps[0].stepIndex").value(0))
-                .andExpect(jsonPath("$.data.steps[1].name").value("s0"))
-                .andExpect(jsonPath("$.data.steps[1].stepIndex").value(1));
+                .andExpect(jsonPath("$.data.steps[3].name").value("s1"))
+                .andExpect(jsonPath("$.data.steps[3].sortValue").value(50))
+                .andExpect(jsonPath("$.data.steps[4].name").value("s0"));
     }
 
     @Test
@@ -439,6 +449,8 @@ class FeedbackApiIntegrationTest {
         TriggerStep step = new TriggerStep();
         step.setTriggerConfigId(config.getId());
         step.setStepIndex(0);
+        step.setStepCategory(3);
+        step.setSortValue(10);
         step.setName("step1");
         step.setStepType("SCRIPT");
         step.setConfigJson("{\"command\":\"echo hi\",\"shell\":\"auto\"}");

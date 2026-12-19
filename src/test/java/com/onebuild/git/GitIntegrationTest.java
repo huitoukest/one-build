@@ -27,6 +27,7 @@ class GitIntegrationTest {
     void setUp() throws Exception {
         AppProperties props = new AppProperties();
         props.setHome(temp.resolve("home").toString());
+        props.getWorkspace().setRoot(temp.resolve("workspace-root").toString());
         Files.createDirectories(temp.resolve("home").resolve("tmp"));
         runner = new GitCommandRunner(props);
         GitService gitService = new GitService(props, runner);

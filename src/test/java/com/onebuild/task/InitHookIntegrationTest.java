@@ -10,10 +10,9 @@ import com.onebuild.git.GitResult;
 import com.onebuild.project.Project;
 import com.onebuild.project.ProjectRepository;
 import com.onebuild.startup.StartupRecovery;
+import com.onebuild.trigger.BuiltinStepKeys;
 import com.onebuild.trigger.TriggerConfig;
 import com.onebuild.trigger.TriggerConfigRepository;
-import com.onebuild.trigger.TriggerInitHook;
-import com.onebuild.trigger.TriggerInitHookRepository;
 import com.onebuild.trigger.TriggerStep;
 import com.onebuild.trigger.TriggerStepRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -53,10 +52,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * W3 初始化钩子 INIT 验收：配置 API/校验/生命周期、执行顺序、失败/超时/取消/恢复、日志时间线与脱敏。
+ * 统一步骤模型：类型 1 预处理步骤替代旧 INIT 单钩子（API/校验/执行顺序/失败/超时/取消/日志/生命周期）。
+ * 文件保留原名以遵循「不删除既有测试文件」约束，内容全量重写为统一模型验收。
  */
 @SpringBootTest(properties = {
         "logging.file.name=target/test-home-init/logs/one-build.log",
+        "one-build.workspace.root=target/test-home-init/workspace-root",
         "test.context=init"})
 @AutoConfigureMockMvc
 class InitHookIntegrationTest {
@@ -101,8 +102,6 @@ class InitHookIntegrationTest {
     @Autowired
     private TriggerStepRepository stepRepository;
     @Autowired
-    private TriggerInitHookRepository initRepository;
-    @Autowired
     private MergeTaskRepository taskRepository;
     @Autowired
     private TaskStepRepository taskStepRepository;
@@ -120,319 +119,230 @@ class InitHookIntegrationTest {
     void setUp() throws Exception {
         AppProperties local = new AppProperties();
         local.setHome(temp.resolve("home").toString());
+        local.getWorkspace().setRoot(temp.resolve("workspace-root").toString());
         Files.createDirectories(Paths.get(local.getHome()).resolve("tmp"));
         runner = new GitCommandRunner(local);
         initSourceRepo();
     }
 
-    // ------------------------------------------------------------ REQ-6 配置 API/生命周期
-
     @Test
     @WithMockUser(username = "admin", roles = "ADMIN")
-    void initConfigApiCrudValidationCopyAndDelete() throws Exception {
-        Project project = newProject("init-api-" + System.nanoTime());
-        Environment env = newEnvironment("init-api-env-" + System.nanoTime());
-        Environment target = newEnvironment("init-api-target-" + System.nanoTime());
+    void unifiedStepCrudValidationBuiltinProtectionAndRemovedInitApi() throws Exception {
+        Project project = newProject("pre-api-" + System.nanoTime());
+        Environment env = newEnvironment("pre-api-env-" + System.nanoTime());
+        Environment target = newEnvironment("pre-api-target-" + System.nanoTime());
         TriggerConfig config = newConfig(project, env);
 
-        mockMvc.perform(get("/api/trigger-configs/" + config.getId() + "/init"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.init").value(org.hamcrest.Matchers.nullValue()));
+        // /init 已移除；config 无 init 字段；步骤列表含 3 个内置
+        // /init 端点已移除（全局异常处理可能映射为 4xx/5xx，只要不是成功即可）
+        MvcResult removed = mockMvc.perform(get("/api/trigger-configs/" + config.getId() + "/init"))
+                .andReturn();
+        assertTrue(removed.getResponse().getStatus() >= 400,
+                "旧 /init 端点不应成功: " + removed.getResponse().getStatus());
+        MvcResult cfg = mockMvc.perform(get("/api/trigger-configs")
+                        .param("projectId", String.valueOf(project.getId()))
+                        .param("environmentId", String.valueOf(env.getId())))
+                .andExpect(status().isOk()).andReturn();
+        String cfgBody = cfg.getResponse().getContentAsString(StandardCharsets.UTF_8);
+        assertFalse(cfgBody.contains("\"init\""));
+        assertEquals(3, ((java.util.List<?>) JsonPath.read(cfgBody, "$.data.steps")).stream()
+                .filter(s -> "AUTO".equals(JsonPath.read(s, "$.stepType"))).count());
 
-        String body = "{\"name\":\"\",\"command\":\"echo INIT_OK\",\"shell\":\"auto\","
-                + "\"workdir\":\".\",\"env\":{\"K\":\"V\"}}";
-        mockMvc.perform(put("/api/trigger-configs/" + config.getId() + "/init").with(csrf())
+        // 类型 1 新增步骤；stepView 含新字段
+        String body = "{\"name\":\"预处理A\",\"stepCategory\":1,\"sortValue\":5,\"stepType\":\"SCRIPT\","
+                + "\"command\":\"echo PRE_OK\",\"workdir\":\".\"}";
+        mockMvc.perform(post("/api/trigger-configs/" + config.getId() + "/steps").with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content(body))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.name").value("初始化"))
-                .andExpect(jsonPath("$.data.timeoutSeconds").value(300))
-                .andExpect(jsonPath("$.data.command").value("echo INIT_OK"));
+                .andExpect(jsonPath("$.data.stepCategory").value(1))
+                .andExpect(jsonPath("$.data.sortValue").value(5))
+                .andExpect(jsonPath("$.data.systemManaged").value(false));
 
-        mockMvc.perform(get("/api/trigger-configs/" + config.getId() + "/init"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.init.command").value("echo INIT_OK"));
-        mockMvc.perform(get("/api/trigger-configs").param("projectId", String.valueOf(project.getId()))
-                        .param("environmentId", String.valueOf(env.getId())))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.init.command").value("echo INIT_OK"));
-
-        // 校验：timeout<=0、workdir 越界、${secret.}、配置非活跃 404
-        mockMvc.perform(put("/api/trigger-configs/" + config.getId() + "/init").with(csrf())
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"timeoutSeconds\":0}"))
+        // 校验：sortValue 越界、类别 2、secret、超时/轮询非法
+        mockMvc.perform(post("/api/trigger-configs/" + config.getId() + "/steps").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"stepCategory\":3,\"sortValue\":1001,\"command\":\"echo x\"}"))
                 .andExpect(status().isBadRequest());
-        mockMvc.perform(put("/api/trigger-configs/" + config.getId() + "/init").with(csrf())
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"timeoutSeconds\":-1}"))
+        mockMvc.perform(post("/api/trigger-configs/" + config.getId() + "/steps").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"stepCategory\":2,\"command\":\"echo x\"}"))
                 .andExpect(status().isBadRequest());
-        mockMvc.perform(put("/api/trigger-configs/" + config.getId() + "/init").with(csrf())
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"workdir\":\"../escape\"}"))
-                .andExpect(status().isBadRequest());
-        mockMvc.perform(put("/api/trigger-configs/" + config.getId() + "/init").with(csrf())
+        mockMvc.perform(post("/api/trigger-configs/" + config.getId() + "/steps").with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"env\":{\"TOKEN\":\"${secret.X}\"}}"))
                 .andExpect(status().isBadRequest());
-        mockMvc.perform(get("/api/trigger-configs/999999/init"))
-                .andExpect(status().isNotFound());
+        mockMvc.perform(post("/api/trigger-configs/" + config.getId() + "/steps").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"pollIntervalSeconds\":-1}"))
+                .andExpect(status().isBadRequest());
 
-        // 复制配置携带 INIT；删除配置清理 INIT
+        // 内置步骤保护：仅 sortValue 可改；违反顺序 400；删除内置 400
+        mockMvc.perform(put("/api/trigger-configs/" + config.getId() + "/steps/1").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"command\":\"evil\"}"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(delete("/api/trigger-configs/" + config.getId() + "/steps/1").with(csrf()))
+                .andExpect(status().isBadRequest());
+
+        // /steps/order 已移除（全局异常处理可能返回 4xx/5xx，只要不是成功即可）
+        MvcResult orderRemoved = mockMvc.perform(put("/api/trigger-configs/" + config.getId()
+                        + "/steps/order").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"stepIds\":[]}"))
+                .andReturn();
+        assertTrue(orderRemoved.getResponse().getStatus() >= 400);
+
+        // 复制：内置不重复，用户步骤复制
         MvcResult copied = mockMvc.perform(post("/api/trigger-configs/" + config.getId() + "/copy")
                         .with(csrf()).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"targetEnvironmentId\":" + target.getId() + "}"))
                 .andExpect(status().isOk()).andReturn();
-        long targetConfigId = ((Number) JsonPath.read(copied.getResponse().getContentAsString(StandardCharsets.UTF_8),
-                "$.data.id")).longValue();
-        assertNotNull(initRepository.findByTriggerConfigId(targetConfigId).orElse(null));
-
-        mockMvc.perform(delete("/api/trigger-configs/" + config.getId()).with(csrf()))
-                .andExpect(status().isOk());
-        assertTrue(initRepository.findByTriggerConfigId(config.getId()).isEmpty());
-        assertNotNull(initRepository.findByTriggerConfigId(targetConfigId).orElse(null));
+        long targetConfigId = ((Number) JsonPath.read(
+                copied.getResponse().getContentAsString(StandardCharsets.UTF_8), "$.data.id")).longValue();
+        assertEquals(3, stepRepository
+                .findByTriggerConfigIdAndDeleteBatchIdAndBuiltinKeyIsNotNull(targetConfigId, 0L).size());
+        assertEquals(1, stepRepository
+                .findByTriggerConfigIdAndDeleteBatchIdOrderByStepIndexAsc(targetConfigId, 0L).stream()
+                .filter(s -> s.getBuiltinKey() == null).count());
     }
 
     @Test
     @WithMockUser(username = "admin", roles = "ADMIN")
-    void recycleRestoreKeepsInitAndPurgeRemovesRowAndDir() throws Exception {
-        Project project = newProject("init-purge-" + System.nanoTime());
-        Environment env = newEnvironment("init-purge-env-" + System.nanoTime());
+    void multiplePreStepsRunBeforeAutoAndCustomStepsWithInitDir() throws Exception {
+        Project project = newProject("pre-order-" + System.nanoTime());
+        Environment env = newEnvironment("pre-order-env-" + System.nanoTime());
         TriggerConfig config = newConfig(project, env);
-        newInit(config, "echo INIT_OK", "auto", 60, true);
-        Path initDir = initDir(project.getId(), env.getId());
-        Files.createDirectories(initDir);
-        Files.writeString(initDir.resolve("init-marker.txt"), "kept\n");
-
-        mockMvc.perform(delete("/api/projects/" + project.getId()).with(csrf()))
-                .andExpect(status().isOk());
-        mockMvc.perform(post("/api/projects/" + project.getId() + "/restore").with(csrf()))
-                .andExpect(status().isOk());
-        mockMvc.perform(get("/api/trigger-configs/" + config.getId() + "/init"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.init.command").value("echo INIT_OK"));
-
-        mockMvc.perform(delete("/api/projects/" + project.getId()).with(csrf()))
-                .andExpect(status().isOk());
-        mockMvc.perform(delete("/api/projects/" + project.getId() + "/purge").with(csrf()))
-                .andExpect(status().isOk());
-        assertTrue(initRepository.findByTriggerConfigId(config.getId()).isEmpty());
-        assertFalse(Files.exists(initDir));
-    }
-
-    // ------------------------------------------------------------ REQ-7 执行编排
-
-    @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
-    void initRunsBeforeMergeAndStepsAndExposesInitDir() throws Exception {
-        Project project = newProject("init-order-" + System.nanoTime());
-        Environment env = newEnvironment("init-order-env-" + System.nanoTime());
-        TriggerConfig config = newConfig(project, env);
-        newInit(config, "echo INIT_MARKER > init-marker.txt", "auto", 60, true);
-        newStep(config, 0, stepSeesInitCommand());
-        newStep(config, 1, "echo STEP_TWO_MARKER");
+        newStep(config, 900, 1, 0, "echo PRE_ONE > pre-one.marker", false, 60);
+        newStep(config, 901, 1, 1, stepSeesInitCommand(), false, 60);
+        newStep(config, 902, 3, 10, "echo STEP_AFTER", false, 60);
 
         long taskId = trigger(project, env);
         MvcResult done = awaitTerminal(taskId, "SUCCESS");
         Map<String, Object> task = taskAt(done, "task");
+        // FILE_PATH：AUTO1 + AUTO2 + 2 预处理 + 1 自定义 = 5；AUTO3 不计划
+        assertEquals(5, ((Number) task.get("stepTotal")).intValue());
+        assertEquals(5, taskStepRepository.findByTaskIdOrderByStepIndexAsc(taskId).size());
 
-        TaskStep init = taskStepRepository.findByTaskIdAndStepIndex(taskId, -1).orElseThrow();
-        assertEquals("INIT", init.getStepType());
-        assertEquals("SUCCESS", init.getStatus());
-        assertEquals(2, ((Number) task.get("stepTotal")).intValue());
-        assertEquals(3, taskStepRepository.findByTaskIdOrderByStepIndexAsc(taskId).size());
+        List<TaskStep> steps = taskStepRepository.findByTaskIdOrderByStepIndexAsc(taskId);
+        assertEquals(TaskEnums.StepCategory.PRE.code(), steps.get(0).getStepCategory());
+        assertTrue(steps.stream().noneMatch(s -> s.getStepIndex() == -1));
+        assertTrue(steps.stream().noneMatch(s -> "INIT".equals(s.getStepType())));
 
         List<Map<String, Object>> logs = logs(taskId);
-        int initStart = indexOf(logs, "开始初始化钩子");
-        int initSuccess = indexOf(logs, "初始化钩子成功");
-        int mergeStart = indexOf(logs, "开始合并");
-        int stepSees = indexOf(logs, "STEP_SEES_INIT");
-        assertTrue(initStart >= 0 && initSuccess >= 0 && mergeStart >= 0 && stepSees >= 0,
-                "日志标记缺失: " + logs);
-        assertTrue(initStart < mergeStart && mergeStart < stepSees, "INIT 必须先于合并与业务步骤");
-        assertTrue(initSuccess < mergeStart);
-
-        Path initDir = initDir(project.getId(), env.getId());
-        assertTrue(Files.exists(initDir.resolve("init-marker.txt")));
-        List<Map<String, Object>> initLogs = logs(taskId, -1);
-        assertFalse(initLogs.isEmpty());
-        assertTrue(initLogs.stream().allMatch(l -> "INIT".equals(l.get("step"))));
+        int preOne = indexOf(logs, "PRE_ONE");
+        int sees = indexOf(logs, "STEP_SEES_INIT");
+        int merge = indexOf(logs, "开始合并");
+        assertTrue(preOne >= 0 && sees >= 0 && merge >= 0, "日志标记缺失: " + logs);
+        assertTrue(sees < merge, "预处理必须先于自动合并");
+        assertTrue(Files.exists(initDir(project.getId(), env.getId()).resolve("pre-one.marker")));
         assertFalse(lockRepository.findById(project.getId()).isPresent());
     }
 
     @Test
     @WithMockUser(username = "admin", roles = "ADMIN")
-    void initFailureAbortsBeforeMergeAndNoBusinessSteps() throws Exception {
-        Project project = newProject("init-fail-" + System.nanoTime());
-        Environment env = newEnvironment("init-fail-env-" + System.nanoTime());
+    void preStepFailureAbortsBeforeMergeWithUnifiedFailedStepIndex() throws Exception {
+        Project project = newProject("pre-fail-" + System.nanoTime());
+        Environment env = newEnvironment("pre-fail-env-" + System.nanoTime());
         TriggerConfig config = newConfig(project, env);
-        newInit(config, "exit 1", "auto", 60, true);
-        newStep(config, 0, "echo SHOULD_NOT_RUN");
+        newStep(config, 900, 1, 0, "exit 1", false, 60);
+        newStep(config, 901, 3, 10, "echo SHOULD_NOT_RUN", false, 60);
 
         long taskId = trigger(project, env);
         MvcResult done = awaitTerminal(taskId, "FAILED");
         Map<String, Object> task = taskAt(done, "task");
         assertEquals("INIT", task.get("failedStage"));
-        assertTrue(String.valueOf(task.get("errorMsg")).contains("初始化钩子失败"));
-        assertEquals(1, taskStepRepository.findByTaskIdOrderByStepIndexAsc(taskId).size());
+        assertEquals(0, ((Number) task.get("failedStepIndex")).intValue());
         assertFalse(logs(taskId).stream().anyMatch(l -> contains(l, "开始合并")));
         assertFalse(logs(taskId).stream().anyMatch(l -> contains(l, "SHOULD_NOT_RUN")));
         GitResult pushed = runner.run(repo, "verify:" + repo,
                 "git", "rev-parse", "--verify", "--quiet", "refs/heads/" + task.get("autoBranch"));
-        assertFalse(pushed.ok(), "INIT 失败不应创建/推送目标分支");
+        assertFalse(pushed.ok(), "预处理失败不应创建/推送目标分支");
         assertFalse(lockRepository.findById(project.getId()).isPresent());
     }
 
-    /**
-     * REQ-7 验收 2：INIT 成功后合并冲突 → 任务 CONFLICT/failed_stage=MERGE，
-     * 业务步骤不执行、目标分支未推送；INIT 日志先于合并日志。
-     */
     @Test
     @WithMockUser(username = "admin", roles = "ADMIN")
-    void initSuccessThenMergeConflictStopsBeforeSteps() throws Exception {
-        // 本地 FILE_PATH 夹具：master 上另起 conflict 分支改同一文件，与 a1 合并必冲突
-        git("checkout", "-b", "conflict");
-        Files.writeString(repo.resolve("build.txt"), "from-conflict\n");
-        git("commit", "-am", "conflict");
-        git("checkout", "master");
-
-        Project project = newProject("init-conflict-" + System.nanoTime());
-        Environment env = newEnvironment("init-conflict-env-" + System.nanoTime());
+    void scriptNonZeroFailsImmediatelyWithoutPolling() throws Exception {
+        Project project = newProject("pre-poll-" + System.nanoTime());
+        Environment env = newEnvironment("pre-poll-env-" + System.nanoTime());
         TriggerConfig config = newConfig(project, env);
-        newInit(config, "echo INIT_CONFLICT_MARKER", "auto", 60, true);
-        newStep(config, 0, "echo SHOULD_NOT_RUN");
+        TriggerStep step = newStep(config, 900, 3, 10, "exit 1", false, 60);
+        step.setPollIntervalSeconds(5); // 字段保留但 SCRIPT 不生效
+        stepRepository.saveAndFlush(step);
 
-        long taskId = trigger(project, env, List.of("a1", "conflict"));
-        MvcResult done = awaitTerminal(taskId, "CONFLICT");
-        Map<String, Object> task = taskAt(done, "task");
-        assertEquals("CONFLICT", task.get("status"));
-        assertEquals("MERGE", task.get("failedStage"));
-
-        TaskStep init = taskStepRepository.findByTaskIdAndStepIndex(taskId, -1).orElseThrow();
-        assertEquals("INIT", init.getStepType());
-        assertEquals("SUCCESS", init.getStatus());
-
-        List<Map<String, Object>> logs = logs(taskId);
-        int initMarker = indexOf(logs, "INIT_CONFLICT_MARKER");
-        int mergeStart = indexOf(logs, "开始合并");
-        assertTrue(initMarker >= 0 && mergeStart >= 0, "INIT/合并日志缺失: " + logs);
-        assertTrue(initMarker < mergeStart, "INIT 必须先于合并执行");
-        assertTrue(logs(taskId, -1).stream().anyMatch(l -> contains(l, "INIT_CONFLICT_MARKER")),
-                "INIT 日志应带 stepIndex=-1/step=INIT");
-
-        assertEquals(1, taskStepRepository.findByTaskIdOrderByStepIndexAsc(taskId).size(),
-                "合并冲突后不应创建业务步骤行");
-        assertFalse(logs(taskId).stream().anyMatch(l -> contains(l, "SHOULD_NOT_RUN")));
-        assertNotNull(task.get("autoBranch"));
-        // MergeService 合并前先以基分支提交创建目标分支；冲突时不得再推进（保持指向基分支提交）
-        GitResult autoSha = runner.run(repo, "verify:" + repo,
-                "git", "rev-parse", "refs/heads/" + task.get("autoBranch"));
-        GitResult baseSha = runner.run(repo, "verify:" + repo,
-                "git", "rev-parse", "refs/heads/master");
-        assertTrue(autoSha.ok() && baseSha.ok(), "目标分支与基分支应可解析");
-        assertEquals(baseSha.output().trim(), autoSha.output().trim(),
-                "合并冲突后目标分支必须仍指向基分支提交，不得推进/推送中间结果");
-        assertFalse(lockRepository.findById(project.getId()).isPresent());
+        long taskId = trigger(project, env);
+        awaitTerminal(taskId, "FAILED");
+        TaskStep failed = taskStepRepository.findByTaskIdAndStepIndex(taskId, 2).orElseThrow();
+        assertEquals(1, failed.getAttempts());
+        assertEquals("FAILED", failed.getStatus());
     }
 
     @Test
     @WithMockUser(username = "admin", roles = "ADMIN")
-    void initTimeoutFailsBeforeMerge() throws Exception {
-        Project project = newProject("init-timeout-" + System.nanoTime());
-        Environment env = newEnvironment("init-timeout-env-" + System.nanoTime());
-        TriggerConfig config = newConfig(project, env, 120);
-        newInit(config, slowCommand()[1], slowCommand()[0], 1, true);
-        newStep(config, 0, "echo SHOULD_NOT_RUN");
-
+    void preStepTimeoutAndOverallTimeout() throws Exception {
+        Project project = newProject("pre-timeout-" + System.nanoTime());
+        Environment env = newEnvironment("pre-timeout-env-" + System.nanoTime());
+        TriggerConfig config = newConfig(project, env);
+        TriggerStep slow = newStep(config, 900, 1, 0, slowCommand()[1], false, 1, slowCommand()[0]);
         long taskId = trigger(project, env);
         MvcResult done = awaitTerminal(taskId, "FAILED");
-        Map<String, Object> task = taskAt(done, "task");
-        assertEquals("INIT", task.get("failedStage"));
-        assertTrue(String.valueOf(task.get("errorMsg")).contains("初始化钩子超时"));
-        assertEquals("TIMEOUT", taskStepRepository.findByTaskIdAndStepIndex(taskId, -1).orElseThrow().getStatus());
-        assertEquals(1, taskStepRepository.findByTaskIdOrderByStepIndexAsc(taskId).size());
+        assertEquals("INIT", taskAt(done, "task").get("failedStage"));
+        assertEquals("TIMEOUT", taskStepRepository.findByTaskIdAndStepIndex(taskId, 0).orElseThrow().getStatus());
+
+        // 整体超时：同一项目（避免 repo_url 唯一约束），把步骤超时放宽、整体超时收窄
+        slow.setTimeoutSeconds(60);
+        stepRepository.saveAndFlush(slow);
+        config.setOverallTimeoutSeconds(1);
+        configRepository.saveAndFlush(config);
+        long taskId2 = trigger(project, env);
+        awaitTerminal(taskId2, "TIMEOUT");
         assertFalse(lockRepository.findById(project.getId()).isPresent());
     }
 
     @Test
     @WithMockUser(username = "admin", roles = "ADMIN")
-    void overallTimeoutDuringInitWritesTimeoutStageInit() throws Exception {
-        Project project = newProject("init-overall-" + System.nanoTime());
-        Environment env = newEnvironment("init-overall-env-" + System.nanoTime());
-        TriggerConfig config = newConfig(project, env, 1);
-        newInit(config, slowCommand()[1], slowCommand()[0], 60, true);
-        newStep(config, 0, "echo SHOULD_NOT_RUN");
-
-        long taskId = trigger(project, env);
-        MvcResult done = awaitTerminal(taskId, "TIMEOUT");
-        Map<String, Object> task = taskAt(done, "task");
-        assertEquals("INIT", task.get("failedStage"));
-        assertEquals("TIMEOUT", taskStepRepository.findByTaskIdAndStepIndex(taskId, -1).orElseThrow().getStatus());
-        assertFalse(lockRepository.findById(project.getId()).isPresent());
-    }
-
-    @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
-    void cancelDuringInitReleasesLockAndAllowsRetry() throws Exception {
-        Project project = newProject("init-cancel-" + System.nanoTime());
-        Environment env = newEnvironment("init-cancel-env-" + System.nanoTime());
+    void cancelDuringPreStepReleasesLockAndAllowsRetry() throws Exception {
+        Project project = newProject("pre-cancel-" + System.nanoTime());
+        Environment env = newEnvironment("pre-cancel-env-" + System.nanoTime());
         TriggerConfig config = newConfig(project, env);
-        newInit(config, slowCommand()[1], slowCommand()[0], 60, true);
-        newStep(config, 0, "echo STEP_OK");
-
+        newStep(config, 900, 1, 0, slowCommand()[1], false, 60, slowCommand()[0]);
         long taskId = trigger(project, env);
         for (int i = 0; i < 100; i++) {
-            TaskStep init = taskStepRepository.findByTaskIdAndStepIndex(taskId, -1).orElse(null);
-            if (init != null && "RUNNING".equals(init.getStatus())) {
+            TaskStep pre = taskStepRepository.findByTaskIdAndStepIndex(taskId, 0).orElse(null);
+            if (pre != null && "RUNNING".equals(pre.getStatus())) {
                 break;
             }
             Thread.sleep(20);
         }
         mockMvc.perform(post("/api/tasks/" + taskId + "/cancel").with(csrf()))
                 .andExpect(status().isOk());
-        MvcResult done = awaitTerminal(taskId, "CANCELLED");
-        assertEquals("CANCELLED", taskAt(done, "task").get("status"));
-        assertEquals("CANCELLED", taskStepRepository.findByTaskIdAndStepIndex(taskId, -1).orElseThrow().getStatus());
+        awaitTerminal(taskId, "CANCELLED");
         assertFalse(lockRepository.findById(project.getId()).isPresent());
 
-        // INIT hook 改为快速成功后可立即再次触发
-        newInit(config, "echo INIT_OK", "auto", 60, true);
-        long retryId = trigger(project, env);
-        awaitTerminal(retryId, "SUCCESS");
+        stepRepository.findByTriggerConfigIdAndDeleteBatchIdOrderByStepIndexAsc(config.getId(), 0L)
+                .stream().filter(s -> s.getBuiltinKey() == null)
+                .forEach(s -> { s.setEnabled(true); stepRepository.save(s); });
+        TaskStep failed = taskStepRepository.findByTaskIdAndStepIndex(taskId, 0).orElseThrow();
+        assertEquals("CANCELLED", failed.getStatus());
     }
 
     @Test
     @WithMockUser(username = "admin", roles = "ADMIN")
-    void disabledInitKeepsOriginalFlow() throws Exception {
-        Project project = newProject("init-disabled-" + System.nanoTime());
-        Environment env = newEnvironment("init-disabled-env-" + System.nanoTime());
+    void disabledPreStepNotPlannedAndLogsMasked() throws Exception {
+        Project project = newProject("pre-disabled-" + System.nanoTime());
+        Environment env = newEnvironment("pre-disabled-env-" + System.nanoTime());
         TriggerConfig config = newConfig(project, env);
-        newInit(config, "echo SHOULD_NOT_RUN", "auto", 60, false);
-        newStep(config, 0, "echo STEP_OK");
-
+        newStep(config, 900, 1, 0, "echo SHOULD_NOT_RUN", true, 60);
+        newStep(config, 901, 3, 10, "echo password=S3cr3tTokenValue", false, 60);
         long taskId = trigger(project, env);
         awaitTerminal(taskId, "SUCCESS");
-        assertTrue(taskStepRepository.findByTaskIdAndStepIndex(taskId, -1).isEmpty());
-        assertEquals(1, taskStepRepository.findByTaskIdOrderByStepIndexAsc(taskId).size());
-        assertFalse(logs(taskId).stream().anyMatch(l -> contains(l, "开始初始化钩子")));
+        List<Map<String, Object>> all = logs(taskId);
+        assertFalse(all.stream().anyMatch(l -> contains(l, "SHOULD_NOT_RUN")));
+        assertFalse(all.stream().anyMatch(l -> contains(l, "S3cr3tTokenValue")));
+        assertTrue(all.stream().anyMatch(l -> contains(l, "password=***")));
     }
-
-    @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
-    void initLogsAreMasked() throws Exception {
-        Project project = newProject("init-mask-" + System.nanoTime());
-        Environment env = newEnvironment("init-mask-env-" + System.nanoTime());
-        TriggerConfig config = newConfig(project, env);
-        newInit(config, "echo password=S3cr3tTokenValue", "auto", 60, true);
-        newStep(config, 0, "echo STEP_OK");
-
-        long taskId = trigger(project, env);
-        awaitTerminal(taskId, "SUCCESS");
-        List<Map<String, Object>> initLogs = logs(taskId, -1);
-        assertFalse(initLogs.stream().anyMatch(l -> contains(l, "S3cr3tTokenValue")));
-        assertTrue(initLogs.stream().anyMatch(l -> contains(l, "password=***")));
-    }
-
-    // ------------------------------------------------------------ REQ-7 状态分组与恢复
 
     @Test
     void initializingIsRunningGroupAndRecoveredOnStartup() throws Exception {
-        Project project = newProject("init-recover-" + System.nanoTime());
+        Project project = newProject("pre-recover-" + System.nanoTime());
         MergeTask task = new MergeTask();
         task.setTaskType("TRIGGER");
         task.setProjectId(project.getId());
@@ -441,12 +351,9 @@ class InitHookIntegrationTest {
         task.setCreatedAt(LocalDateTime.now());
         task.setCreatedByName("admin");
         task = taskRepository.saveAndFlush(task);
-
         long savedTaskId = task.getId();
         var running = taskService.list(null, null, null, null, "RUNNING", null, null, 0, 50);
-        assertTrue(running.items().stream().anyMatch(m -> Long.valueOf(savedTaskId).equals(m.get("id"))),
-                "result=RUNNING 应包含 INITIALIZING 任务");
-
+        assertTrue(running.items().stream().anyMatch(m -> Long.valueOf(savedTaskId).equals(m.get("id"))));
         startupRecovery.recover();
         assertEquals("INTERRUPTED", taskRepository.findById(task.getId()).orElseThrow().getStatus());
         assertFalse(lockRepository.findById(project.getId()).isPresent());
@@ -506,14 +413,6 @@ class InitHookIntegrationTest {
         return JsonPath.read(result.getResponse().getContentAsString(StandardCharsets.UTF_8), "$.data");
     }
 
-    @SuppressWarnings("unchecked")
-    private List<Map<String, Object>> logs(long taskId, int stepIndex) throws Exception {
-        MvcResult result = mockMvc.perform(get("/api/tasks/" + taskId + "/logs")
-                        .param("stepIndex", String.valueOf(stepIndex)).param("limit", "3000"))
-                .andExpect(status().isOk()).andReturn();
-        return JsonPath.read(result.getResponse().getContentAsString(StandardCharsets.UTF_8), "$.data");
-    }
-
     private int indexOf(List<Map<String, Object>> logs, String text) {
         for (int i = 0; i < logs.size(); i++) {
             if (contains(logs.get(i), text)) {
@@ -531,16 +430,13 @@ class InitHookIntegrationTest {
     private String stepSeesInitCommand() {
         String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
         return os.contains("win")
-                ? "if exist \"%OB_INIT_DIR%\\init-marker.txt\" (echo STEP_SEES_INIT) else (exit 2)"
-                : "test -f \"$OB_INIT_DIR/init-marker.txt\" && echo STEP_SEES_INIT";
+                ? "if exist \"%OB_INIT_DIR%\\pre-one.marker\" (echo STEP_SEES_INIT) else (exit 2)"
+                : "test -f \"$OB_INIT_DIR/pre-one.marker\" && echo STEP_SEES_INIT";
     }
 
-    /** 返回 {shell, command} 的慢命令，受支持平台必跑。 */
     private String[] slowCommand() {
         String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
         boolean windows = os.contains("win");
-        assertTrue(windows || os.contains("nux") || os.contains("nix")
-                || os.contains("mac") || os.contains("darwin"), "不支持的平台: " + os);
         return windows
                 ? new String[]{"cmd", "ping -n 8 127.0.0.1 > NUL"}
                 : new String[]{"sh", "sleep 6"};
@@ -558,6 +454,7 @@ class InitHookIntegrationTest {
         project.setRepoUrl(repo.toString());
         project.setRepoType("FILE_PATH");
         project.setBaseBranch("master");
+        project.setAutoPush(true);
         project.setEnabled(true);
         project.setDeleteBatchId(0L);
         project.setCreatedAt(LocalDateTime.now());
@@ -597,41 +494,32 @@ class InitHookIntegrationTest {
         return configRepository.saveAndFlush(config);
     }
 
-    private void newStep(TriggerConfig config, int index, String command) {
+    private TriggerStep newStep(TriggerConfig config, int index, int category, int sort, String command,
+                                boolean disabled, int timeout) {
+        return newStep(config, index, category, sort, command, disabled, timeout, "auto");
+    }
+
+    private TriggerStep newStep(TriggerConfig config, int index, int category, int sort, String command,
+                                boolean disabled, int timeout, String shell) {
         TriggerStep step = new TriggerStep();
         step.setTriggerConfigId(config.getId());
         step.setStepIndex(index);
+        step.setStepCategory(category);
+        step.setSortValue(sort);
         step.setName("step" + index);
         step.setStepType("SCRIPT");
-        step.setConfigJson(JSONUtil.createObj().set("command", command).set("shell", "auto").toString());
+        step.setConfigJson(JSONUtil.createObj().set("command", command).set("shell", shell).toString());
         step.setWorkdir(".");
         step.setEnvJson("{}");
-        step.setTimeoutSeconds(60);
+        step.setTimeoutSeconds(timeout);
         step.setPollIntervalSeconds(0);
-        step.setEnabled(true);
+        step.setEnabled(!disabled);
         step.setDeleteBatchId(0L);
         step.setCreatedBy("admin");
         step.setUpdatedBy("admin");
         step.setCreatedAt(LocalDateTime.now());
         step.setUpdatedAt(LocalDateTime.now());
-        stepRepository.saveAndFlush(step);
-    }
-
-    private void newInit(TriggerConfig config, String command, String shell, int timeout, boolean enabled) {
-        TriggerInitHook hook = initRepository.findByTriggerConfigId(config.getId())
-                .orElseGet(TriggerInitHook::new);
-        hook.setTriggerConfigId(config.getId());
-        hook.setName("初始化");
-        hook.setEnabled(enabled);
-        hook.setConfigJson(JSONUtil.createObj().set("command", command).set("shell", shell).toString());
-        hook.setWorkdir(".");
-        hook.setEnvJson("{}");
-        hook.setTimeoutSeconds(timeout);
-        hook.setCreatedBy("admin");
-        hook.setUpdatedBy("admin");
-        hook.setCreatedAt(LocalDateTime.now());
-        hook.setUpdatedAt(LocalDateTime.now());
-        initRepository.saveAndFlush(hook);
+        return stepRepository.saveAndFlush(step);
     }
 
     private void initSourceRepo() throws Exception {

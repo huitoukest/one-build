@@ -29,6 +29,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest(properties = {
         "logging.file.name=target/test-home-authpwd/logs/one-build.log",
+        "one-build.workspace.root=target/test-home-authpwd/workspace-root",
         "test.context=authpwd"})
 @AutoConfigureMockMvc
 class AuthPasswordIntegrationTest {

@@ -15,9 +15,9 @@ import com.onebuild.task.MergeTask;
 import com.onebuild.task.MergeTaskRepository;
 import com.onebuild.task.ProjectLock;
 import com.onebuild.task.ProjectLockRepository;
+import com.onebuild.trigger.StepCatalogService;
 import com.onebuild.trigger.TriggerConfig;
 import com.onebuild.trigger.TriggerConfigRepository;
-import com.onebuild.trigger.TriggerInitHookRepository;
 import com.onebuild.trigger.TriggerStep;
 import com.onebuild.trigger.TriggerStepRepository;
 import org.slf4j.Logger;
@@ -62,7 +62,7 @@ public class ProjectService {
     private final AutoBranchRepository autoBranchRepository;
     private final TriggerConfigRepository configRepository;
     private final TriggerStepRepository stepRepository;
-    private final TriggerInitHookRepository initRepository;
+    private final StepCatalogService stepCatalogService;
     private final MergeTaskRepository taskRepository;
     private final ProjectDeploymentService deploymentService;
     private final AppProperties props;
@@ -71,7 +71,7 @@ public class ProjectService {
                           EnvironmentRepository environmentRepository, GitService gitService,
                           ProjectLockRepository lockRepository, AutoBranchRepository autoBranchRepository,
                           TriggerConfigRepository configRepository, TriggerStepRepository stepRepository,
-                          TriggerInitHookRepository initRepository,
+                          StepCatalogService stepCatalogService,
                           MergeTaskRepository taskRepository, ProjectDeploymentService deploymentService,
                           AppProperties props) {
         this.repository = repository;
@@ -82,7 +82,7 @@ public class ProjectService {
         this.autoBranchRepository = autoBranchRepository;
         this.configRepository = configRepository;
         this.stepRepository = stepRepository;
-        this.initRepository = initRepository;
+        this.stepCatalogService = stepCatalogService;
         this.taskRepository = taskRepository;
         this.deploymentService = deploymentService;
         this.props = props;
@@ -119,7 +119,7 @@ public class ProjectService {
      * @return 项目视图
      */
     public Map<String, Object> create(String name, String repoUrl, String repoType,
-                                      Long credentialId, String baseBranch) {
+                                      Long credentialId, String baseBranch, Boolean autoPush) {
         if (name == null || name.isBlank()) {
             throw ApiException.badRequest("项目名称不能为空");
         }
@@ -142,6 +142,7 @@ public class ProjectService {
         project.setRepoType(type.name());
         project.setCredentialId(credentialId);
         project.setBaseBranch(baseBranch == null || baseBranch.isBlank() ? "master" : baseBranch);
+        project.setAutoPush(autoPush == null || autoPush); // 缺省/null => true
         project.setEnabled(true);
         project.setDeleteBatchId(ACTIVE_BATCH);
         project.setCreatedAt(LocalDateTime.now());
@@ -194,7 +195,7 @@ public class ProjectService {
      * @return 项目视图
      */
     public Map<String, Object> update(Long id, String name, String repoUrl, String repoType,
-                                      Long credentialId, String baseBranch) {
+                                      Long credentialId, String baseBranch, Boolean autoPush) {
         Project project = getActive(id);
         if (name == null || name.isBlank() || repoUrl == null || repoUrl.isBlank()) {
             throw ApiException.badRequest("项目名称与仓库地址不能为空");
@@ -206,9 +207,12 @@ public class ProjectService {
         boolean changedRepo = changedUrl || changedType;
         boolean changedBase = !project.getBaseBranch().equals(newBase);
         boolean changedCredential = !java.util.Objects.equals(project.getCredentialId(), credentialId);
-        boolean changedTarget = changedRepo || changedBase || changedCredential;
+        boolean changedAutoPush = autoPush != null
+                && !Boolean.valueOf(project.getAutoPush() == null || project.getAutoPush()).equals(autoPush);
+        boolean changedTarget = changedRepo || changedBase || changedCredential || changedAutoPush;
         if (changedTarget && lockRepository.findById(id).isPresent()) {
-            throw ApiException.conflict("PROJECT_BUSY", "项目忙碌，禁止修改仓库/基准分支/凭证", null);
+            throw ApiException.conflict("PROJECT_BUSY",
+                    "项目忙碌，禁止修改仓库/基准分支/凭证/自动推送开关", null);
         }
         if (!project.getName().equals(name) && repository.existsByName(name)) {
             throw ApiException.conflict("NAME_EXISTS", "项目名称已存在", null);
@@ -223,16 +227,24 @@ public class ProjectService {
             validateRemoteRules(repoUrl, type, credentialId);
             validateRepoConnection(repoUrl, type, credentialId);
         }
+        Project before = copyOf(project);
         project.setName(name);
         project.setRepoUrl(repoUrl);
         project.setRepoType(type.name());
         project.setCredentialId(credentialId);
         project.setBaseBranch(newBase);
+        if (autoPush != null) {
+            project.setAutoPush(autoPush);
+        } else if (project.getAutoPush() == null) {
+            project.setAutoPush(true);
+        }
         project.setUpdatedAt(LocalDateTime.now());
         project = repository.save(project);
-        if (changedUrl) {
-            gitService.deleteRecursively(gitService.barePath(project.getId()));
-            gitService.deleteRecursively(gitService.workspacePath(project.getId()));
+        boolean busy = lockRepository.findById(id).isPresent();
+        if (changedUrl || changedType) {
+            cleanupOldPaths(project, before);
+        } else if (!busy && !before.getName().equals(name) && type != RepoType.FILE_PATH) {
+            moveWorkspaceQuietly(before, project);
         }
         refreshMetaQuietly(project);
         return view(project);
@@ -319,9 +331,7 @@ public class ProjectService {
         purgeConfigs(id);
         autoBranchRepository.deleteAll(autoBranchRepository.findByProjectId(id));
         repository.delete(project);
-        gitService.deleteRecursively(gitService.barePath(id));
-        gitService.deleteRecursively(gitService.workspacePath(id));
-        gitService.deleteRecursively(initRoot().resolve(String.valueOf(id)));
+        cleanupProjectPaths(project, true);
         log.info("彻底清理项目 id={}, name={}", id, project.getName());
     }
 
@@ -440,10 +450,8 @@ public class ProjectService {
             if (environment == null) {
                 continue;
             }
-            long stepCount = stepRepository
-                    .findByTriggerConfigIdAndDeleteBatchIdOrderByStepIndexAsc(
-                            config.getId(), ACTIVE_BATCH)
-                    .stream().filter(s -> Boolean.TRUE.equals(s.getEnabled())).count();
+            stepCatalogService.ensureBuiltins(config.getId());
+            long stepCount = stepCatalogService.resolvePlan(config, project, true).size();
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("environmentId", environment.getId());
             item.put("name", environment.getName());
@@ -709,11 +717,108 @@ public class ProjectService {
 
     private void purgeConfigs(Long projectId) {
         for (TriggerConfig config : configRepository.findByProjectId(projectId)) {
-            initRepository.deleteByTriggerConfigId(config.getId());
             stepRepository.deleteAll(
                     stepRepository.findByTriggerConfigIdOrderByStepIndexAsc(config.getId()));
             configRepository.delete(config);
         }
+    }
+
+    /** 项目磁盘清理：FILE_PATH 绝不删源路径；远程清 workspace/bare/{id}_* 与 init 目录。 */
+    private void cleanupProjectPaths(Project project, boolean includeIdStar) {
+        Path source = gitService.isRemote(project) ? null : gitService.repoPath(project);
+        Path bare = gitService.barePath(project.getId());
+        if (!samePath(bare, source)) {
+            gitService.deleteRecursively(bare);
+        }
+        if (gitService.isRemote(project)) {
+            Path workspace = gitService.workspacePath(project);
+            if (!samePath(workspace, source)) {
+                gitService.deleteRecursively(workspace);
+            }
+            if (includeIdStar) {
+                cleanupIdStarDirs(project.getId(), source);
+            }
+        }
+        gitService.deleteRecursively(initRoot().resolve(String.valueOf(project.getId())));
+    }
+
+    /** URL/类型变更：清旧 bare/旧远程目录（按旧项目计算），防护不删新/旧 FILE_PATH 源路径。 */
+    private void cleanupOldPaths(Project current, Project before) {
+        Path currentSource = gitService.isRemote(current) ? null : gitService.repoPath(current);
+        Path oldSource = gitService.isRemote(before) ? null : gitService.repoPath(before);
+        Path oldBare = gitService.barePath(before.getId());
+        if (!samePath(oldBare, currentSource)) {
+            gitService.deleteRecursively(oldBare);
+        }
+        if (gitService.isRemote(before)) {
+            Path oldWorkspace = gitService.workspacePath(before);
+            if (!samePath(oldWorkspace, currentSource) && !samePath(oldWorkspace, oldSource)) {
+                gitService.deleteRecursively(oldWorkspace);
+            }
+        }
+    }
+
+    /** 远程项目改名：best-effort 移动旧目录到新目录；busy/失败仅告警。 */
+    private void moveWorkspaceQuietly(Project before, Project current) {
+        try {
+            Path old = gitService.workspacePath(before);
+            Path target = gitService.workspacePath(current);
+            if (!java.nio.file.Files.isDirectory(old) || java.nio.file.Files.exists(target)
+                    || samePath(old, target)) {
+                return;
+            }
+            java.nio.file.Files.createDirectories(target.getParent());
+            java.nio.file.Files.move(old, target);
+            log.info("项目改名移动工作空间 {} -> {}", old, target);
+        } catch (Exception e) {
+            log.warn("项目改名移动工作空间失败，将按新名重建: {}", e.getMessage());
+        }
+    }
+
+    /** best-effort 清理 <workspaceRoot> 直接子目录 {id}_*（NOFOLLOW、非符号链接、排除 FILE_PATH 源路径）。 */
+    private void cleanupIdStarDirs(Long projectId, Path protectedSource) {
+        try {
+            Path root = gitService.workspaceRoot();
+            if (!java.nio.file.Files.isDirectory(root)) {
+                return;
+            }
+            String prefix = projectId + "_";
+            try (java.nio.file.DirectoryStream<Path> stream = java.nio.file.Files.newDirectoryStream(root)) {
+                for (Path child : stream) {
+                    String name = child.getFileName().toString();
+                    if (!name.startsWith(prefix)
+                            || !java.nio.file.Files.isDirectory(child, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                            || java.nio.file.Files.isSymbolicLink(child)) {
+                        continue;
+                    }
+                    if (samePath(child, protectedSource)) {
+                        continue;
+                    }
+                    gitService.deleteRecursively(child);
+                }
+            }
+        } catch (Exception e) {
+            log.warn("清理工作空间旧目录失败 id={}: {}", projectId, e.getMessage());
+        }
+    }
+
+    private boolean samePath(Path a, Path b) {
+        if (a == null || b == null) {
+            return false;
+        }
+        return a.toAbsolutePath().normalize().equals(b.toAbsolutePath().normalize());
+    }
+
+    private Project copyOf(Project source) {
+        Project copy = new Project();
+        copy.setId(source.getId());
+        copy.setName(source.getName());
+        copy.setRepoUrl(source.getRepoUrl());
+        copy.setRepoType(source.getRepoType());
+        copy.setCredentialId(source.getCredentialId());
+        copy.setBaseBranch(source.getBaseBranch());
+        copy.setAutoPush(source.getAutoPush());
+        return copy;
     }
 
     private Path initRoot() {
@@ -751,6 +856,7 @@ public class ProjectService {
         map.put("repoType", project.getRepoType());
         map.put("credentialId", project.getCredentialId());
         map.put("baseBranch", project.getBaseBranch());
+        map.put("autoPush", project.getAutoPush() == null || project.getAutoPush());
         map.put("enabled", project.getEnabled());
         map.put("deletedAt", project.getDeletedAt());
         map.put("lastActivityAt", project.getLastActivityAt());

@@ -9,6 +9,7 @@ import com.onebuild.environment.EnvironmentRepository;
 import com.onebuild.git.BranchNamingService;
 import com.onebuild.project.Project;
 import com.onebuild.project.ProjectRepository;
+import com.onebuild.trigger.StepCatalogService;
 import com.onebuild.trigger.TriggerConfig;
 import com.onebuild.trigger.TriggerConfigRepository;
 import com.onebuild.trigger.TriggerStep;
@@ -47,6 +48,7 @@ public class TaskService {
     private final EnvironmentRepository environmentRepository;
     private final TriggerConfigRepository configRepository;
     private final TriggerStepRepository stepRepository;
+    private final StepCatalogService stepCatalogService;
     private final MergeTaskRepository taskRepository;
     private final TaskStepRepository taskStepRepository;
     private final ProjectLockRepository lockRepository;
@@ -59,6 +61,7 @@ public class TaskService {
 
     public TaskService(ProjectRepository projectRepository, EnvironmentRepository environmentRepository,
                        TriggerConfigRepository configRepository, TriggerStepRepository stepRepository,
+                       StepCatalogService stepCatalogService,
                        MergeTaskRepository taskRepository, TaskStepRepository taskStepRepository,
                        ProjectLockRepository lockRepository, TaskLogRepository logRepository,
                        BranchNamingService branchNamingService, ProjectLockService projectLockService,
@@ -67,6 +70,7 @@ public class TaskService {
         this.environmentRepository = environmentRepository;
         this.configRepository = configRepository;
         this.stepRepository = stepRepository;
+        this.stepCatalogService = stepCatalogService;
         this.taskRepository = taskRepository;
         this.taskStepRepository = taskStepRepository;
         this.lockRepository = lockRepository;
@@ -112,19 +116,21 @@ public class TaskService {
         if (!Boolean.TRUE.equals(config.getEnabled())) {
             throw ApiException.badRequest("触发配置已停用");
         }
-        List<TriggerStep> steps = stepRepository
-                .findByTriggerConfigIdAndDeleteBatchIdOrderByStepIndexAsc(config.getId(), 0L)
-                .stream().filter(s -> Boolean.TRUE.equals(s.getEnabled())).toList();
-        if (steps.isEmpty()) {
-            throw ApiException.badRequest("触发配置至少需要一个启用的步骤");
-        }
-        for (TriggerStep step : steps) {
-            if (!TaskEnums.StepType.SCRIPT.name().equals(step.getStepType())) {
-                throw ApiException.badRequest("Sprint1 仅支持 SCRIPT 步骤");
-            }
-        }
         // 来源为空表示直接部署基分支（master）；仅触发允许为空，纯合并任务仍要求至少一个来源
         List<String> normalized = validateSources(project, sources, true);
+        // 统一执行计划：含内置 AUTO1/AUTO2（恒在）、条件 AUTO3、启用用户步骤；AUTO 参与校验/计数
+        List<StepCatalogService.PlannedStep> plans = stepCatalogService.resolvePlan(
+                config, project, !normalized.isEmpty());
+        if (plans.isEmpty()) {
+            throw ApiException.badRequest("触发配置至少需要一个可执行步骤");
+        }
+        for (StepCatalogService.PlannedStep plan : plans) {
+            String type = plan.step().getStepType();
+            if (!TaskEnums.StepType.SCRIPT.name().equals(type)
+                    && !TaskEnums.StepType.AUTO.name().equals(type)) {
+                throw ApiException.badRequest("Sprint1 仅支持 SCRIPT / AUTO 步骤");
+            }
+        }
         String autoBranch = normalized.isEmpty()
                 ? project.getBaseBranch()
                 : branchNamingService.compute(project, normalized);
@@ -136,7 +142,7 @@ public class TaskService {
         task.setSourceBranches(String.join(",", normalized));
         task.setAutoBranch(autoBranch);
         task.setStatus(TaskEnums.TaskStatus.PENDING.name());
-        task.setStepTotal(steps.size());
+        task.setStepTotal(plans.size());
         task.setStepCurrent(0);
         task.setOverallTimeoutSeconds(config.getOverallTimeoutSeconds() == null
                 ? props.getTrigger().getDefaultOverallTimeoutSeconds() : config.getOverallTimeoutSeconds());
@@ -326,6 +332,9 @@ public class TaskService {
         Map<String, Object> map = new LinkedHashMap<>();
         map.put("id", step.getId());
         map.put("stepIndex", step.getStepIndex());
+        map.put("stepCategory", step.getStepCategory());
+        map.put("builtinKey", step.getBuiltinKey());
+        map.put("configStepIndex", step.getConfigStepIndex());
         map.put("name", step.getName());
         map.put("stepType", step.getStepType());
         map.put("status", step.getStatus());

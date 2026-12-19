@@ -29,6 +29,12 @@ public class TriggerStep {
     private Long id;
     private Long triggerConfigId;
     private Integer stepIndex;
+    /** 1 预处理 / 2 自动处理 / 3 自定义步骤 / 4 结束前步骤。 */
+    private Integer stepCategory;
+    /** 排序值 0..1000；缺省 0。 */
+    private Integer sortValue;
+    /** 非空表示系统内置自动步骤。 */
+    private String builtinKey;
     private String name;
     private String stepType;
     @Column(columnDefinition = "CLOB")

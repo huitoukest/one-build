@@ -16,6 +16,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.BooleanSupplier;
 
+/**
+ * 合并服务：AUTO2 本地合并（mergeLocal，本地落盘、不推远端）与 AUTO3 远端推送（pushRemote）。
+ *
+ * <p>seed 规则见 design §4.4：远程目标缓存 refs/one-build/targets/&lt;target&gt;；FILE_PATH 以普通 push
+ * 写回源仓库目标分支，push 前若源仓库 HEAD 符号分支==目标则临时 update-ref --no-deref HEAD detach
+ * （spike gate 验证可用，回退 checkout --detach），冲突/失败/未推进恢复符号 HEAD；禁 force。</p>
+ */
 @Service
 public class MergeService {
 
@@ -44,32 +51,30 @@ public class MergeService {
         return authProvider == null ? GitAuthSession.noop() : authProvider.open(project);
     }
 
-    /**
-     * 合并来源分支到目标分支（兼容原有签名）。
-     *
-     * @param taskId 任务ID
-     * @param project 项目
-     * @param sources 来源分支
-     * @param target 目标分支
-     * @return 合并结果
-     */
+    /** 兼容旧签名：内部走 AUTO2 本地合并（不提前 pushCreate、不推远端）。 */
     public MergeOutcome merge(Long taskId, Project project, List<String> sources, String target) {
-        return merge(taskId, project, sources, target, null, 0L);
+        return mergeLocal(taskId, project, sources, target, null, 0L);
     }
 
-    /**
-     * 合并来源分支到目标分支，并在阶段内检查取消与整体超时。
-     *
-     * <p>整个合并（clone/fetch/merge/push）共用一次认证会话；所有输出经脱敏后写入
-     * {@code MergeOutcome.log} 与失败消息；普通 push，禁止 --force/-f。
-     */
+    /** 4 参便捷重载（无取消/超时检查）。 */
+    public MergeOutcome mergeLocal(Long taskId, Project project, List<String> sources, String target) {
+        return mergeLocal(taskId, project, sources, target, null, 0L);
+    }
+
     public MergeOutcome merge(Long taskId, Project project, List<String> sources, String target,
                               BooleanSupplier cancelCheck, long deadlineMillis) {
+        return mergeLocal(taskId, project, sources, target, cancelCheck, deadlineMillis);
+    }
+
+    /** AUTO2：临时克隆合并 + 本地落盘，绝不推送远端。 */
+    public MergeOutcome mergeLocal(Long taskId, Project project, List<String> sources, String target,
+                                   BooleanSupplier cancelCheck, long deadlineMillis) {
         String key = "git:" + project.getId();
         List<String> sorted = sources.stream().filter(s -> !s.isBlank()).distinct().sorted().toList();
         Path temp = Paths.get(props.getHome()).toAbsolutePath().normalize()
                 .resolve("tmp").resolve("merge-" + taskId + "-" + System.nanoTime());
         StringBuilder logBuf = new StringBuilder();
+        boolean remote = gitService.isRemote(project);
         GitAuthSession auth;
         try {
             auth = open(project);
@@ -93,41 +98,26 @@ public class MergeService {
                 return failed(logBuf, describe(fetch, project, auth, "fetch 失败"), auth.secrets());
             }
             String baseRef = "origin/" + project.getBaseBranch();
-            if (runner.run(temp, key, taskId, cancelCheck, deadlineMillis, env,
-                    "git", "rev-parse", "--verify", "--quiet", baseRef).exitCode() != 0) {
+            if (revParseExit(temp, key, taskId, cancelCheck, deadlineMillis, env,
+                    baseRef + "^{commit}") != 0) {
                 return failed(logBuf, "基准分支不存在: " + project.getBaseBranch(), auth.secrets());
             }
-            boolean targetExists = runner.run(temp, key, taskId, cancelCheck, deadlineMillis, env,
-                    "git", "rev-parse", "--verify", "--quiet", "origin/" + target).exitCode() == 0;
-            GitResult checkout;
-            if (targetExists) {
-                checkout = runner.run(temp, key, taskId, cancelCheck, deadlineMillis, env,
-                        "git", "checkout", "-B", target, "origin/" + target);
-            } else {
-                checkout = runner.run(temp, key, taskId, cancelCheck, deadlineMillis, env,
-                        "git", "checkout", "-B", target, baseRef);
-            }
+            String seedRef = chooseSeedRef(project, temp, key, taskId, cancelCheck, deadlineMillis,
+                    env, target, remote);
+            GitResult checkout = runner.run(temp, key, taskId, cancelCheck, deadlineMillis, env,
+                    "git", "checkout", "-B", target, seedRef);
             append(logBuf, checkout, auth.secrets());
             if (!checkout.ok()) {
                 return failed(logBuf, describe(checkout, project, auth, "检出目标分支失败"), auth.secrets());
             }
-            if (!targetExists) {
-                GitResult pushCreate = runner.run(temp, key, taskId, cancelCheck, deadlineMillis, env,
-                        "git", "push", "origin", target);
-                append(logBuf, pushCreate, auth.secrets());
-                if (!pushCreate.ok()) {
-                    return failed(logBuf, describe(pushCreate, project, auth, "创建目标分支失败"),
-                            auth.secrets());
-                }
-            }
-            String baseSha = revParse(taskId, cancelCheck, deadlineMillis, temp, key, env, baseRef);
+            String baseSha = revParse(temp, key, taskId, cancelCheck, deadlineMillis, env, baseRef);
             if (runner.run(temp, key, taskId, cancelCheck, deadlineMillis, env,
                     "git", "merge-base", "--is-ancestor", baseRef, "HEAD").exitCode() != 0) {
                 GitResult mergeBase = runner.run(temp, key, taskId, cancelCheck, deadlineMillis, env,
                         "git", "merge", "--no-edit", baseRef);
                 append(logBuf, mergeBase, auth.secrets());
                 if (!mergeBase.ok()) {
-                    List<String> files = conflictFiles(taskId, cancelCheck, deadlineMillis, temp, key, env);
+                    List<String> files = conflictFiles(temp, key, taskId, cancelCheck, deadlineMillis, env);
                     runner.run(temp, key, taskId, cancelCheck, deadlineMillis, env, "git", "merge", "--abort");
                     return conflict(logBuf, project.getBaseBranch(), files, target, baseSha);
                 }
@@ -137,8 +127,8 @@ public class MergeService {
                     return failed(logBuf, "任务已取消或整体超时", auth.secrets());
                 }
                 String ref = "origin/" + source;
-                if (runner.run(temp, key, taskId, cancelCheck, deadlineMillis, env,
-                        "git", "rev-parse", "--verify", "--quiet", ref).exitCode() != 0) {
+                if (revParseExit(temp, key, taskId, cancelCheck, deadlineMillis, env,
+                        ref + "^{commit}") != 0) {
                     return failed(logBuf, "来源分支不存在: " + source, auth.secrets());
                 }
                 if (runner.run(temp, key, taskId, cancelCheck, deadlineMillis, env,
@@ -150,7 +140,7 @@ public class MergeService {
                         "git", "merge", "--no-edit", ref);
                 append(logBuf, merge, auth.secrets());
                 if (!merge.ok()) {
-                    List<String> files = conflictFiles(taskId, cancelCheck, deadlineMillis, temp, key, env);
+                    List<String> files = conflictFiles(temp, key, taskId, cancelCheck, deadlineMillis, env);
                     runner.run(temp, key, taskId, cancelCheck, deadlineMillis, env, "git", "merge", "--abort");
                     return conflict(logBuf, source, files, target, baseSha);
                 }
@@ -158,50 +148,167 @@ public class MergeService {
             if (GitCommandRunner.shouldAbort(cancelCheck, deadlineMillis)) {
                 return failed(logBuf, "任务已取消或整体超时", auth.secrets());
             }
-            List<String> push = new ArrayList<>();
-            push.add("git");
-            push.add("push");
+            String autoSha = revParse(temp, key, taskId, cancelCheck, deadlineMillis, env, "HEAD");
+            GitResult land = remote
+                    ? landRemote(project, temp, key, taskId, cancelCheck, deadlineMillis, env, target)
+                    : landFilePath(project, temp, key, taskId, cancelCheck, deadlineMillis, env, target, autoSha);
+            append(logBuf, land, auth.secrets());
+            if (!land.ok()) {
+                String scrubbed = GitErrorMapper.scrub(land.output(), auth.secrets());
+                String hint = scrubbed != null && scrubbed.contains("denyCurrentBranch")
+                        ? "（目标分支为源仓库当前检出分支，请在源仓库切换到其他分支或调整 receive.denyCurrentBranch）"
+                        : "";
+                return failed(logBuf, "本地落盘失败" + hint, auth.secrets());
+            }
+            append(logBuf, new GitResult(0, "本地目标已更新: " + target), auth.secrets());
+            return new MergeOutcome(MergeOutcome.Outcome.SUCCESS, target, List.of(), null,
+                    baseSha, autoSha, logBuf.toString());
+        } catch (Exception e) {
+            log.error("合并任务 {} 异常", taskId, e);
+            return failed(logBuf, "合并异常: " + Masking.mask(String.valueOf(e.getMessage())),
+                    auth == null ? List.of() : auth.secrets());
+        } finally {
+            gitService.deleteRecursively(temp);
+        }
+    }
+
+    /** AUTO3：从 bare 上把本地目标普通 push 到远端目标分支，禁 force，成功清缓存、失败保留。 */
+    public GitResult pushRemote(Long taskId, Project project, String target,
+                                BooleanSupplier cancelCheck, long deadlineMillis) {
+        String key = "git:" + project.getId();
+        Path bare = gitService.barePath(project.getId());
+        String cacheRef = "refs/one-build/targets/" + target;
+        GitResult check = runner.run(null, key, taskId, cancelCheck, deadlineMillis,
+                "git", "--git-dir", bare.toString(), "rev-parse", "--verify", "--quiet", cacheRef);
+        if (!check.ok()) {
+            return new GitResult(1, "本地目标提交不存在: " + target);
+        }
+        try (GitAuthSession auth = open(project)) {
+            List<String> push = new ArrayList<>(List.of("git", "--git-dir", bare.toString(), "push"));
             String option = props.getGit().getPushOption();
             if (option != null && !option.isBlank()) {
                 push.add("-o");
                 push.add(option);
             }
             push.add("origin");
-            push.add(target);
-            GitResult pushResult = runner.run(temp, key, taskId, cancelCheck, deadlineMillis, env,
+            push.add(cacheRef + ":refs/heads/" + target);
+            GitResult result = runner.run(null, key, taskId, cancelCheck, deadlineMillis, auth.env(),
                     push.toArray(String[]::new));
-            append(logBuf, pushResult, auth.secrets());
-            if (!pushResult.ok()) {
-                String scrubbed = GitErrorMapper.scrub(pushResult.output(), auth.secrets());
-                String hint = scrubbed != null && scrubbed.contains("denyCurrentBranch")
-                        ? "（目标分支为源仓库当前检出分支，请在源仓库切换到其他分支或调整 receive.denyCurrentBranch）"
-                        : "";
-                return failed(logBuf, "推送失败" + hint, auth.secrets());
+            if (result.ok()) {
+                runner.run(null, key, taskId, cancelCheck, deadlineMillis,
+                        "git", "--git-dir", bare.toString(), "update-ref", "-d", cacheRef);
             }
-            String autoSha = revParse(taskId, cancelCheck, deadlineMillis, temp, key, env, "HEAD");
-            return new MergeOutcome(MergeOutcome.Outcome.SUCCESS, target, List.of(), null,
-                    baseSha, autoSha, logBuf.toString());
-        } catch (Exception e) {
-            log.error("合并任务 {} 异常", taskId, e);
-            return failed(logBuf, "合并异常: " + Masking.mask(String.valueOf(e.getMessage())), auth.secrets());
-        } finally {
-            gitService.deleteRecursively(temp);
+            return result;
+        } catch (GitAuthException e) {
+            return new GitResult(1, e.getMessage());
         }
     }
 
-    private String describe(GitResult result, Project project, GitAuthSession auth, String context) {
-        return GitErrorMapper.describe(result, project.getRepoType(), auth.secrets(), context);
+    /** design §4.4 seed 判定命令序列。 */
+    private String chooseSeedRef(Project project, Path temp, String key, Long taskId,
+                                 BooleanSupplier cancelCheck, long deadlineMillis, Map<String, String> env,
+                                 String target, boolean remote) {
+        if (!remote) {
+            return revParseExit(temp, key, taskId, cancelCheck, deadlineMillis, env,
+                    "origin/" + target + "^{commit}") == 0
+                    ? "origin/" + target : "origin/" + project.getBaseBranch();
+        }
+        Path bare = gitService.barePath(project.getId());
+        String cacheRef = "refs/one-build/targets/" + target;
+        boolean hasLocal = runner.run(null, key, taskId, cancelCheck, deadlineMillis,
+                "git", "--git-dir", bare.toString(), "rev-parse", "--verify", "--quiet", cacheRef).exitCode() == 0;
+        if (hasLocal) {
+            runner.run(temp, key, taskId, cancelCheck, deadlineMillis, Map.of(),
+                    "git", "fetch", bare.toString(),
+                    "+" + cacheRef + ":refs/one-build-local/" + target);
+        }
+        boolean hasRemote = revParseExit(temp, key, taskId, cancelCheck, deadlineMillis, env,
+                "origin/" + target + "^{commit}") == 0;
+        boolean localAheadOrEqual = false;
+        if (hasLocal && hasRemote) {
+            localAheadOrEqual = runner.run(temp, key, taskId, cancelCheck, deadlineMillis, env,
+                    "git", "merge-base", "--is-ancestor", "origin/" + target,
+                    "refs/one-build-local/" + target).exitCode() == 0;
+        }
+        boolean autoPushOn = !Boolean.FALSE.equals(project.getAutoPush());
+        if (autoPushOn) {
+            if (hasLocal && (!hasRemote || localAheadOrEqual)) {
+                return "refs/one-build-local/" + target;
+            }
+            return hasRemote ? "origin/" + target : "origin/" + project.getBaseBranch();
+        }
+        if (hasLocal) {
+            return "refs/one-build-local/" + target;
+        }
+        return hasRemote ? "origin/" + target : "origin/" + project.getBaseBranch();
     }
 
-    private String revParse(Long taskId, BooleanSupplier cancelCheck, long deadlineMillis,
-                            Path dir, String key, Map<String, String> env, String ref) {
+    /** 远程：普通本地 push 到 bare 命名空间 refs/one-build/targets/&lt;target&gt;（无认证、无 force）。 */
+    private GitResult landRemote(Project project, Path temp, String key, Long taskId,
+                                 BooleanSupplier cancelCheck, long deadlineMillis,
+                                 Map<String, String> env, String target) {
+        if (!Files.exists(gitService.barePath(project.getId()))) {
+            gitService.ensureBare(project);
+        }
+        return runner.run(temp, key, taskId, cancelCheck, deadlineMillis, Map.of(),
+                "git", "push", gitService.barePath(project.getId()).toString(),
+                "HEAD:refs/one-build/targets/" + target);
+    }
+
+    /** FILE_PATH：push 前 HEAD detach（spike 结论），普通 push 回源仓库；冲突/失败/未推进恢复符号 HEAD。 */
+    private GitResult landFilePath(Project project, Path temp, String key, Long taskId,
+                                   BooleanSupplier cancelCheck, long deadlineMillis,
+                                   Map<String, String> env, String target, String autoSha) {
+        Path repo = gitService.repoPath(project);
+        String headBranch = symbolicHead(repo, key, taskId, cancelCheck, deadlineMillis);
+        String want = "refs/heads/" + target;
+        String savedSha = null;
+        boolean detached = false;
+        if (want.equals(headBranch)) {
+            savedSha = revParse(repo, key, taskId, cancelCheck, deadlineMillis, env, "HEAD");
+            GitResult update = runner.run(repo, key, taskId, cancelCheck, deadlineMillis,
+                    "git", "update-ref", "--no-deref", "HEAD", savedSha);
+            if (!update.ok()) {
+                runner.run(repo, key, taskId, cancelCheck, deadlineMillis,
+                        "git", "checkout", "--detach", savedSha); // spike 回退路径
+            }
+            detached = true;
+        }
+        GitResult push = runner.run(temp, key, taskId, cancelCheck, deadlineMillis,
+                "git", "push", repo.toString(), target);
+        boolean advanced = push.ok() && savedSha != null
+                && !savedSha.equals(revParse(repo, key, taskId, cancelCheck, deadlineMillis, env,
+                        "refs/heads/" + target + "^{commit}"));
+        if (detached && !advanced) {
+            // 冲突/失败/未推进：恢复原符号 HEAD（保留现场）
+            runner.run(repo, key, taskId, cancelCheck, deadlineMillis,
+                    "git", "symbolic-ref", "HEAD", want);
+        }
+        return push;
+    }
+
+    private String symbolicHead(Path repo, String key, Long taskId,
+                                BooleanSupplier cancelCheck, long deadlineMillis) {
+        GitResult result = runner.run(repo, key, taskId, cancelCheck, deadlineMillis,
+                "git", "symbolic-ref", "--quiet", "HEAD");
+        return result.ok() ? result.output().trim() : "";
+    }
+
+    private int revParseExit(Path dir, String key, Long taskId, BooleanSupplier cancelCheck,
+                             long deadlineMillis, Map<String, String> env, String ref) {
+        return runner.run(dir, key, taskId, cancelCheck, deadlineMillis, env,
+                "git", "rev-parse", "--verify", "--quiet", ref).exitCode();
+    }
+
+    private String revParse(Path dir, String key, Long taskId, BooleanSupplier cancelCheck,
+                            long deadlineMillis, Map<String, String> env, String ref) {
         GitResult result = runner.run(dir, key, taskId, cancelCheck, deadlineMillis, env,
                 "git", "rev-parse", ref);
         return result.ok() ? result.output().strip().split("\n")[0] : "";
     }
 
-    private List<String> conflictFiles(Long taskId, BooleanSupplier cancelCheck, long deadlineMillis,
-                                       Path dir, String key, Map<String, String> env) {
+    private List<String> conflictFiles(Path dir, String key, Long taskId, BooleanSupplier cancelCheck,
+                                       long deadlineMillis, Map<String, String> env) {
         GitResult result = runner.run(dir, key, taskId, cancelCheck, deadlineMillis, env,
                 "git", "diff", "--name-only", "--diff-filter=U");
         List<String> files = new ArrayList<>();
@@ -218,6 +325,10 @@ public class MergeService {
         if (result.output() != null && !result.output().isBlank()) {
             logBuf.append(GitErrorMapper.scrub(result.output(), secrets)).append('\n');
         }
+    }
+
+    private String describe(GitResult result, Project project, GitAuthSession auth, String context) {
+        return GitErrorMapper.describe(result, project.getRepoType(), auth.secrets(), context);
     }
 
     private MergeOutcome failed(StringBuilder logBuf, String message, List<String> secrets) {

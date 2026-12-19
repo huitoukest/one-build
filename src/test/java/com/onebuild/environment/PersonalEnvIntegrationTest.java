@@ -27,6 +27,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest(properties = {
         "logging.file.name=target/test-home-personalenv/logs/one-build.log",
+        "one-build.workspace.root=target/test-home-personalenv/workspace-root",
         "test.context=personalenv"})
 @AutoConfigureMockMvc
 class PersonalEnvIntegrationTest {

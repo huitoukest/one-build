@@ -45,6 +45,10 @@ one-build:
     ssh-known-hosts: accept-new   # accept-new | strict
     known-hosts-file: ""          # 空 => <home>/known_hosts
     ssh-program: ssh              # 管理员可配自定义 OpenSSH 路径/命令
+  workspace:
+    # 远程持久工作空间根；项目目录名固定 {projectId}_{cleanName20}。空白=>默认；相对=>相对 one-build.home。
+    # Windows 下 /home/one-build 会落到盘符根，需显式覆盖（环境变量 ONE_BUILD_WORKSPACE_ROOT 或此项）。
+    root: ${ONE_BUILD_WORKSPACE_ROOT:/home/one-build}
   merge:
     branch-prefix: auto_merge/
     max-branches: 20
@@ -64,8 +68,8 @@ one-build:
   trigger:
     default-overall-timeout-seconds: 3600
   init:
-    default-timeout-seconds: 300
-    dir: init                      # 相对 <home>；INIT 目录根
+    # default-timeout-seconds 已废弃（A-3）：类型 1 预处理步骤缺省超时统一取 step.default-timeout-seconds=600
+    dir: init                      # 相对 <home>；类型 1 预处理步骤目录根
   instance:
     lock-file: one-build.lock
   scheduler:

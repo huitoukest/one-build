@@ -71,6 +71,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  */
 @SpringBootTest(properties = {
         "logging.file.name=target/test-home-canceltimeout/logs/one-build.log",
+        "one-build.workspace.root=target/test-home-canceltimeout/workspace-root",
         "test.context=canceltimeout"})
 @AutoConfigureMockMvc
 class TaskCancelTimeoutTest {
@@ -131,8 +132,10 @@ class TaskCancelTimeoutTest {
     @BeforeEach
     void setUp() throws Exception {
         Files.createDirectories(temp.resolve("ws"));
-        when(mergeService.merge(anyLong(), any(), anyList(), anyString(), any(), anyLong()))
+        when(mergeService.mergeLocal(anyLong(), any(), anyList(), anyString(), any(), anyLong()))
                 .thenReturn(successOutcome());
+        when(workspaceService.checkOrPull(any(), any(), any(), anyLong()))
+                .thenReturn(temp.resolve("ws"));
         when(workspaceService.prepare(any(), anyString(), any(), any(), anyLong()))
                 .thenReturn(temp.resolve("ws"));
         when(scriptExecutor.runOnce(any(), anyLong(), any(), anyString(), anyString(), anyString(),
@@ -214,7 +217,7 @@ class TaskCancelTimeoutTest {
     @Test
     @WithMockUser(username = "admin", roles = "ADMIN")
     void cancelDuringMergeReachesCancelledWithinTwoSeconds() throws Exception {
-        when(mergeService.merge(anyLong(), any(), anyList(), anyString(), any(), anyLong()))
+        when(mergeService.mergeLocal(anyLong(), any(), anyList(), anyString(), any(), anyLong()))
                 .thenAnswer(inv -> {
                     BooleanSupplier cancel = inv.getArgument(4);
                     long start = System.currentTimeMillis();
@@ -306,57 +309,43 @@ class TaskCancelTimeoutTest {
     }
 
     /**
-     * A2：poll_interval=0 时轮询等待被钳制到最小 100ms，而不是 0。
+     * 统一步骤模型：pollIntervalSeconds 字段保留兼容（视图可见），但对 SCRIPT 不生效（无轮询）。
      */
     @Test
     @WithMockUser(username = "admin", roles = "ADMIN")
-    void zeroPollIntervalClampsToMinimumHundredMillis() throws Exception {
+    void pollIntervalRetainedButIgnoredForScript() throws Exception {
         AtomicInteger calls = new AtomicInteger();
-        AtomicLong first = new AtomicLong();
-        AtomicLong second = new AtomicLong();
         when(scriptExecutor.runOnce(any(), anyLong(), any(), anyString(), anyString(), anyString(),
                 anyLong(), any()))
                 .thenAnswer(inv -> {
-                    int n = calls.incrementAndGet();
-                    if (n == 1) {
-                        first.set(System.currentTimeMillis());
-                    }
-                    if (n == 2) {
-                        second.set(System.currentTimeMillis());
-                    }
-                    return n == 1
-                            ? new ScriptExecutor.AttemptResult(1, false, false, "retry")
-                            : new ScriptExecutor.AttemptResult(0, false, false, "ok");
+                    calls.incrementAndGet();
+                    return new ScriptExecutor.AttemptResult(1, false, false, "non-zero");
                 });
 
-        long taskId = createTriggerTaskDirect(60, 60, 0, "HTTP");
-        awaitTerminal(taskId, "SUCCESS", 10000);
-        assertEquals(2, calls.get());
-        assertTrue(second.get() - first.get() >= 100,
-                "轮询间隔 " + (second.get() - first.get()) + "ms 小于最小 100ms");
+        long taskId = createTriggerTask(60, 60, 0);
+        awaitTerminal(taskId, "FAILED", 10000);
+        assertEquals(1, calls.get(), "SCRIPT 无轮询，只调用一次");
+        assertTrue(!stepRepository.findAll().isEmpty());
     }
 
     /**
-     * A2：单步 deadline 由步骤超时累计而来，跨重试不重置，且受整体超时封顶。
+     * SCRIPT 单次执行：deadline 由步骤超时得出并受整体超时封顶，不重试。
      */
     @Test
     @WithMockUser(username = "admin", roles = "ADMIN")
-    void stepDeadlineIsAccumulatedAndNotResetPerAttempt() throws Exception {
+    void scriptStepUsesSingleDeadline() throws Exception {
         List<Long> deadlines = Collections.synchronizedList(new ArrayList<>());
         when(scriptExecutor.runOnce(any(), anyLong(), any(), anyString(), anyString(), anyString(),
                 anyLong(), any()))
                 .thenAnswer(inv -> {
                     deadlines.add(inv.getArgument(6));
-                    return deadlines.size() == 1
-                            ? new ScriptExecutor.AttemptResult(1, false, false, "retry")
-                            : new ScriptExecutor.AttemptResult(0, false, false, "ok");
+                    return new ScriptExecutor.AttemptResult(1, false, false, "non-zero");
                 });
 
         long before = System.currentTimeMillis();
-        long taskId = createTriggerTaskDirect(60, 3, 0, "HTTP");
-        awaitTerminal(taskId, "SUCCESS", 10000);
-        assertEquals(2, deadlines.size(), deadlines.toString());
-        assertEquals(deadlines.get(0), deadlines.get(1), "重试不应重置单步 deadline");
+        long taskId = createTriggerTask(60, 3, 0);
+        awaitTerminal(taskId, "FAILED", 10000);
+        assertEquals(1, deadlines.size(), deadlines.toString());
         assertTrue(deadlines.get(0) >= before + 2500 && deadlines.get(0) <= before + 6000,
                 "单步 deadline=" + deadlines.get(0) + ", before=" + before);
     }
@@ -386,7 +375,8 @@ class TaskCancelTimeoutTest {
         assertTrue(elapsed < 3000, "SCRIPT exit 1 应立即失败，实际耗时 " + elapsed + "ms");
         assertEquals("FAILED", JsonPath.read(done.getResponse().getContentAsString(),
                 "$.data.task.status"));
-        TaskStep step = taskStepRepository.findByTaskIdOrderByStepIndexAsc(taskId).get(0);
+        TaskStep step = taskStepRepository.findByTaskIdOrderByStepIndexAsc(taskId).stream()
+                .filter(s -> "SCRIPT".equals(s.getStepType())).findFirst().orElseThrow();
         assertEquals("FAILED", step.getStatus());
         assertEquals(1, step.getAttempts());
         assertEquals(Integer.valueOf(1), step.getExitCode());
@@ -527,6 +517,8 @@ class TaskCancelTimeoutTest {
         TriggerStep step = new TriggerStep();
         step.setTriggerConfigId(config.getId());
         step.setStepIndex(index);
+        step.setStepCategory(3);
+        step.setSortValue(index * 10);
         step.setName("step" + index);
         step.setStepType(stepType);
         step.setConfigJson("{\"command\":\"" + command + "\",\"shell\":\"auto\"}");

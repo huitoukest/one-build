@@ -31,6 +31,8 @@ public class Project {
     private String repoType;
     private Long credentialId;
     private String baseBranch;
+    /** 自动推送目标分支到远端；null 归一为 true（仅远程生效）。 */
+    private Boolean autoPush;
     private Boolean enabled;
     private LocalDateTime deletedAt;
     private Long deleteBatchId;

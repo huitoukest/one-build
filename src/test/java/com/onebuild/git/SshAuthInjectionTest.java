@@ -50,6 +50,7 @@ class SshAuthInjectionTest {
 
         props = new AppProperties();
         props.setHome(home.toString());
+        props.getWorkspace().setRoot(temp.resolve("workspace-root").toString());
         props.getSecurity().setMasterKey("unit-test-master-key");
         props.getGit().setSshProgram(fakeSshProgram());
 
@@ -97,8 +98,10 @@ class SshAuthInjectionTest {
     @Test
     void mergePushesThroughFakeSsh() throws Exception {
         String target = "auto_merge/ssh_a1";
-        MergeOutcome outcome = mergeService.merge(301L, project, List.of("a1"), target);
+        MergeOutcome outcome = mergeService.mergeLocal(301L, project, List.of("a1"), target);
         assertEquals(MergeOutcome.Outcome.SUCCESS, outcome.outcome(), outcome.log());
+        GitResult pushed = mergeService.pushRemote(301L, project, target, null, 0L);
+        assertTrue(pushed.ok(), pushed.output());
 
         GitResult check = runner.run(repo, "verify:" + repo,
                 "git", "rev-parse", "--verify", "refs/heads/" + target);

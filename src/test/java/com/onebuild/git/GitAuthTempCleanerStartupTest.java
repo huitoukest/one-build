@@ -23,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @SpringBootTest(properties = {
         "one-build.home=target/test-home-cleaner-startup",
         "logging.file.name=target/test-home-cleaner-startup/logs/one-build.log",
+        "one-build.workspace.root=target/test-home-cleaner-startup/workspace-root",
         "test.context=cleaner-startup"})
 class GitAuthTempCleanerStartupTest {
 

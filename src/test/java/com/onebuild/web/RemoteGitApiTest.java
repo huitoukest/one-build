@@ -30,6 +30,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest(properties = {
         "one-build.home=target/test-home-remote",
         "logging.file.name=target/test-home-remote/logs/one-build.log",
+        "one-build.workspace.root=target/test-home-remote/workspace-root",
         "test.context=remote-git"})
 @AutoConfigureMockMvc
 class RemoteGitApiTest {

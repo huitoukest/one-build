@@ -58,6 +58,7 @@ class GitSmartHttpIntegrationTest {
         props = new AppProperties();
         Path home = temp.resolve("home");
         props.setHome(home.toString());
+        props.getWorkspace().setRoot(temp.resolve("workspace-root").toString());
         props.getSecurity().setMasterKey("unit-test-master-key");
         crypto = new CryptoService(props);
         credentials = mock(CredentialRepository.class);
@@ -101,6 +102,10 @@ class GitSmartHttpIntegrationTest {
         assertEquals(MergeOutcome.Outcome.SUCCESS, outcome.outcome(), outcome.log());
         assertFalse(outcome.log().contains("--force"), outcome.log());
 
+        // AUTO2 只落本地 bare 缓存；AUTO3 普通 push 到远端（禁 force）
+        GitResult pushed = mergeService.pushRemote(201L, project, target, null, 0L);
+        assertEquals(0, pushed.exitCode(), pushed.output());
+        assertFalse(pushed.output().contains("--force"), pushed.output());
         String refs = gitService.lsRemote(repoUrl, "GIT_HTTP", 1L);
         assertTrue(refs.contains("refs/heads/" + target), refs);
     }
@@ -172,8 +177,10 @@ class GitSmartHttpIntegrationTest {
         MergeService service = new MergeService(props, runner, gitService, provider);
         String target = "auto_merge/http_push_option";
 
-        MergeOutcome outcome = service.merge(203L, project, List.of("a1"), target);
+        MergeOutcome outcome = service.mergeLocal(203L, project, List.of("a1"), target);
         assertEquals(MergeOutcome.Outcome.SUCCESS, outcome.outcome(), outcome.log());
+        GitResult pushed = service.pushRemote(203L, project, target, null, 0L);
+        assertEquals(0, pushed.exitCode(), pushed.output());
         boolean hasOption = runner.commands.stream().anyMatch(cmd -> {
             for (int i = 0; i < cmd.length - 1; i++) {
                 if ("-o".equals(cmd[i]) && "ci.skip".equals(cmd[i + 1])) {

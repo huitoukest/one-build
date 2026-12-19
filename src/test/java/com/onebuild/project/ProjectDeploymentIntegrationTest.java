@@ -45,6 +45,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  */
 @SpringBootTest(properties = {
         "logging.file.name=target/test-home-projectdeploy/logs/one-build.log",
+        "one-build.workspace.root=target/test-home-projectdeploy/workspace-root",
         "test.context=projectdeploy"})
 @AutoConfigureMockMvc
 class ProjectDeploymentIntegrationTest {
@@ -385,6 +386,8 @@ class ProjectDeploymentIntegrationTest {
         TriggerStep step = new TriggerStep();
         step.setTriggerConfigId(config.getId());
         step.setStepIndex(0);
+        step.setStepCategory(3);
+        step.setSortValue(10);
         step.setName("step0");
         step.setStepType("SCRIPT");
         step.setConfigJson("{\"command\":\"echo ok\",\"shell\":\"auto\"}");
