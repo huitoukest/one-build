@@ -45,8 +45,9 @@ git merge-base --is-ancestor origin/master HEAD
 
 ## 开发约定
 
-- 修改功能时同步更新 `README.md` 的已实现功能/阶段；迭代范围变化同步 `doc/`。
-- 需求与 Sprint 计划的单一事实源是 `doc/需求文档.md` 与 `doc/sprint1.md` ~ `doc/sprint4.md`；README 只写摘要与指针。
+- **README 边界**：`README.md` 只做对外项目说明/导航与使用手册入口，不写开发过程进度、设计/实现规范、测试基线与验证记录、迁移运维细节；这些内容写入 `doc/` 下专有文件。
+- 修改功能时同步更新面向使用者的说明与 `doc/` 下对应需求/Sprint/开发规范文档；迭代范围变化同步 `doc/`。
+- 需求与 Sprint 计划的单一事实源是 `doc/需求文档.md` 与 `doc/sprint1.md` ~ `doc/sprint4.md`；README 只写对外概览与文档指针。
 - 不修改全局 Git 配置；本仓库身份用 repo-local 配置。
 - 新增依赖、修改公共配置、删除/移动外部资产前先确认。
 - 测试：`mvn test`；前端 E2E 使用本地 `test-support`，不把测试夹具复制进仓库。
@@ -54,7 +55,9 @@ git merge-base --is-ancestor origin/master HEAD
 
 ## 文档
 
-- `README.md`：项目定位、功能、迭代计划、快速开始、测试、安全、许可。
-- `doc/需求文档.md`：需求基线（当前 v1.4）。
-- `doc/sprint1.md` ~ `doc/sprint4.md`：迭代计划与验收映射。
+- `README.md`：对外项目说明与导航——项目定位/契合场景、能力概览与计划、快速开始、使用手册与后端/前端说明文档链接、安全使用提示、许可；禁止写入开发过程进度、实现细节、开发规范、测试基线/验证记录、迁移运维细节。
+- `doc/需求文档.md`：需求基线（当前 v1.8）。
+- `doc/sprint1.md` ~ `doc/sprint4.md`：迭代计划、进度与验收映射。
+- `doc/开发规范.md`：开发与设计口径、测试规范、安全实现、迁移与运维约定。
+- `doc/use/`：功能使用手册及后端启动配置、前端配置等使用类文档。
 - `LICENSE`：Apache License 2.0，版权人 `one-build contributors`。
