@@ -171,7 +171,8 @@ th { color: var(--ob-muted); font-weight: 600; background: var(--ob-bg); font-si
 .tag button { border: none; background: transparent; color: #B3261E; padding: 0 2px; }
 .mono { font-family: Consolas, "Courier New", monospace; font-size: var(--fs-sm); word-break: break-all; }
 pre.log { background: #10161E; color: #C9D4E0; padding: 10px; border-radius: 6px; max-height: 360px; overflow: auto; font-size: var(--fs-sm); white-space: pre-wrap; word-break: break-all; }
-pre.log.log-modal-body { max-height: 65vh; }
+/* 日志弹窗 pre：纳入卡片 flex 列，纵向内部滚动，上限 65vh（<90vh，外层再封顶） */
+pre.log.log-modal-body { flex: 1 1 auto; min-height: 200px; max-height: 65vh; overflow: auto; }
 .status-box { margin-top: 10px; padding: 10px; border-radius: 6px; background: var(--ob-bg); border: 1px solid var(--ob-border); }
 .error { color: #B3261E; }
 .success { color: #198754; }
@@ -200,21 +201,35 @@ pre.log.log-modal-body { max-height: 65vh; }
 /* Modal / 日志 overlay：z-index 150 高于固定顶栏的 100 */
 .ob-modal-overlay {
     position: fixed; inset: 0; background: rgba(0, 0, 0, .55);
-    display: flex; align-items: center; justify-content: center; z-index: 150; padding: 20px;
+    display: flex; align-items: center; justify-content: center; z-index: 150;
+    padding: min(5vh, 20px) 5vw;
 }
-.ob-modal-card { background: #fff; border-radius: 8px; padding: 18px; min-width: 360px; max-width: 720px; width: 100%; box-shadow: 0 12px 40px rgba(33,37,41,.25); }
-.ob-modal-lg { max-width: 1120px; }
-.ob-modal-sm { max-width: 480px; }
-.modal-title { font-size: var(--fs-dialog); font-weight: 600; margin-bottom: 12px; }
-.ob-modal-body { color: var(--ob-text); line-height: 1.6; margin-bottom: 16px; white-space: pre-wrap; }
-.modal-actions { display: flex; gap: 10px; justify-content: flex-end; }
-.log-card { max-width: 1320px; }
+/* 全局弹窗约束：宽高均 ≤ 视口 90%，超出时仅内容区滚动，标题/操作区常驻可见 */
+.ob-modal-card {
+    background: #fff; border-radius: 8px; padding: 18px;
+    box-sizing: border-box;
+    min-width: 360px; min-width: min(360px, 90vw);
+    width: 100%;
+    max-width: 720px; max-width: min(720px, 90vw);
+    max-height: 90vh;
+    display: flex; flex-direction: column; overflow: hidden;
+    box-shadow: 0 12px 40px rgba(33,37,41,.25);
+}
+.ob-modal-lg { max-width: 1120px; max-width: min(1120px, 90vw); }
+.ob-modal-sm { max-width: 480px; max-width: min(480px, 90vw); }
+.modal-title { font-size: var(--fs-dialog); font-weight: 600; margin-bottom: 12px; flex: 0 0 auto; }
+.ob-modal-body {
+    color: var(--ob-text); line-height: 1.6; margin-bottom: 16px; white-space: pre-wrap;
+    flex: 1 1 auto; min-height: 0; overflow: auto;
+}
+.modal-actions { display: flex; gap: 10px; justify-content: flex-end; flex: 0 0 auto; }
+.log-card { max-width: 1320px; max-width: min(1320px, 90vw); }
 .log-modal-body { min-height: 200px; }
 .log-level { color: #FFD166; font-weight: 700; }
 .ob-log-line { background: #fff; color: var(--ob-text); padding: 1px 4px; white-space: pre-wrap; word-break: break-all; }
 .ob-log-line .log-level { color: #B3261E; }
 
-.progress-card { max-width: 520px; }
+.progress-card { max-width: 520px; max-width: min(520px, 90vw); }
 .progress-track { height: 18px; background: #E7EDF5; border-radius: 10px; overflow: hidden; margin: 14px 0; }
 .ob-progress-bar { height: 100%; width: 0; background: linear-gradient(90deg, #0D6EFD, #6EA8FE); transition: width .3s; }
 .progress-text { font-weight: 600; margin-bottom: 6px; }

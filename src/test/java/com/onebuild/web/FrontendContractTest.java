@@ -451,6 +451,32 @@ class FrontendContractTest {
         absent(index, "预留", "index.html 远程类型不应标预留");
     }
 
+    /** 全局弹窗尺寸约束：所有 ob-modal-card 变体宽高 ≤ 视口 90%，超出时仅内容区内部滚动。 */
+    @Test
+    void modalViewportConstraints() throws IOException {
+        String style = css();
+        // 高度上限与窄屏 min-width 收敛
+        contains(style, "max-height: 90vh", "app.css 弹窗高度上限 90vh");
+        contains(style, "min(360px, 90vw)", "app.css 弹窗 min-width 窄屏收敛");
+        // 各宽度变体：原上限与 90vw 取小（基础/lg/sm/日志/进度）
+        contains(style, "min(720px, 90vw)", "app.css 基础弹窗宽度上限");
+        contains(style, "min(1120px, 90vw)", "app.css lg 弹窗宽度上限");
+        contains(style, "min(480px, 90vw)", "app.css sm 弹窗宽度上限");
+        contains(style, "min(1320px, 90vw)", "app.css 日志弹窗宽度上限");
+        contains(style, "min(520px, 90vw)", "app.css 进度弹窗宽度上限");
+        // 卡片 flex 列：标题/操作区固定不伸缩，内容区 flex 收缩并可纵向滚动
+        contains(style, "display: flex; flex-direction: column; overflow: hidden", "app.css 弹窗卡片 flex 列");
+        contains(style, "flex: 0 0 auto", "app.css 标题/操作区不伸缩");
+        contains(style, "flex: 1 1 auto; min-height: 0; overflow: auto", "app.css 内容区内部滚动");
+        contains(style, "padding: min(5vh, 20px) 5vw", "app.css overlay 内边距");
+        // 日志弹窗 pre 纳入 flex、可滚动，保留 65vh 上限（<90vh，外层再封顶）
+        contains(style,
+                "pre.log.log-modal-body { flex: 1 1 auto; min-height: 200px; max-height: 65vh; overflow: auto; }",
+                "app.css 日志弹窗滚动");
+        // 全局 border-box：padding 不撑破 90vw/90vh
+        contains(style, "* { box-sizing: border-box; }", "app.css border-box");
+    }
+
     /** 文档约束已同步：文本包含断言，不硬编码行号。 */
     @Test
     void documentConstraintsSynchronized() throws IOException {
