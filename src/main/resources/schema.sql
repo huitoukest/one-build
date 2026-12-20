@@ -250,6 +250,18 @@ CREATE TABLE IF NOT EXISTS audit_log (
     created_at TIMESTAMP
 );
 
+-- 幂等兼容（dev 阶段既有库 v1/v2）：补全部缺失列；H2 2.2.224 spike 已验证语法与双跑幂等
+-- 必须先于所有引用新列的索引：旧库 CREATE TABLE IF NOT EXISTS 为 no-op，新列只能靠此处补齐
+ALTER TABLE project ADD COLUMN IF NOT EXISTS auto_push BOOLEAN DEFAULT TRUE;
+ALTER TABLE environment ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMP;
+ALTER TABLE environment ADD COLUMN IF NOT EXISTS delete_batch_id BIGINT DEFAULT 0 NOT NULL;
+ALTER TABLE trigger_step ADD COLUMN IF NOT EXISTS step_category INT DEFAULT 3 NOT NULL;
+ALTER TABLE trigger_step ADD COLUMN IF NOT EXISTS sort_value INT DEFAULT 0 NOT NULL;
+ALTER TABLE trigger_step ADD COLUMN IF NOT EXISTS builtin_key VARCHAR(32);
+ALTER TABLE task_step ADD COLUMN IF NOT EXISTS step_category INT;
+ALTER TABLE task_step ADD COLUMN IF NOT EXISTS builtin_key VARCHAR(32);
+ALTER TABLE task_step ADD COLUMN IF NOT EXISTS config_step_index INT;
+
 -- 唯一键包含 delete_batch_id，避免软删记录占用唯一键
 CREATE UNIQUE INDEX IF NOT EXISTS uk_trigger_config_batch
     ON trigger_config (project_id, environment_id, delete_batch_id);
@@ -277,12 +289,3 @@ CREATE INDEX IF NOT EXISTS idx_task_step ON task_step (task_id, step_index);
 CREATE INDEX IF NOT EXISTS idx_task_log ON task_log (task_id, step_index, id);
 CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_log (created_at);
 CREATE INDEX IF NOT EXISTS idx_audit_target ON audit_log (target_type, target_id);
-
--- 幂等兼容（dev 阶段既有库）：统一步骤模型新列；H2 2.2.224 spike 已验证语法与双跑幂等
-ALTER TABLE project ADD COLUMN IF NOT EXISTS auto_push BOOLEAN DEFAULT TRUE;
-ALTER TABLE trigger_step ADD COLUMN IF NOT EXISTS step_category INT DEFAULT 3 NOT NULL;
-ALTER TABLE trigger_step ADD COLUMN IF NOT EXISTS sort_value INT DEFAULT 0 NOT NULL;
-ALTER TABLE trigger_step ADD COLUMN IF NOT EXISTS builtin_key VARCHAR(32);
-ALTER TABLE task_step ADD COLUMN IF NOT EXISTS step_category INT;
-ALTER TABLE task_step ADD COLUMN IF NOT EXISTS builtin_key VARCHAR(32);
-ALTER TABLE task_step ADD COLUMN IF NOT EXISTS config_step_index INT;
