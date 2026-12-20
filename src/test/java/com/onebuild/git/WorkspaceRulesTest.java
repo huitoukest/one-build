@@ -301,17 +301,10 @@ class WorkspaceRulesTest {
         throw new AssertionError("timeout task " + taskId);
     }
 
-    /** 与 GitService.workspaceRoot 一致：相对根相对 one-build.home 解析。 */
+    /** 与 GitService.workspaceRoot 共用同一解析逻辑（相对根相对 one-build.home 解析）。 */
     private Path workspaceRoot() {
-        String raw = props.getWorkspace().getRoot();
-        if (raw == null || raw.trim().isEmpty()) {
-            raw = com.onebuild.config.AppProperties.Workspace.DEFAULT_ROOT;
-        }
-        Path root = Paths.get(raw.trim());
-        return (root.isAbsolute() || raw.trim().startsWith("/") || raw.trim().startsWith("\\"))
-                ? root.toAbsolutePath().normalize()
-                : Paths.get(props.getHome()).toAbsolutePath().normalize()
-                        .resolve(root).toAbsolutePath().normalize();
+        return GitService.resolveWorkspaceRoot(props.getWorkspace().getRoot(), props.getHome(),
+                GitService.appDriveRoot(props.getHome()), GitService.isWindows());
     }
 
     private Path bare(Long projectId) {

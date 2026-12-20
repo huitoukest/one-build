@@ -82,7 +82,7 @@ java -jar target/one-build-1.0.0-SNAPSHOT.jar
 - 排序值口径（v1.7 已实现）：步骤按 4 类别（1 预处理/2 自动处理/3 自定义/4 结束前）管理；`sortValue` 为闭区间 `[0,1000]` 整数、**缺省/服务端默认 0**、同值按 id 升序、阶段优先（1→2→3→4）；UI 新建预填建议值（同类别当前最大+1，无则 0，仅前端便利、不改服务端契约，越界/非整数 400）。
 - 远程工作空间根（v1.7 已实现）：`one-build.workspace.root`，环境变量 `ONE_BUILD_WORKSPACE_ROOT`，默认 `/home/one-build`，项目目录为 `<root>/<projectId>_<cleanName20>`（Linux 默认 `/home/one-build/{projectId}_<cleanName20>`）；**根可配、目录名固定不可配**（无目录名配置项）。目录名 = `{projectId}_{项目名清洗后前≤20字符}`（`Character.getType` NFC、仅保留字母/数字/组合标记、去空白/标点/符号、空回退 `project`，例：`12_HelloWorld`）；改名时非 busy best-effort 移动、遗留 `{id}_*` 目录由清理处理、不删 FILE_PATH 源路径；旧 `<home>/workspace/` 不迁移。`FILE_PATH` 项目不使用该根，直接以项目配置的本地路径为工作空间。
 - `autoPush`（v1.7 已实现）：项目级开关，默认开启、项目表单可关，仅远程类型生效（`FILE_PATH` 不适用，仍在 AUTO2 本地写回供准备切换），映射内置 `AUTO_PUSH_REMOTE` 有效启用；关闭时远端无 auto 目标分支属预期，目标分支存本地 bare `refs/one-build/targets/<target>`、非空来源且本地缓存存在时准备从本地缓存无认证取目标（与开关无关）；合并前无提前 `pushCreate`，推送无 force、保留 `push-option`；无全局配置项。
-- Windows 本地开发/测试/E2E **必须**显式覆盖 `ONE_BUILD_WORKSPACE_ROOT` 到工作目录/临时目录：默认 `/home/one-build` 会被解析为当前盘符根 `\home\one-build`（需盘符根写权限且易污染机器）；默认值本身不因平台改写。
+- Windows 下默认工作空间根跟随应用/jar 所在盘解析（jar 在 D 盘 → `D:\home\one-build`），根相对路径（`/` 或 `\` 开头）同样按应用盘解析，不依赖进程 cwd 所在盘；Linux/macOS 默认仍 `/home/one-build`。仍可用 `ONE_BUILD_WORKSPACE_ROOT` / `one-build.workspace.root` 显式覆盖（绝对路径含盘符/UNC 原样、相对路径仍相对 `one-build.home`）；本地开发/测试/E2E 建议显式覆盖到工作目录/临时目录以隔离。
 - 目录树与清理：步骤详情页目录树对 `FILE_PATH` 显示项目本地目录、远程显示 `<workspaceRoot>/<projectId>_<cleanName20>`；清理/彻底清理不会删除 `FILE_PATH` 项目本地源路径；旧 `<home>/workspace/` 升级后不再写入、不自动迁移/删除，需运维确认后人工清理。
 - `FILE_PATH` 注意：任务触发前会对本地源仓库 checkout 目标分支 + `reset --hard` + `clean -fd`（无 `-x`，保留 ignored、丢弃未提交改动/未跟踪文件），操作前请提交/备份；源仓库须为非 bare 工作仓库。单步测试/目录树/分支列表/项目编辑不执行该重置。
 

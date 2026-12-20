@@ -9,10 +9,12 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import java.io.File;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.security.CodeSource;
 import java.text.Normalizer;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -21,6 +23,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.stream.Stream;
 
 @Service
@@ -54,21 +57,139 @@ public class GitService {
     }
 
     /**
-     * 远程持久工作空间根：默认 /home/one-build；空白→默认；相对→相对 one-build.home；不 ~ 展开。
-     * 仅解析路径字符串，不创建目录。
+     * 远程持久工作空间根（仅解析路径字符串，不创建目录）：默认 /home/one-build；空白→默认。
+     * Windows 下默认根与根相对路径（/ 或 \ 开头）按应用/jar 所在盘解析（如 D 盘 → D:\home\one-build），
+     * 不依赖进程 cwd 所在盘；显式绝对/相对配置语义不变；非 Windows 保持原行为。
      */
     public Path workspaceRoot() {
-        String raw = props.getWorkspace().getRoot();
-        if (raw == null || raw.trim().isEmpty()) {
-            raw = AppProperties.Workspace.DEFAULT_ROOT;
+        return resolveWorkspaceRoot(props.getWorkspace().getRoot(), props.getHome(),
+                appDriveRoot(props.getHome()), isWindows());
+    }
+
+    /** 是否 Windows；可按 osName 注入便于测试。 */
+    static boolean isWindows() {
+        return isWindows(System.getProperty("os.name"));
+    }
+
+    static boolean isWindows(String osName) {
+        return osName != null && osName.toLowerCase(Locale.ROOT).contains("win");
+    }
+
+    /**
+     * 纯函数：按 raw/home/appDrive/windows 解析工作空间根，便于单测覆盖各分支。
+     * appDrive 形如 "D:\"（Windows 盘符根），null/空时回退到 cwd 盘。
+     */
+    static Path resolveWorkspaceRoot(String raw, String home, String appDrive, boolean windows) {
+        String value = (raw == null || raw.trim().isEmpty())
+                ? AppProperties.Workspace.DEFAULT_ROOT : raw.trim();
+        boolean rootRelative = value.startsWith("/") || value.startsWith("\\");
+        Path path = Paths.get(value);
+        if (windows && rootRelative && !hasDrive(value) && !isUnc(value)) {
+            // Windows 根相对（含默认 /home/one-build 与自定义 /data/ws）按应用盘解析
+            String drive = (appDrive == null || appDrive.isEmpty()) ? cwdDriveRoot() : appDrive;
+            if (drive != null) {
+                return Paths.get(drive).resolve(value.substring(1)).toAbsolutePath().normalize();
+            }
         }
-        raw = raw.trim();
-        Path root = Paths.get(raw);
-        // Windows 下 "/home/..." 是 root-relative（非 absolute），按设计意图视为绝对路径
-        if (root.isAbsolute() || raw.startsWith("/") || raw.startsWith("\\")) {
-            return root.toAbsolutePath().normalize();
+        if (path.isAbsolute() || rootRelative) {
+            return path.toAbsolutePath().normalize();
         }
-        return home().resolve(root).toAbsolutePath().normalize();
+        return Paths.get(home == null ? "" : home).toAbsolutePath().normalize()
+                .resolve(path).toAbsolutePath().normalize();
+    }
+
+    /** 推断应用/jar 所在盘符根（如 "D:\"）；依次 code source → classpath 首项 → home → cwd；失败返回 null。 */
+    static String appDriveRoot(String homeFallback) {
+        if (!isWindows()) {
+            return null;
+        }
+        String root = driveRoot(pathFromCodeSource());
+        if (root != null) {
+            return root;
+        }
+        String cp = System.getProperty("java.class.path");
+        if (cp != null && !cp.isBlank()) {
+            String first = cp.split(java.util.regex.Pattern.quote(File.pathSeparator), -1)[0];
+            root = driveRoot(pathOf(first));
+            if (root != null) {
+                return root;
+            }
+        }
+        if (homeFallback != null && !homeFallback.isBlank()) {
+            root = driveRoot(pathOf(homeFallback));
+            if (root != null) {
+                return root;
+            }
+        }
+        return cwdDriveRoot();
+    }
+
+    /** 兜底：当前工作目录所在盘。 */
+    private static String cwdDriveRoot() {
+        return driveRoot(pathOf(""));
+    }
+
+    /** 从任意路径取 Windows 盘符根（"D:\"）；非盘符根/失败返回 null。 */
+    static String driveRoot(Path path) {
+        if (path == null || !isWindows()) {
+            return null;
+        }
+        try {
+            Path root = path.toAbsolutePath().getRoot();
+            if (root == null) {
+                return null;
+            }
+            String s = root.toString();
+            return hasDrive(s) ? (s.endsWith("\\") ? s : s + "\\") : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** 本类 code source 路径（处理 jar:/嵌套 jar URI），失败返回 null。 */
+    static Path pathFromCodeSource() {
+        try {
+            CodeSource cs = GitService.class.getProtectionDomain().getCodeSource();
+            return cs == null || cs.getLocation() == null ? null : pathFromUri(cs.getLocation().toURI());
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** URI → 本地 Path；jar: URI 取内层 file 部分。 */
+    static Path pathFromUri(URI uri) {
+        if (uri == null) {
+            return null;
+        }
+        try {
+            if ("jar".equalsIgnoreCase(uri.getScheme())) {
+                String ssp = uri.getSchemeSpecificPart();
+                int bang = ssp.indexOf("!/");
+                if (bang >= 0) {
+                    ssp = ssp.substring(0, bang);
+                }
+                return Paths.get(new URI(ssp));
+            }
+            return Paths.get(uri);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static Path pathOf(String value) {
+        try {
+            return Paths.get(value == null ? "" : value);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static boolean hasDrive(String s) {
+        return s != null && s.length() >= 2 && Character.isLetter(s.charAt(0)) && s.charAt(1) == ':';
+    }
+
+    private static boolean isUnc(String s) {
+        return s.startsWith("\\\\") || s.startsWith("//");
     }
 
     /** 目录名固定 {projectId}_{cleanName20}。 */

@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
+import java.nio.file.Paths;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -50,7 +51,11 @@ class WorkspaceNamingTest {
     @Test
     void workspaceRootDefaultBlankAndRelative() {
         GitService def = service("");
-        assertEquals(Path.of("/home/one-build").toAbsolutePath().normalize(), def.workspaceRoot());
+        Path expectedDefault = GitService.isWindows()
+                ? Paths.get(GitService.appDriveRoot(temp.toString())).resolve("home").resolve("one-build")
+                        .normalize()
+                : Path.of("/home/one-build").toAbsolutePath().normalize();
+        assertEquals(expectedDefault, def.workspaceRoot());
         GitService abs = service(temp.resolve("abs-root").toString());
         assertEquals(temp.resolve("abs-root").toAbsolutePath().normalize(), abs.workspaceRoot());
         GitService rel = service("my-workspace");
