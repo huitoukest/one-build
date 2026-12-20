@@ -93,6 +93,11 @@
 .pj-conflict-title { font-size: var(--fs-base); font-weight: 700; color: #B3261E; margin-bottom: 8px; }
 .pj-conflict-meta { display: flex; gap: 20px; flex-wrap: wrap; margin-bottom: 8px; }
 .pj-conflict-meta b { font-weight: 600; }
+.pj-conflict-branch {
+    display: inline-block; padding: 0 6px; border-radius: 4px;
+    background: #F8D7DA; color: #842029; font-weight: 600; word-break: break-all;
+}
+.pj-conflict-detail { margin-bottom: 8px; word-break: break-all; }
 .pj-conflict-steps { margin: 6px 0; padding-left: 20px; line-height: 1.7; }
 .pj-conflict-warn { color: #8A6100; margin: 6px 0; }
 .pj-conflict-box details { margin-top: 8px; cursor: pointer; }

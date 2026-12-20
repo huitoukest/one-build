@@ -352,6 +352,7 @@
         renderTargetBranch();
         renderDetail();
         renderEnvironments();
+        renderTaskNotice(state.lastTask);
         updateButtons();
     }
 
@@ -706,6 +707,7 @@
                     renderTargetBranch();
                     renderLastSuccess();
                     renderBranches();
+                    renderTaskNotice(state.lastTask);
                     updateButtons();
                 } catch (e) {
                     OB.toast('切换环境失败：' + e.message, true);
@@ -886,6 +888,18 @@
         return !!task && (task.status === 'CONFLICT' || task.failedStage === 'MERGE');
     }
 
+    /** 冲突分支：优先结构化字段，兼容仅含 errorMsg 的旧任务。 */
+    function conflictBranchOf(task) {
+        if (!task) {
+            return '';
+        }
+        if (task.conflictBranch) {
+            return task.conflictBranch;
+        }
+        const match = /合并冲突[:：]\s*(?:冲突分支\s*)?([^\s]+)/.exec(task.errorMsg || '');
+        return match ? match[1] : '';
+    }
+
     function sourceBranchesText(task) {
         const sources = task && task.sourceBranches;
         if (Array.isArray(sources)) {
@@ -905,32 +919,44 @@
         }
     }
 
-    /** 冲突/失败内联提示：展示任务、目标分支、来源、处理步骤与 details 命令，不弹窗、不清空选入。 */
+    /** 冲突/失败内联提示：展示任务、目标分支、冲突分支、来源、处理步骤与可复制命令，不弹窗、不清空选入。 */
     function renderTaskNotice(task) {
         if (!task) {
             return;
         }
         const box = el('pjConflictBox');
+        const taskId = (task.id !== null && task.id !== undefined) ? task.id : (task.taskId || '-');
+        const conflictBranch = conflictBranchOf(task);
         const head = '<div class="pj-conflict-meta"><span><b>目标分支：</b>'
             + esc(task.autoBranch || '-') + '</span>'
+            + (conflictBranch
+                ? '<span><b>冲突分支：</b><span class="pj-conflict-branch">' + esc(conflictBranch) + '</span></span>'
+                : '')
             + '<span><b>来源分支：</b>' + esc(sourceBranchesText(task)) + '</span></div>';
         if (isConflict(task)) {
+            const target = task.autoBranch || '<目标分支>';
+            const source = conflictBranch || '<冲突分支>';
             const commands = [
                 'git fetch origin',
-                'git checkout -B <目标分支> origin/<目标分支>',
-                'git merge origin/<来源分支>',
+                'git checkout -B ' + target + ' origin/' + target,
+                'git merge origin/' + source,
                 '# 手动解决冲突后',
                 'git add .',
                 'git commit -m "resolve conflict"',
-                'git push origin <目标分支>'
+                'git push origin ' + target
             ].join('\n');
-            box.innerHTML = '<div class="pj-conflict-title">合并冲突 · 任务 #' + esc(task.id) + '</div>'
+            const detail = task.errorMsg
+                ? '<div class="pj-conflict-detail"><b>冲突信息：</b>' + esc(task.errorMsg) + '</div>'
+                : '';
+            box.innerHTML = '<div class="pj-conflict-title">合并冲突 · 任务 #' + esc(taskId) + '</div>'
                 + head
+                + detail
                 + '<div><b>处理步骤</b></div>'
                 + '<ol class="pj-conflict-steps">'
-                + '<li>安全中止：未推送任何变更，避免覆盖目标分支。</li>'
-                + '<li>按下方命令在本地合并并解决冲突后提交。</li>'
-                + '<li>重新点击「部署 / 触发」重试，已选来源分支保持不变。</li>'
+                + '<li>已中止冲突中的合并：目标分支本地与远端保留冲突分支之前已合入的版本，不含冲突标记。</li>'
+                + '<li>冲突分支：<b>' + esc(conflictBranch || '-') + '</b>；按下方命令拉取目标分支并合并该分支，'
+                + '解决冲突后提交推送。</li>'
+                + '<li>重新点击「部署 / 触发」重试：已合入来源自动跳过，已选来源分支保持不变。</li>'
                 + '</ol>'
                 + '<div class="pj-conflict-warn">禁止 force push；若遇 denyCurrentBranch，'
                 + '请在源仓库切换分支或调整 receive.denyCurrentBranch。</div>'
@@ -940,8 +966,9 @@
         }
         if (['FAILED', 'TIMEOUT', 'CANCELLED', 'INTERRUPTED'].indexOf(task.status) >= 0) {
             box.innerHTML = '<div class="pj-conflict-title">'
-                + esc(terminalLabel(task)) + ' · 任务 #' + esc(task.id) + '</div>'
+                + esc(terminalLabel(task)) + ' · 任务 #' + esc(taskId) + '</div>'
                 + head
+                + (task.errorMsg ? '<div class="pj-conflict-detail">' + esc(task.errorMsg) + '</div>' : '')
                 + '<div>请查看部署日志定位失败步骤；已选来源分支保持不变，可修正后重试。</div>';
             box.style.display = '';
             return;
@@ -1009,6 +1036,7 @@
         renderDetail();
         renderEnvironments();
         renderLastSuccess();
+        renderTaskNotice(state.lastTask);
         updateButtons();
     }
 
@@ -1488,17 +1516,19 @@
 
     function showConflictHelp() {
         const body = '<div class="pj-modal-info">冲突原因：来源分支与目标分支存在并行提交，'
-            + '自动合并中止，未推送任何变更。</div>'
+            + '自动合并中止当前冲突分支的合并；目标分支本地与远端保留此前已合入的版本，'
+            + '停在冲突分支之前。</div>'
             + '<div class="pj-modal-rule">处理步骤</div>'
             + '<ol class="pj-modal-list">'
-            + '<li>安全中止：不推送，避免覆盖。</li>'
-            + '<li>本地解决冲突并提交。</li>'
-            + '<li>重新触发部署重试。</li>'
+            + '<li>安全中止：只中止冲突中的分支合并，成功合入的来源已保留，不含冲突标记。</li>'
+            + '<li>拉取目标分支，合并冲突分支并本地解决冲突后提交推送。</li>'
+            + '<li>重新触发部署/重试合并：已合入来源自动跳过，继续后续来源。</li>'
             + '</ol>'
             + '<button type="button" id="pjConflictCmd" class="btn ob-btn">查看处理命令</button>'
             + '<div class="pj-modal-rule">业务规则</div>'
             + '<ul class="pj-modal-list">'
-            + '<li>冲突安全中止不推送。</li><li>本地解决后重试。</li><li>禁止 force push。</li>'
+            + '<li>冲突分支单独标记，目标分支停在冲突分支之前。</li>'
+            + '<li>本地解决后重试。</li><li>禁止 force push。</li>'
             + '</ul>'
             + '<div class="pj-modal-rule">错误排查</div>'
             + '<div class="pj-modal-warn">denyCurrentBranch：目标分支为源仓库当前检出分支时 push 被拒；'
@@ -1514,7 +1544,7 @@
                 OB.openLogModal('冲突处理命令', [
                     'git fetch origin',
                     'git checkout -B <目标分支> origin/<目标分支>',
-                    'git merge origin/<来源分支>',
+                    'git merge origin/<冲突分支>',
                     '# 手动解决冲突后',
                     'git add .',
                     'git commit -m "resolve conflict"',

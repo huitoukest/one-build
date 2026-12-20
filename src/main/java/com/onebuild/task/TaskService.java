@@ -321,6 +321,7 @@ public class TaskService {
         map.put("stepCurrent", task.getStepCurrent());
         map.put("message", task.getMessage());
         map.put("errorMsg", task.getErrorMsg());
+        map.put("conflictBranch", task.resolvedConflictBranch());
         map.put("detailUrl", task.getDetailUrl());
         map.put("createdAt", task.getCreatedAt());
         map.put("startedAt", task.getStartedAt());

@@ -149,25 +149,80 @@ class GitSmartHttpIntegrationTest {
     }
 
     @Test
-    void conflictDoesNotPushIntermediateResult() throws Exception {
+    void conflictPreservesMergedPrefixLocallyAndRemotely() throws Exception {
         String target = "auto_merge/http_a1_b1";
         MergeOutcome outcome = mergeService.merge(202L, project, List.of("a1", "b1"), target);
         assertEquals(MergeOutcome.Outcome.CONFLICT, outcome.outcome(), outcome.log());
         assertTrue(outcome.conflictFiles().contains("HelloWorld.java"), outcome.log());
+        assertEquals("b1", outcome.conflictBranch(), outcome.log());
+        assertNotNull(outcome.autoCommitSha(), outcome.log());
+        assertFalse(outcome.log().contains("--force"), outcome.log());
+        assertTrue(outcome.log().contains("[PARTIAL] 远端目标分支已更新至冲突分支前版本"), outcome.log());
+
         String refs = gitService.lsRemote(repoUrl, "GIT_HTTP", 1L);
-        String masterSha = null;
-        String targetSha = null;
+        String a1Sha = refSha(refs, "refs/heads/a1");
+        String b1Sha = refSha(refs, "refs/heads/b1");
+        String targetSha = refSha(refs, "refs/heads/" + target);
+        assertNotNull(a1Sha, refs);
+        assertNotNull(b1Sha, refs);
+        assertNotNull(targetSha, "冲突时远端目标分支应保留已合入状态: " + refs);
+        assertEquals(outcome.autoCommitSha(), targetSha, "远端目标分支应停在冲突分支之前");
+
+        Path bare = gitService.barePath(project.getId());
+        assertEquals(outcome.autoCommitSha(),
+                gitOutput(bare, "rev-parse", "refs/one-build/targets/" + target),
+                "本地 bare 缓存应保留同一冲突前已合并状态");
+        assertEquals(0, gitExit(bare, "merge-base", "--is-ancestor", a1Sha, targetSha),
+                "目标分支应包含此前已合入的 a1");
+        assertTrue(gitExit(bare, "merge-base", "--is-ancestor", b1Sha, targetSha) != 0,
+                "目标分支不应包含冲突分支 b1");
+    }
+
+    @Test
+    void conflictWithAutoPushDisabledKeepsPartialLocalOnly() throws Exception {
+        project.setAutoPush(false);
+        String target = "auto_merge/http_a1_b1_off";
+        MergeOutcome outcome = mergeService.merge(204L, project, List.of("a1", "b1"), target);
+        assertEquals(MergeOutcome.Outcome.CONFLICT, outcome.outcome(), outcome.log());
+        assertEquals("b1", outcome.conflictBranch(), outcome.log());
+        assertNotNull(outcome.autoCommitSha(), outcome.log());
+
+        String refs = gitService.lsRemote(repoUrl, "GIT_HTTP", 1L);
+        assertTrue(refSha(refs, "refs/heads/" + target) == null,
+                "autoPush=false 时冲突不应推送远端目标分支: " + refs);
+        Path bare = gitService.barePath(project.getId());
+        assertEquals(outcome.autoCommitSha(),
+                gitOutput(bare, "rev-parse", "refs/one-build/targets/" + target),
+                "autoPush=false 时冲突前状态仍应写入本地 bare 缓存");
+    }
+
+    private String refSha(String refs, String fullRef) {
         for (String line : refs.split("\n")) {
-            if (line.endsWith("\trefs/heads/master")) {
-                masterSha = line.split("\t")[0];
-            }
-            if (line.endsWith("\trefs/heads/" + target)) {
-                targetSha = line.split("\t")[0];
+            String[] parts = line.split("\t");
+            if (parts.length == 2 && fullRef.equals(parts[1].trim())) {
+                return parts[0].trim();
             }
         }
-        assertNotNull(masterSha);
-        assertTrue(targetSha == null || targetSha.equals(masterSha),
-                "冲突不得推送合并后的中间结果: " + refs);
+        return null;
+    }
+
+    private String gitOutput(Path dir, String... args) {
+        GitResult result = runGit(dir, args);
+        if (!result.ok()) {
+            throw new IllegalStateException("git " + String.join(" ", args) + " -> " + result.output());
+        }
+        return result.output().strip();
+    }
+
+    private int gitExit(Path dir, String... args) {
+        return runGit(dir, args).exitCode();
+    }
+
+    private GitResult runGit(Path dir, String... args) {
+        String[] command = new String[args.length + 1];
+        command[0] = "git";
+        System.arraycopy(args, 0, command, 1, args.length);
+        return new GitCommandRunner(props).run(dir, "check:" + dir, command);
     }
 
     @Test

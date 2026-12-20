@@ -10,6 +10,8 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 import java.time.LocalDateTime;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 @Entity
 @Table(name = "merge_task")
@@ -48,10 +50,26 @@ public class MergeTask {
     private Boolean forceCancelled;
     private Long undoOfTaskId;
     private String errorMsg;
+    private String conflictBranch;
     private Long createdBy;
     private String createdByName;
     private LocalDateTime createdAt;
     private LocalDateTime startedAt;
     private LocalDateTime mergeFinishedAt;
     private LocalDateTime finishedAt;
+
+    private static final Pattern CONFLICT_BRANCH_PATTERN =
+            Pattern.compile("合并冲突[:：]\\s*(?:冲突分支\\s*)?([^\\s]+)");
+
+    /** 冲突分支：优先取结构化字段，兼容旧任务从 error_msg 解析。 */
+    public String resolvedConflictBranch() {
+        if (conflictBranch != null && !conflictBranch.isBlank()) {
+            return conflictBranch;
+        }
+        if (!"CONFLICT".equals(status) || errorMsg == null || errorMsg.isBlank()) {
+            return conflictBranch;
+        }
+        Matcher matcher = CONFLICT_BRANCH_PATTERN.matcher(errorMsg);
+        return matcher.find() ? matcher.group(1) : conflictBranch;
+    }
 }

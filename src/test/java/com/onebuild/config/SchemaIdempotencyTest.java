@@ -63,6 +63,7 @@ class SchemaIdempotencyTest {
         assertTrue(columnExists(jdbc, "TASK_STEP", "STEP_CATEGORY"));
         assertTrue(columnExists(jdbc, "TASK_STEP", "BUILTIN_KEY"));
         assertTrue(columnExists(jdbc, "TASK_STEP", "CONFIG_STEP_INDEX"));
+        assertTrue(columnExists(jdbc, "MERGE_TASK", "CONFLICT_BRANCH"));
         assertEquals(1, indexCount(jdbc, "UK_TRIGGER_STEP_BUILTIN"));
         assertEquals(1, jdbc.queryForObject(
                 "select count(*) from information_schema.indexes where index_name = 'UK_TRIGGER_STEP_BATCH'",
@@ -100,6 +101,7 @@ class SchemaIdempotencyTest {
         assertTrue(columnExists(jdbc, "TASK_STEP", "STEP_CATEGORY"));
         assertTrue(columnExists(jdbc, "TASK_STEP", "BUILTIN_KEY"));
         assertTrue(columnExists(jdbc, "TASK_STEP", "CONFIG_STEP_INDEX"));
+        assertTrue(columnExists(jdbc, "MERGE_TASK", "CONFLICT_BRANCH"));
         assertEquals(1, indexCount(jdbc, "UK_ENVIRONMENT_NAME_BATCH"));
         assertEquals(1, indexCount(jdbc, "UK_TRIGGER_STEP_BUILTIN"));
         assertEquals(1, indexCount(jdbc, "UK_TRIGGER_CONFIG_BATCH"));

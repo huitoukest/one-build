@@ -47,6 +47,18 @@
         return value;
     }
 
+    /** 冲突分支：优先结构化字段，兼容仅含 errorMsg 的旧任务。 */
+    function conflictBranchOf(task) {
+        if (!task) {
+            return '';
+        }
+        if (task.conflictBranch) {
+            return task.conflictBranch;
+        }
+        const match = /合并冲突[:：]\s*(?:冲突分支\s*)?([^\s]+)/.exec(task.errorMsg || '');
+        return match ? match[1] : '';
+    }
+
     function duration(task) {
         if (!task || !task.startedAt) {
             return '-';
@@ -159,11 +171,16 @@
         } else {
             body.innerHTML = items.map(function (task) {
                 const projectName = state.projects[task.projectId] || ('#' + task.projectId);
+                const conflictBranch = conflictBranchOf(task);
                 return '<tr data-id="' + esc(task.id) + '">'
                     + '<td class="tk-id">#' + esc(task.id) + '</td>'
                     + '<td>' + esc(projectName) + '</td>'
                     + '<td>' + esc(task.environmentName || '—') + '</td>'
-                    + '<td>' + OB.badge(resultGroup(task.status)) + '</td>'
+                    + '<td>' + OB.badge(resultGroup(task.status))
+                    + (conflictBranch
+                        ? '<div class="tk-conflict-branch">冲突分支：' + esc(conflictBranch) + '</div>'
+                        : '')
+                    + '</td>'
                     + '<td>' + esc(duration(task)) + '</td>'
                     + '<td>' + esc(OB.fmtTime(task.createdAt)) + '</td>'
                     + '<td class="tk-row-actions"><button type="button" data-open="'
@@ -231,17 +248,26 @@
     function renderDetail(task, steps) {
         el('tkDetailTitle').textContent = '任务运行详情 #' + task.id;
         el('tkDetailBadge').innerHTML = OB.badge(resultGroup(task.status));
+        const conflictBranch = conflictBranchOf(task);
         const rows = [
             ['项目', state.projects[task.projectId] || ('#' + task.projectId)],
             ['类型', task.taskType || '-'],
             ['环境', task.environmentName || '—'],
             ['目标分支', task.autoBranch || '-'],
-            ['来源分支', task.sourceBranches || '-'],
+            ['来源分支', task.sourceBranches || '-']
+        ];
+        if (task.status === 'CONFLICT' || conflictBranch) {
+            rows.push(['冲突分支', conflictBranch || '-']);
+        }
+        if (task.errorMsg) {
+            rows.push(['错误信息', task.errorMsg]);
+        }
+        rows.push(
             ['操作人', task.createdByName || '系统'],
             ['开始', OB.fmtTime(task.startedAt)],
             ['结束', OB.fmtTime(task.finishedAt)],
             ['耗时', duration(task)]
-        ];
+        );
         el('tkSummary').innerHTML = rows.map(function (row) {
             return '<div class="tk-kv-item"><span class="tk-k">' + esc(row[0]) + '</span>'
                 + '<span class="tk-v">' + esc(String(row[1])) + '</span></div>';
@@ -267,7 +293,13 @@
         const total = (task.stepTotal === null || task.stepTotal === undefined) ? steps.length : task.stepTotal;
         const failed = (task.failedStepIndex === null || task.failedStepIndex === undefined)
             ? '-' : task.failedStepIndex;
-        el('tkSteps').innerHTML = '<div class="hint tk-progress-line">进度 ' + done + '/' + total
+        const conflictBanner = task.status === 'CONFLICT'
+            ? '<div class="tk-conflict-banner">合并冲突：冲突分支 <b>' + esc(conflictBranch || '-') + '</b>'
+                + '；目标分支 <span class="mono">' + esc(task.autoBranch || '-') + '</span> '
+                + '已在本地与远端保留冲突分支之前已合入的版本，停在合并该分支之前</div>'
+            : '';
+        el('tkSteps').innerHTML = conflictBanner
+            + '<div class="hint tk-progress-line">进度 ' + done + '/' + total
             + '（含预处理与内置自动步骤） · 失败步骤序号 ' + failed
             + ' · 失败阶段 ' + esc(task.failedStage || '-') + '</div>'
             + cards.map(function (card) {

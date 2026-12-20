@@ -39,7 +39,6 @@ import java.util.stream.Stream;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -204,6 +203,10 @@ class UnifiedStepPipelineIntegrationTest {
         assertEquals(1, ((Number) task.get("failedStepIndex")).intValue()); // AUTO1=0, AUTO2=1
         assertEquals("合并冲突", task.get("message"));
         assertTrue(String.valueOf(task.get("errorMsg")).contains("合并冲突"));
+        assertEquals("b1", task.get("conflictBranch"), "应标记冲突来源分支 b1");
+        assertTrue(String.valueOf(task.get("errorMsg")).contains("冲突分支 b1"),
+                "冲突信息应包含冲突分支: " + task.get("errorMsg"));
+        assertNotNull(task.get("autoCommitSha"), "应记录冲突前已合入状态的提交");
 
         // AUTO1(0) / AUTO2(1) / CUSTOM(2) / POST(3)：冲突后下游全部 SKIPPED
         List<TaskStep> steps = taskStepRepository.findByTaskIdOrderByStepIndexAsc(taskId);
@@ -214,14 +217,19 @@ class UnifiedStepPipelineIntegrationTest {
         assertEquals("SKIPPED", steps.get(2).getStatus());
         assertEquals("SKIPPED", steps.get(3).getStatus());
 
-        // 远端/缓存无变化：无冲突提交落盘、不准备工作空间、源仓库不生成目标分支
-        assertNull(task.get("autoCommitSha"));
+        // 冲突保留：目标分支本地（FILE_PATH 源仓库）为已合入 a1、停在 b1 之前的状态，不准备工作空间
         String autoBranch = (String) task.get("autoBranch");
         assertNotNull(autoBranch);
-        assertNotEquals(0, gitExit("show-ref", "--verify", "--quiet", "refs/heads/" + autoBranch),
-                "冲突不应在源仓库落目标分支");
+        assertEquals(0, gitExit("show-ref", "--verify", "--quiet", "refs/heads/" + autoBranch),
+                "冲突应保留已合入来源的目标分支");
+        assertEquals(0, gitExit("merge-base", "--is-ancestor", "refs/heads/a1",
+                "refs/heads/" + autoBranch), "目标分支应包含已合入的 a1");
+        assertNotEquals(0, gitExit("merge-base", "--is-ancestor", "refs/heads/b1",
+                "refs/heads/" + autoBranch), "目标分支不应包含冲突分支 b1");
+        assertEquals(task.get("autoCommitSha"), gitOutput("rev-parse", "refs/heads/" + autoBranch));
         List<Map<String, Object>> logs = logs(taskId);
-        assertTrue(logs.stream().noneMatch(l -> contains(l, "本地目标已更新")), "冲突不得写本地目标缓存");
+        assertTrue(logs.stream().anyMatch(l -> contains(l, "[PARTIAL] 目标分支已保留冲突分支 b1")),
+                "冲突日志应说明目标分支停在冲突分支之前");
         // AUTO2 摘要只含冲突信息，不含工作空间准备（AUTO1 也会记“工作空间就绪”，需按步骤区分）
         String auto2Excerpt = steps.get(1).getLastBodyExcerpt();
         assertNotNull(auto2Excerpt);
@@ -247,6 +255,7 @@ class UnifiedStepPipelineIntegrationTest {
         assertEquals("CONFLICT", task.get("status"));
         assertEquals("MERGE", task.get("failedStage"));
         assertEquals(1, ((Number) task.get("failedStepIndex")).intValue()); // AUTO1=0, AUTO2=1
+        assertEquals("b1", task.get("conflictBranch"));
 
         List<TaskStep> steps = taskStepRepository.findByTaskIdOrderByStepIndexAsc(taskId);
         assertEquals(2, steps.size()); // AUTO1 + AUTO2
@@ -382,5 +391,16 @@ class UnifiedStepPipelineIntegrationTest {
         cmd[0] = "git";
         System.arraycopy(args, 0, cmd, 1, args.length);
         return runner.run(repo, "it:" + repo, cmd).exitCode();
+    }
+
+    private String gitOutput(String... args) {
+        String[] cmd = new String[args.length + 1];
+        cmd[0] = "git";
+        System.arraycopy(args, 0, cmd, 1, args.length);
+        GitResult result = runner.run(repo, "it:" + repo, cmd);
+        if (!result.ok()) {
+            throw new IllegalStateException("git failed: " + result.output());
+        }
+        return result.output().strip();
     }
 }

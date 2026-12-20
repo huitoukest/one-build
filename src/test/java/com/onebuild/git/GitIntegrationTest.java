@@ -73,6 +73,17 @@ class GitIntegrationTest {
         MergeOutcome outcome = mergeService.merge(12L, project, List.of("a1", "b1"), "auto_merge/a1_b1_it02");
         assertEquals(MergeOutcome.Outcome.CONFLICT, outcome.outcome(), outcome.log());
         assertTrue(outcome.conflictFiles().contains("HelloWorld.java"), outcome.log());
+        assertEquals("b1", outcome.conflictBranch(), outcome.log());
+        assertTrue(outcome.autoCommitSha() != null && !outcome.autoCommitSha().isBlank(),
+                "冲突前已合入 a1 的提交应被保留: " + outcome.log());
+        assertEquals(0, git("rev-parse", "--verify", "refs/heads/auto_merge/a1_b1_it02").exitCode(),
+                "冲突应保留已合并前缀的目标分支");
+        assertEquals(0, gitExit("merge-base", "--is-ancestor", "refs/heads/a1",
+                "refs/heads/auto_merge/a1_b1_it02"),
+                "目标分支应包含已合入的 a1");
+        assertTrue(gitExit("merge-base", "--is-ancestor", "refs/heads/b1",
+                "refs/heads/auto_merge/a1_b1_it02") != 0,
+                "目标分支不应包含冲突分支 b1");
     }
 
     @Test
@@ -113,5 +124,12 @@ class GitIntegrationTest {
             throw new IllegalStateException("git " + String.join(" ", args) + " -> " + result.output());
         }
         return result;
+    }
+
+    private int gitExit(String... args) {
+        String[] command = new String[args.length + 1];
+        command[0] = "git";
+        System.arraycopy(args, 0, command, 1, args.length);
+        return runner.run(repo, "integration:" + repo, command).exitCode();
     }
 }

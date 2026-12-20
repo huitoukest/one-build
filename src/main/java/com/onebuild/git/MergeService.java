@@ -130,7 +130,9 @@ public class MergeService {
                 if (!mergeBase.ok()) {
                     List<String> files = conflictFiles(temp, key, taskId, cancelCheck, deadlineMillis, env);
                     runner.run(temp, key, taskId, cancelCheck, deadlineMillis, env, "git", "merge", "--abort");
-                    return conflict(logBuf, project.getBaseBranch(), files, target, baseSha);
+                    return conflictPreserve(logBuf, project, temp, key, taskId, cancelCheck, deadlineMillis,
+                            env, auth, target, remote, baseSha, project.getBaseBranch(), files,
+                            remoteTargetSha);
                 }
             }
             for (String source : sorted) {
@@ -153,7 +155,8 @@ public class MergeService {
                 if (!merge.ok()) {
                     List<String> files = conflictFiles(temp, key, taskId, cancelCheck, deadlineMillis, env);
                     runner.run(temp, key, taskId, cancelCheck, deadlineMillis, env, "git", "merge", "--abort");
-                    return conflict(logBuf, source, files, target, baseSha);
+                    return conflictPreserve(logBuf, project, temp, key, taskId, cancelCheck, deadlineMillis,
+                            env, auth, target, remote, baseSha, source, files, remoteTargetSha);
                 }
             }
             if (GitCommandRunner.shouldAbort(cancelCheck, deadlineMillis)) {
@@ -205,16 +208,8 @@ public class MergeService {
             return new GitResult(0, "目标分支与远端一致，" + PUSH_SKIPPED_MARK + ": " + target);
         }
         try (GitAuthSession auth = open(project)) {
-            List<String> push = new ArrayList<>(List.of("git", "--git-dir", bare.toString(), "push"));
-            String option = props.getGit().getPushOption();
-            if (option != null && !option.isBlank()) {
-                push.add("-o");
-                push.add(option);
-            }
-            push.add("origin");
-            push.add(cacheRef + ":refs/heads/" + target);
-            GitResult result = runner.run(null, key, taskId, cancelCheck, deadlineMillis, auth.env(),
-                    push.toArray(String[]::new));
+            GitResult result = pushBareTarget(bare, key, taskId, cancelCheck, deadlineMillis,
+                    auth.env(), target, cacheRef);
             if (result.ok()) {
                 deleteBareRef(bare, key, taskId, cancelCheck, deadlineMillis, cacheRef);
                 deleteBareRef(bare, key, taskId, cancelCheck, deadlineMillis, remoteTargetRef);
@@ -223,6 +218,22 @@ public class MergeService {
         } catch (GitAuthException e) {
             return new GitResult(1, e.getMessage());
         }
+    }
+
+    /** 从 bare 将本地目标引用普通 push 到远端目标分支（禁 force，push-option 非空时追加 -o）。 */
+    private GitResult pushBareTarget(Path bare, String key, Long taskId,
+                                     BooleanSupplier cancelCheck, long deadlineMillis,
+                                     Map<String, String> env, String target, String cacheRef) {
+        List<String> push = new ArrayList<>(List.of("git", "--git-dir", bare.toString(), "push"));
+        String option = props.getGit().getPushOption();
+        if (option != null && !option.isBlank()) {
+            push.add("-o");
+            push.add(option);
+        }
+        push.add("origin");
+        push.add(cacheRef + ":refs/heads/" + target);
+        return runner.run(null, key, taskId, cancelCheck, deadlineMillis, env,
+                push.toArray(String[]::new));
     }
 
     /** 标记为跳过推送的 AUTO3 成功结果（日志与摘要据此区分普通推送）。 */
@@ -389,17 +400,77 @@ public class MergeService {
         return GitErrorMapper.describe(result, project.getRepoType(), auth.secrets(), context);
     }
 
+    /**
+     * 冲突保留：冲突合并已 {@code --abort}，temp 的 HEAD 停在冲突分支之前（已合入基准与前序来源）。
+     * 将该状态落盘到目标分支（远程项目写 bare 缓存并在 autoPush 开启时普通 push 到远端；
+     * FILE_PATH 写回源仓库），并标记冲突分支。
+     */
+    private MergeOutcome conflictPreserve(StringBuilder logBuf, Project project, Path temp, String key,
+                                          Long taskId, BooleanSupplier cancelCheck, long deadlineMillis,
+                                          Map<String, String> env, GitAuthSession auth, String target,
+                                          boolean remote, String baseSha, String conflictBranch,
+                                          List<String> files, String remoteTargetSha) {
+        String partialSha = revParse(temp, key, taskId, cancelCheck, deadlineMillis, env, "HEAD");
+        if (!partialSha.isBlank()) {
+            GitResult land = remote
+                    ? landRemote(project, temp, key, taskId, cancelCheck, deadlineMillis, env, target,
+                            remoteTargetSha)
+                    : landFilePath(project, temp, key, taskId, cancelCheck, deadlineMillis, env, target,
+                            partialSha);
+            append(logBuf, land, auth.secrets());
+            if (land.ok()) {
+                logBuf.append("[PARTIAL] 目标分支已保留冲突分支 ").append(conflictBranch)
+                        .append(" 之前的版本: ").append(target).append(" @ ").append(partialSha).append('\n');
+                if (remote && !Boolean.FALSE.equals(project.getAutoPush())) {
+                    pushConflictPartial(project, key, taskId, cancelCheck, deadlineMillis, env, auth,
+                            target, partialSha, remoteTargetSha, logBuf);
+                } else if (remote) {
+                    deleteBareRef(gitService.barePath(project.getId()), key, taskId, cancelCheck,
+                            deadlineMillis, REMOTE_TARGET_PREFIX + target);
+                }
+            } else {
+                logBuf.append("[WARN] 冲突前已合并状态落盘失败，保留冲突结果: ")
+                        .append(conflictBranch).append('\n');
+            }
+        }
+        logBuf.append("[CONFLICT] ").append(conflictBranch).append('\n');
+        return new MergeOutcome(MergeOutcome.Outcome.CONFLICT, target, files, conflictBranch, baseSha,
+                partialSha, logBuf.toString());
+    }
+
+    /** 冲突时远端同步：本地 bare 缓存保留，普通 push 冲突前已合并状态到远端目标并清理比对引用。 */
+    private void pushConflictPartial(Project project, String key, Long taskId,
+                                     BooleanSupplier cancelCheck, long deadlineMillis,
+                                     Map<String, String> env, GitAuthSession auth, String target,
+                                     String partialSha, String remoteTargetSha, StringBuilder logBuf) {
+        Path bare = gitService.barePath(project.getId());
+        String cacheRef = TARGET_CACHE_PREFIX + target;
+        String remoteTargetRef = REMOTE_TARGET_PREFIX + target;
+        try {
+            if (!partialSha.isBlank() && partialSha.equals(remoteTargetSha)) {
+                logBuf.append("[PARTIAL] 远端目标分支已处于冲突分支前版本，跳过推送: ")
+                        .append(target).append('\n');
+                return;
+            }
+            logBuf.append("推送冲突前已合并状态到远端: ").append(target).append('\n');
+            GitResult push = pushBareTarget(bare, key, taskId, cancelCheck, deadlineMillis, env, target,
+                    cacheRef);
+            append(logBuf, push, auth.secrets());
+            if (push.ok()) {
+                logBuf.append("[PARTIAL] 远端目标分支已更新至冲突分支前版本: ")
+                        .append(target).append(" @ ").append(partialSha).append('\n');
+            } else {
+                logBuf.append("[WARN] 冲突前已合并状态推送远端失败（本地 bare 缓存已保留）\n");
+            }
+        } finally {
+            deleteBareRef(bare, key, taskId, cancelCheck, deadlineMillis, remoteTargetRef);
+        }
+    }
+
     private MergeOutcome failed(StringBuilder logBuf, String message, List<String> secrets) {
         String safe = GitErrorMapper.scrub(message, secrets);
         logBuf.append("[FAILED] ").append(safe).append('\n');
         return new MergeOutcome(MergeOutcome.Outcome.FAILED, null, List.of(), null, null, null,
                 logBuf.toString() + "\n" + safe);
-    }
-
-    private MergeOutcome conflict(StringBuilder logBuf, String branch, List<String> files,
-                                  String target, String baseSha) {
-        logBuf.append("[CONFLICT] ").append(branch).append('\n');
-        return new MergeOutcome(MergeOutcome.Outcome.CONFLICT, target, files, branch, baseSha, null,
-                logBuf.toString());
     }
 }

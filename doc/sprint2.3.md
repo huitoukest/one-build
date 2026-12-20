@@ -137,9 +137,10 @@ AC-1..AC-26 逐项映射见 §6 与 `doc/需求文档.md` §10.11；本节为实
 | 简单用户管理 | 新增 `/api/users`（GET 列表、POST 创建普通用户、PUT `/{id}` 启用/禁用、PUT `/{id}/password` 重置密码，仅 ADMIN）；`UserService` 校验用户名唯一与密码 ≥8 位；密码编码改为 `Md5SaltPasswordEncoder`（`md5$salt$hash` 随机盐，不存储/不回显明文；兼容校验既有 bcrypt 行）；个人设置页新增管理员用户管理面板（添加/重置密码弹窗/启用禁用，列表不含密码）。 |
 | 普通用户最小权限 | 后端 `SecurityConfig` 对用户管理、凭证/环境/步骤配置、纯合并任务、项目配置写接口/回收站/目录树强制 ADMIN；普通用户保留项目读取、选入/切换当前环境、部署/触发、任务/日志查看与取消自己任务；前端隐藏步骤/环境/凭证导航及项目配置按钮，配置页访问重定向项目页；任务取消按钮按发起人/管理员显示。 |
 | 加载体验 + A 方案 | 全局统一加载态（`OB.loading` / `OB.tableLoading` + 顶部细进度条，覆盖项目/任务/步骤/环境/凭证/设置及弹窗）；项目页 `selectProject` 先渲染 `deployment-context` 得到的来源分支选入/目标分支/上下文，再异步加载分支列表（分支区统一加载态）与环境/操作人；B 方案（后端分支缓存/手动刷新）明确顺延下一迭代。 |
+| 合并冲突优化 | 冲突时仅 `--abort` 冲突分支的合并，保留此前按序已合入前缀：远程写本地 bare 缓存，`autoPush` 开启时普通 push 到远端目标（无 force、保留 `push-option`），`autoPush=false` 仅本地缓存；`FILE_PATH` 写回源仓库目标分支（HEAD detach 保护）；任务记录 `conflict_branch`（旧任务可由 `error_msg` 兼容解析）与冲突前 `auto_commit_sha`，`error_msg` 变为 `合并冲突: 冲突分支 <branch> 文件: ...`；项目冲突区（刷新后由 `deployment-context.lastTask` 恢复）、任务列表/任务详情展示冲突分支与基于实际分支的处理命令；同目标重试复用已合入前缀；`/api/tasks` 任务视图与项目部署上下文返回 `conflictBranch`。 |
 
 ### 9.2 验证记录
 
-- 目标测试：`SshKeyNormalizerTest`、`GitAuthProviderTest`、`CredentialServiceTest`、`Md5SaltPasswordEncoderTest`、`UserManagementIntegrationTest`、`AuthPasswordIntegrationTest`、`AutoPushIntegrationTest`、`FrontendContractTest` 通过（含新增用例）。
-- 全量验证：`mvn test` 实跑 **225 tests / 0 failures / 0 errors / 0 skipped**（2026-12-20，含后续 SSH 常见格式转换/帮助按钮、加载体验与 A 方案用例）。
+- 目标测试：`SshKeyNormalizerTest`、`GitAuthProviderTest`、`CredentialServiceTest`、`Md5SaltPasswordEncoderTest`、`UserManagementIntegrationTest`、`AuthPasswordIntegrationTest`、`AutoPushIntegrationTest`、`GitIntegrationTest`、`GitSmartHttpIntegrationTest`、`UnifiedStepPipelineIntegrationTest`、`ClosedLoopIntegrationTest`、`LegacySchemaBootTest`、`SchemaIdempotencyTest`、`FrontendContractTest` 通过（含合并冲突保留前缀/冲突分支展示/autoPush=false 冲突仅本地缓存/同目标重试跳过已合入等新增用例）。
+- 全量验证：`mvn test` 实跑 **227 tests / 0 failures / 0 errors / 0 skipped**（2026-12-20，含后续 SSH 常见格式转换/帮助按钮、加载体验与 A 方案、合并冲突优化用例）。
 - 文档同步：`README.md`、`doc/需求文档.md` v1.8、本文件与 `doc/sprint3.md` 注记。

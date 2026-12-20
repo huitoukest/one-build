@@ -318,11 +318,22 @@ class ClosedLoopIntegrationTest {
         MergeOutcome failed = mergeService.merge(21L, project, List.of("a1", "conflict"),
                 "auto_merge/a1_conflict_r1", () -> false, Long.MAX_VALUE);
         assertEquals(MergeOutcome.Outcome.CONFLICT, failed.outcome(), failed.log());
+        assertEquals("conflict", failed.conflictBranch(), failed.log());
+        assertEquals(0, gitIn(repo, "merge-base", "--is-ancestor", "refs/heads/a1",
+                "refs/heads/auto_merge/a1_conflict_r1").exitCode(), "冲突应保留已合入的 a1");
+        assertTrue(gitIn(repo, "merge-base", "--is-ancestor", "refs/heads/conflict",
+                "refs/heads/auto_merge/a1_conflict_r1").exitCode() != 0, "目标分支不应合入冲突分支");
 
         MergeOutcome retried = mergeService.merge(22L, project, List.of("a1", "a2"),
                 "auto_merge/a1_a2_r1", () -> false, Long.MAX_VALUE);
         assertEquals(MergeOutcome.Outcome.SUCCESS, retried.outcome(), retried.log());
         assertEquals("auto_merge/a1_a2_r1", retried.autoBranch(), retried.log());
+
+        // 同目标分支重试：复用冲突前已合入的 a1 前缀并跳过
+        MergeOutcome resumed = mergeService.merge(24L, project, List.of("a1"),
+                "auto_merge/a1_conflict_r1", () -> false, Long.MAX_VALUE);
+        assertEquals(MergeOutcome.Outcome.SUCCESS, resumed.outcome(), resumed.log());
+        assertTrue(resumed.log().contains("已合入，跳过 a1"), "同目标重试应跳过已合入来源: " + resumed.log());
     }
 
     /**

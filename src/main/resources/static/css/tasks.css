@@ -25,6 +25,7 @@
 .tk-table th { font-size: var(--fs-sm); }
 .tk-table td { font-size: var(--fs-base); vertical-align: middle; }
 .tk-table .tk-id { font-family: Consolas, "Courier New", monospace; }
+.tk-conflict-branch { margin-top: 4px; font-size: var(--fs-sm); color: #B3261E; word-break: break-all; }
 .tk-row-actions { white-space: nowrap; }
 .tk-row-actions button { font-size: var(--fs-sm); padding: 4px 10px; }
 .tk-pager { margin-top: 12px; justify-content: flex-end; }
@@ -64,6 +65,11 @@
 .tk-cat-badge.cat-post { background: #FFF3CD; color: #8A6100; }
 .tk-builtin-tag { background: #DEE2E6; color: #495057; }
 .tk-progress-line { margin-bottom: 4px; }
+.tk-conflict-banner {
+    margin-bottom: 10px; padding: 10px 12px; border: 1px solid #F0C2C0; border-radius: 6px;
+    background: #FFF5F4; color: #842029; font-size: var(--fs-sm); word-break: break-all;
+}
+.tk-conflict-banner .mono { font-family: Consolas, "Courier New", monospace; }
 .tk-log-btn { flex: none; font-size: var(--fs-sm); padding: 5px 12px; }
 
 .tk-live { margin-top: 16px; }

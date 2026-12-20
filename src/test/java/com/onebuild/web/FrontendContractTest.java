@@ -366,6 +366,28 @@ class FrontendContractTest {
                 ".cr-help-btn", "credentials.css 帮助按钮样式");
     }
 
+    /** 合并冲突显示冲突分支 + 保留冲突分支之前已合入状态的前端契约。 */
+    @Test
+    void conflictBranchDisplayFrontendContract() throws IOException {
+        String projects = js("projects.js");
+        contains(projects, "conflictBranchOf", "projects.js 冲突分支解析");
+        contains(projects, "pj-conflict-branch", "projects.js 冲突分支高亮");
+        contains(projects, "冲突分支：", "projects.js 冲突分支展示");
+        contains(projects, "'git merge origin/' + source", "projects.js 处理命令使用实际冲突分支");
+        contains(projects, "renderTaskNotice(state.lastTask)", "projects.js 刷新后恢复冲突提示");
+
+        String tasks = js("tasks.js");
+        contains(tasks, "conflictBranchOf", "tasks.js 冲突分支解析");
+        contains(tasks, "['冲突分支'", "tasks.js 任务详情冲突分支行");
+        contains(tasks, "tk-conflict-banner", "tasks.js 冲突提示条");
+        contains(tasks, "tk-conflict-branch", "tasks.js 任务列表冲突分支");
+
+        contains(read(Path.of(STATIC_DIR, "css", "projects.css").toString()),
+                ".pj-conflict-branch", "projects.css 冲突分支样式");
+        contains(read(Path.of(STATIC_DIR, "css", "tasks.css").toString()),
+                ".tk-conflict-banner", "tasks.css 冲突提示条样式");
+    }
+
     /** R1 已验功能的关键逻辑字符串保留（admin.js 守卫迁移后指向 environments.js / steps.js）。 */
     @Test
     void r1LogicStringsRetained() throws IOException {

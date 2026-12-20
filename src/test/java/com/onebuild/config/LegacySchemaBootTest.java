@@ -98,6 +98,7 @@ class LegacySchemaBootTest {
         assertTrue(columnExists("TASK_STEP", "STEP_CATEGORY"));
         assertTrue(columnExists("TASK_STEP", "BUILTIN_KEY"));
         assertTrue(columnExists("TASK_STEP", "CONFIG_STEP_INDEX"));
+        assertTrue(columnExists("MERGE_TASK", "CONFLICT_BRANCH"));
         assertEquals(1, jdbc.queryForObject(
                 "select count(*) from information_schema.indexes where index_name = 'UK_TRIGGER_STEP_BUILTIN'",
                 Integer.class));

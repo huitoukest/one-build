@@ -152,13 +152,28 @@ public class AutoStepExecutor {
                     outcome.success() ? "INFO" : "ERROR", outcome.log());
             if (!outcome.success()) {
                 String stage = TaskEnums.TaskStage.MERGE.name();
-                String message = outcome.outcome() == MergeOutcome.Outcome.CONFLICT
-                        ? "合并冲突: " + outcome.conflictBranch() + " 文件: " + String.join(", ", outcome.conflictFiles())
-                        : Masking.mask(tail(outcome.log()));
+                boolean conflict = outcome.outcome() == MergeOutcome.Outcome.CONFLICT;
+                String message;
+                if (conflict) {
+                    String files = outcome.conflictFiles() == null || outcome.conflictFiles().isEmpty()
+                            ? "" : " 文件: " + String.join(", ", outcome.conflictFiles());
+                    message = "合并冲突: 冲突分支 " + outcome.conflictBranch() + files;
+                    if (outcome.autoBranch() != null) {
+                        task.setAutoBranch(outcome.autoBranch());
+                    }
+                    task.setConflictBranch(outcome.conflictBranch());
+                    task.setBaseCommitSha(outcome.baseCommitSha());
+                    task.setAutoCommitSha(outcome.autoCommitSha());
+                    saveTask(task);
+                    upsertAutoBranch(task, project, emptySources);
+                } else {
+                    message = Masking.mask(tail(outcome.log()));
+                }
                 return new AutoStepOutcome(
-                        outcome.outcome() == MergeOutcome.Outcome.CONFLICT
-                                ? TaskEnums.TaskStatus.CONFLICT.name() : TaskEnums.StepStatus.FAILED.name(),
-                        stage, message, outcome.log(), null, target, outcome.baseCommitSha(), null);
+                        conflict ? TaskEnums.TaskStatus.CONFLICT.name()
+                                : TaskEnums.StepStatus.FAILED.name(),
+                        stage, message, outcome.log(), null, target, outcome.baseCommitSha(),
+                        outcome.autoCommitSha());
             }
             if (outcome.autoBranch() != null) {
                 task.setAutoBranch(outcome.autoBranch());

@@ -191,6 +191,7 @@ CREATE TABLE IF NOT EXISTS merge_task (
     force_cancelled BOOLEAN DEFAULT FALSE,
     undo_of_task_id BIGINT,
     error_msg VARCHAR(2048),
+    conflict_branch VARCHAR(128),
     created_by BIGINT,
     created_by_name VARCHAR(64),
     merge_finished_at TIMESTAMP,
@@ -261,6 +262,7 @@ ALTER TABLE trigger_step ADD COLUMN IF NOT EXISTS builtin_key VARCHAR(32);
 ALTER TABLE task_step ADD COLUMN IF NOT EXISTS step_category INT;
 ALTER TABLE task_step ADD COLUMN IF NOT EXISTS builtin_key VARCHAR(32);
 ALTER TABLE task_step ADD COLUMN IF NOT EXISTS config_step_index INT;
+ALTER TABLE merge_task ADD COLUMN IF NOT EXISTS conflict_branch VARCHAR(128);
 
 -- 唯一键包含 delete_batch_id，避免软删记录占用唯一键
 CREATE UNIQUE INDEX IF NOT EXISTS uk_trigger_config_batch
