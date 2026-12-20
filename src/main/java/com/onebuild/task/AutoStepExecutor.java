@@ -157,7 +157,7 @@ public class AutoStepExecutor {
                         : Masking.mask(tail(outcome.log()));
                 return new AutoStepOutcome(
                         outcome.outcome() == MergeOutcome.Outcome.CONFLICT
-                                ? TaskEnums.StepStatus.FAILED.name() : TaskEnums.StepStatus.FAILED.name(),
+                                ? TaskEnums.TaskStatus.CONFLICT.name() : TaskEnums.StepStatus.FAILED.name(),
                         stage, message, outcome.log(), null, target, outcome.baseCommitSha(), null);
             }
             if (outcome.autoBranch() != null) {
@@ -196,7 +196,9 @@ public class AutoStepExecutor {
                     TaskEnums.TaskStage.PUSH.name(), "推送失败: " + GitErrorMapper.trim(result.output()),
                     result.output(), null, target, null, null);
         }
-        String excerpt = "已推送目标分支: " + target;
+        String excerpt = MergeService.isPushSkipped(result)
+                ? firstNonBlankLine(result.output())
+                : "已推送目标分支: " + target;
         logWriter.log(task.getId(), stepIndex, taskStep.getName(), "INFO", excerpt);
         return AutoStepOutcome.success(excerpt, null, target, null, null);
     }
@@ -219,7 +221,10 @@ public class AutoStepExecutor {
 
     private void finish(TaskStep taskStep, AutoStepOutcome outcome, long started) {
         boolean success = TaskEnums.StepStatus.SUCCESS.name().equals(outcome.status());
-        taskStep.setStatus(outcome.status());
+        // 冲突是任务终态（CONFLICT），但 task_step.step_status 无 CONFLICT 值，按规格仍记 FAILED
+        // （design §4.2 行193 / req §REQ-5：task_step.step_status ∈ PENDING..TIMEOUT）。
+        boolean conflict = TaskEnums.TaskStatus.CONFLICT.name().equals(outcome.status());
+        taskStep.setStatus(conflict ? TaskEnums.StepStatus.FAILED.name() : outcome.status());
         taskStep.setResultCode(success ? 0 : null);
         taskStep.setExitCode(success ? 0 : null);
         taskStep.setAttempts(1);
@@ -259,6 +264,18 @@ public class AutoStepExecutor {
 
     private void saveTask(MergeTask task) {
         taskRepository.save(task);
+    }
+
+    private String firstNonBlankLine(String text) {
+        if (text == null) {
+            return "";
+        }
+        for (String line : text.split("\n")) {
+            if (!line.isBlank()) {
+                return line.strip();
+            }
+        }
+        return "";
     }
 
     private String tail(String text) {

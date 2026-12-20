@@ -10,6 +10,7 @@ import com.onebuild.project.ProjectRepository;
 import com.onebuild.task.MergeTaskRepository;
 import com.onebuild.task.ProjectLock;
 import com.onebuild.task.ProjectLockRepository;
+import com.onebuild.task.TaskStep;
 import com.onebuild.task.TaskStepRepository;
 import com.onebuild.trigger.BuiltinStepKeys;
 import com.onebuild.trigger.TriggerConfig;
@@ -39,6 +40,7 @@ import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -232,7 +234,62 @@ class AutoPushIntegrationTest {
                 .noneMatch(s -> BuiltinStepKeys.AUTO_PUSH_REMOTE.equals(s.getBuiltinKey())));
     }
 
+    @Test
+    @WithMockUser(username = "admin", roles = "ADMIN")
+    void unchangedTargetSkipsRemotePushButChangedSourcePushesAgain() throws Exception {
+        Project project = remoteProject("ap-skip-" + System.nanoTime(), true);
+        TriggerConfig config = config(project);
+        newUserStep(config);
+
+        long first = trigger(project, config);
+        awaitTerminal(first, "SUCCESS");
+        String target = taskRepository.findById(first).orElseThrow().getAutoBranch();
+        String firstSha = revParse(remoteBare, "refs/heads/" + target);
+        assertFalse(firstSha.isBlank(), "首次部署应推送远端目标分支");
+        TaskStep firstAuto3 = auto3Step(first);
+        assertTrue(firstAuto3.getLastBodyExcerpt().contains("已推送目标分支"), firstAuto3.getLastBodyExcerpt());
+
+        // 目标分支已存在、来源与基准均无新提交：AUTO3 跳过远端 push
+        long second = trigger(project, config);
+        awaitTerminal(second, "SUCCESS");
+        assertEquals(firstSha, revParse(remoteBare, "refs/heads/" + target), "无变化时远端目标分支不应变化");
+        TaskStep secondAuto3 = auto3Step(second);
+        assertEquals("SUCCESS", secondAuto3.getStatus());
+        assertTrue(secondAuto3.getLastBodyExcerpt().contains("跳过推送"),
+                "无变化时应记录跳过推送: " + secondAuto3.getLastBodyExcerpt());
+        assertFalse(refExists(bare(project.getId()), "refs/one-build/targets/" + target),
+                "跳过推送后应清理本地缓存");
+        assertFalse(refExists(bare(project.getId()), "refs/one-build/remote-targets/" + target),
+                "跳过推送后应清理远端目标比对引用");
+
+        // 来源分支有新提交：必须重新推送，避免误跳过
+        git(work, "checkout", "a1");
+        Files.writeString(work.resolve("build.txt"), "from-a1-v2\n");
+        git(work, "commit", "-am", "a1-v2");
+        git(work, "push", remoteBare.toString(), "a1");
+        git(work, "checkout", "master");
+
+        long third = trigger(project, config);
+        awaitTerminal(third, "SUCCESS");
+        String thirdSha = revParse(remoteBare, "refs/heads/" + target);
+        assertNotEquals(firstSha, thirdSha, "来源分支变化后应推送新的目标提交");
+        TaskStep thirdAuto3 = auto3Step(third);
+        assertTrue(thirdAuto3.getLastBodyExcerpt().contains("已推送目标分支"),
+                thirdAuto3.getLastBodyExcerpt());
+    }
+
     // -------- helpers
+
+    private TaskStep auto3Step(long taskId) {
+        return taskStepRepository.findByTaskIdOrderByStepIndexAsc(taskId).stream()
+                .filter(s -> BuiltinStepKeys.AUTO_PUSH_REMOTE.equals(s.getBuiltinKey()))
+                .findFirst().orElseThrow(() -> new AssertionError("缺少 AUTO3 步骤: task=" + taskId));
+    }
+
+    private String revParse(Path repo, String ref) {
+        GitResult r = runner.run(repo, "rev:" + repo, "git", "rev-parse", ref);
+        return r.ok() ? r.output().strip() : "";
+    }
 
     private Project remoteProject(String name, boolean autoPush) {
         Project project = new Project();

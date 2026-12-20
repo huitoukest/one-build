@@ -125,7 +125,7 @@ class GitAuthProviderTest {
 
         try (GitAuthSession session = provider.open("git@host:repo.git", "GIT_SSH", 5L)) {
             dir = session.tempDir();
-            assertEquals(KEY, Files.readString(dir.resolve("id_key")));
+            assertEquals(KEY + "\n", Files.readString(dir.resolve("id_key")));
             String command = session.env().get("GIT_SSH_COMMAND");
             assertNotNull(command);
             assertTrue(command.contains("ssh-test"), command);
@@ -143,6 +143,34 @@ class GitAuthProviderTest {
             }
         }
         assertFalse(Files.exists(dir));
+    }
+
+    @Test
+    void sshNormalizesPrivateKeyBeforeWritingTempFile() throws Exception {
+        // 模拟 Windows/文本粘贴常见问题：BOM + CRLF + 缺少末尾换行
+        String rawKey = "\uFEFF" + KEY.replace("\n", "\r\n");
+        stub(12L, "SSH_KEY", null, rawKey);
+        Path dir;
+        try (GitAuthSession session = provider.open("git@host:repo.git", "GIT_SSH", 12L)) {
+            dir = session.tempDir();
+            byte[] bytes = Files.readAllBytes(dir.resolve("id_key"));
+            String content = new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
+            assertEquals(KEY + "\n", content);
+            assertFalse(content.contains("\r"), "临时私钥不得含 CR");
+            assertFalse(content.startsWith("\uFEFF"), "临时私钥不得含 BOM");
+            assertTrue(content.endsWith("\n"), "OpenSSH 要求私钥文件以换行结尾");
+        }
+        assertFalse(Files.exists(dir));
+
+        // 模拟复制粘贴把 PEM 头/正文/尾折叠为单行空格分隔
+        String collapsed = KEY.replace("\n", " ");
+        stub(13L, "SSH_KEY", null, collapsed);
+        Path collapsedDir;
+        try (GitAuthSession session = provider.open("git@host:repo.git", "GIT_SSH", 13L)) {
+            collapsedDir = session.tempDir();
+            assertEquals(KEY + "\n", Files.readString(collapsedDir.resolve("id_key")));
+        }
+        assertFalse(Files.exists(collapsedDir));
     }
 
     @Test

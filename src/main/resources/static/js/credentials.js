@@ -70,9 +70,12 @@
     }
 
     async function loadCredentials() {
+        el('crBody').innerHTML = OB.tableLoading(5, '正在加载凭证列表…');
         try {
             state.credentials = await OB.api('/api/credentials') || [];
         } catch (e) {
+            el('crBody').innerHTML = '<tr><td colspan="5" class="hint error">'
+                + esc(e.message || '凭证列表加载失败') + '</td></tr>';
             OB.toast(e.message || '凭证列表加载失败', true);
             return;
         }
@@ -96,7 +99,7 @@
         const baseSecretHint = isEdit
             ? '留空表示不修改；已保存的值 AES-GCM 加密存储并脱敏展示。'
             : '值将 AES-GCM 加密存储并脱敏展示。';
-        const sshSecretHint = ' SSH_KEY 请粘贴 PEM/OpenSSH 私钥全文（含 BEGIN / END 行）。';
+        const sshSecretHint = ' SSH_KEY 请粘贴私钥全文（含 BEGIN / END 行；自动兼容常见粘贴格式，点击 ? 查看示例）。';
         const secretHint = baseSecretHint + (authType === 'SSH_KEY' ? sshSecretHint : '');
         const modal = OB.modal({
             title: isEdit ? '弹窗 · 编辑凭证' : '弹窗 · 新增凭证',
@@ -105,8 +108,11 @@
                 + '<div class="cr-form-field"><label for="crFName">名称</label>'
                 + '<input id="crFName" type="text" value="' + esc(item ? item.name : '') + '"></div>'
                 + usernameRow
-                + '<div class="cr-form-field"><label for="crFSecret">值</label>'
-                + '<input id="crFSecret" type="password" autocomplete="new-password">'
+                + '<div class="cr-form-field"><div class="cr-label-row"><label for="crFSecret">值</label>'
+                + '<button type="button" id="crKeyHelp" class="cr-help-btn" title="查看标准私钥格式示例"'
+                + ' aria-label="查看标准私钥格式示例"'
+                + (authType === 'SSH_KEY' ? '' : ' style="display:none"') + '>?</button></div>'
+                + '<input id="crFSecret" type="password" autocomplete="new-password" spellcheck="false">'
                 + '<div class="hint" id="crFSecretHint">' + secretHint + '</div></div>'
                 + '<div id="crFormErr" class="cr-modal-err"></div>',
             actions: [
@@ -142,11 +148,21 @@
                 } }
             ]
         });
+        const helpBtn = modal.element.querySelector('#crKeyHelp');
+        if (helpBtn) {
+            helpBtn.addEventListener('click', function () {
+                openSshKeyHelp();
+            });
+        }
         if (!isEdit) {
             modal.element.querySelector('#crFType').addEventListener('change', function (event) {
                 const type = event.target.value;
                 const needUsername = type === 'USERNAME_PASSWORD' || type === 'TOKEN';
                 modal.element.querySelector('#crUserRow').style.display = needUsername ? '' : 'none';
+                const sshHelp = modal.element.querySelector('#crKeyHelp');
+                if (sshHelp) {
+                    sshHelp.style.display = type === 'SSH_KEY' ? '' : 'none';
+                }
                 const label = modal.element.querySelector('label[for="crFUsername"]');
                 if (label) {
                     label.textContent = type === 'TOKEN' ? '用户名（可选，默认 oauth2）' : '用户名';
@@ -155,6 +171,29 @@
                     baseSecretHint + (type === 'SSH_KEY' ? sshSecretHint : '');
             });
         }
+    }
+
+    /** SSH 私钥标准格式示例弹窗（含常见可自动转换的粘贴格式说明）。 */
+    function openSshKeyHelp() {
+        const example = '-----BEGIN OPENSSH PRIVATE KEY-----\n'
+            + 'b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtz\n'
+            + '（此处为示例正文，请替换为你的私钥内容）\n'
+            + '-----END OPENSSH PRIVATE KEY-----';
+        const help = OB.modal({
+            title: 'SSH 私钥标准格式示例',
+            size: 'sm',
+            body: '<div class="cr-key-help">'
+                + '<p>请粘贴<strong>私钥</strong>全文（不是 .pub 公钥），首尾保留 BEGIN / END 行：</p>'
+                + '<pre class="cr-key-example">' + esc(example) + '</pre>'
+                + '<p>同样支持 PEM 格式，例如 <code>-----BEGIN RSA PRIVATE KEY-----</code>、'
+                + '<code>EC PRIVATE KEY</code>、<code>PRIVATE KEY</code>。</p>'
+                + '<ul>'
+                + '<li>自动规范化常见粘贴问题：Windows 换行、BOM、缺少末尾换行、多行被折叠为单行、'
+                + '字面量 \\n 换行。</li>'
+                + '<li>不支持 PuTTY <code>.ppk</code> 或公钥；保存后仅脱敏展示，不显示明文。</li>'
+                + '</ul></div>',
+            actions: [{ label: '知道了', onClick: function () { help.close(); } }]
+        });
     }
 
     async function testCredential(item) {

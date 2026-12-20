@@ -137,6 +137,7 @@
         if (state.type) {
             url += '&type=' + encodeURIComponent(state.type);
         }
+        el('tkTaskBody').innerHTML = OB.tableLoading(7, '正在加载任务列表…');
         try {
             const result = await OB.api(url);
             state.page = result.page;
@@ -193,6 +194,10 @@
         state.live = { taskId: id, afterId: null, lines: [] };
         el('tkLiveLog').innerHTML = '';
         el('tkLiveBox').style.display = 'none';
+        el('tkDetailTitle').textContent = '任务运行详情 #' + id;
+        el('tkDetailBadge').innerHTML = '';
+        el('tkSummary').innerHTML = OB.loading('正在加载任务详情…');
+        el('tkSteps').innerHTML = OB.loading('正在加载步骤时间线…');
         await refreshTask(id);
         el('tkDetailView').scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
@@ -285,8 +290,13 @@
         });
 
         const isTerminal = terminal.indexOf(task.status) >= 0;
-        el('tkCancelBtn').disabled = isTerminal;
-        el('tkCancelHint').textContent = isTerminal ? '任务已结束，不可取消' : '取消将终止当前本地进程';
+        const currentUser = OB.user || {};
+        const canCancel = OB.isAdmin()
+            || (!!currentUser.username && currentUser.username === task.createdByName);
+        el('tkCancelBtn').disabled = isTerminal || !canCancel;
+        el('tkCancelBtn').style.display = canCancel ? '' : 'none';
+        el('tkCancelHint').textContent = isTerminal ? '任务已结束，不可取消'
+            : (!canCancel ? '仅任务发起人或管理员可取消' : '取消将终止当前本地进程');
     }
 
     /** 查看日志跳日志详情页，并带统一 0 基 stepIndex 定位。 */

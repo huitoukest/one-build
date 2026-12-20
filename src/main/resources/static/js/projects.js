@@ -16,6 +16,8 @@
         branches: [],
         branchPage: 0,
         branchTotal: 0,
+        branchesLoading: false,
+        branchError: '',
         environments: [],
         environmentId: null,
         envSwitching: false,
@@ -133,7 +135,16 @@
 
     function route() {
         OB.renderBreadcrumb();
-        const path = OB.route();
+        const currentPath = OB.route();
+        if (!OB.isAdmin() && (currentPath === 'recycle' || currentPath === 'projects/new'
+            || /^projects\/\d+\/edit$/.test(currentPath))) {
+            OB.toast('仅管理员可访问项目配置/回收站', true);
+            OB.setRoute('projects', false);
+            showView('view-list');
+            openListDetail(null);
+            return;
+        }
+        const path = currentPath;
         let match;
         if (path === 'recycle') {
             stopPoll();
@@ -280,6 +291,10 @@
         state.environmentId = null;
         state.lastSuccess = null;
         state.lastTask = null;
+        state.branches = [];
+        state.branchTotal = 0;
+        state.branchesLoading = true;
+        state.branchError = '';
         state.branchPage = 0;
         state.currentTaskId = null;
         state.progressInfo = null;
@@ -320,18 +335,22 @@
             state.lastTask = context.lastTask || null;
         }
         state.restoring = false;
-
-        await Promise.all([
-            loadBranches(0),
-            loadEnvironments(id)
-        ]);
-        const operators = await loadOperators(id, state.environmentId);
-        renderTargetBranch();
-        renderOperators(operators);
-        renderDetail();
+        // 先展示选入/目标分支/上下文（均来自 deployment-context），不等待耗时的远程分支列表
         renderSourceChips();
+        renderTargetBranch();
         renderLastSuccess();
-        renderBranches();
+        renderDetail();
+        updateButtons();
+
+        const branchesPromise = loadBranches(0);
+        await loadEnvironments(id);
+        renderEnvironments();
+        updateButtons();
+        const operators = await loadOperators(id, state.environmentId);
+        renderOperators(operators);
+        await branchesPromise;
+        renderTargetBranch();
+        renderDetail();
         renderEnvironments();
         updateButtons();
     }
@@ -501,10 +520,13 @@
         const box = el('pjSourceChips');
         el('pjSourceCount').textContent = String(state.selected.size);
         if (!state.selected.size) {
+            if (state.restoring) {
+                box.innerHTML = OB.loading('正在加载选入…');
+                return;
+            }
             const base = state.project ? (state.project.baseBranch || 'master') : 'master';
-            box.innerHTML = '<span class="hint">'
-                + (state.restoring ? '加载中…' : '未选择来源分支（默认部署基分支 ' + esc(base) + '）')
-                + '</span>';
+            box.innerHTML = '<span class="hint">未选择来源分支（默认部署基分支 '
+                + esc(base) + '）</span>';
             return;
         }
         box.innerHTML = selectedArray().map(function (name) {
@@ -526,20 +548,45 @@
         if (!state.project) {
             return;
         }
+        const projectId = state.project.id;
+        state.branchesLoading = true;
+        state.branchError = '';
+        renderBranches();
         try {
-            const data = await OB.api('/api/projects/' + state.project.id
+            const data = await OB.api('/api/projects/' + projectId
                 + '/branches?page=' + page + '&size=' + PAGE_SIZE);
+            if (!state.project || state.project.id !== projectId) {
+                return;
+            }
             state.branches = data.items || [];
             state.branchTotal = data.total || 0;
             state.branchPage = data.page || 0;
         } catch (e) {
+            if (!state.project || state.project.id !== projectId) {
+                return;
+            }
             state.branches = [];
+            state.branchError = e.message || '分支列表加载失败';
+        } finally {
+            if (state.project && state.project.id === projectId) {
+                state.branchesLoading = false;
+                renderBranches();
+            }
         }
-        renderBranches();
     }
 
     function renderBranches() {
         const body = el('pjBranchBody');
+        if (state.branchesLoading) {
+            body.innerHTML = OB.tableLoading(4, '正在加载分支列表…');
+            el('pjBranchPager').innerHTML = '';
+            return;
+        }
+        if (state.branchError) {
+            body.innerHTML = '<tr><td colspan="4" class="hint error">' + esc(state.branchError) + '</td></tr>';
+            el('pjBranchPager').innerHTML = '';
+            return;
+        }
         if (!state.branches.length) {
             body.innerHTML = '<tr><td colspan="4" class="hint">无分支</td></tr>';
             el('pjBranchPager').innerHTML = '';
@@ -550,7 +597,7 @@
             const chosen = state.selected.has(branch.name);
             let action;
             if (state.restoring) {
-                action = '<button type="button" disabled>加载中</button>';
+                action = '<button type="button" disabled>选入</button>';
             } else if (chosen) {
                 action = '<button type="button" disabled>已选入</button>';
             } else {
@@ -968,6 +1015,10 @@
     // -------------------------------------------------------- 新建 / 编辑
 
     async function initForm(mode, id) {
+        if (!OB.isAdmin()) {
+            nav('projects', false);
+            return;
+        }
         state.formMode = mode;
         state.formId = id || null;
         el('pjFormTitle').textContent = mode === 'new' ? '新建项目' : '编辑项目';
@@ -1090,11 +1141,16 @@
     // ------------------------------------------------------------ 回收站
 
     async function loadRecycle() {
+        el('pjRecycleBody').innerHTML = OB.tableLoading(4, '正在加载回收站…');
+        el('pjRecyclePager').innerHTML = '';
         try {
             state.recycle = await OB.api('/api/projects/recycle') || [];
         } catch (e) {
             state.recycle = [];
+            el('pjRecycleBody').innerHTML = '<tr><td colspan="4" class="hint error">'
+                + esc(e.message || '回收站加载失败') + '</td></tr>';
             OB.toast(e.message, true);
+            return;
         }
         renderRecycle(0);
     }
@@ -1169,6 +1225,7 @@
 
     async function loadLogsList(projectId) {
         state.logsProjectId = projectId;
+        el('pjLogListBody').innerHTML = OB.tableLoading(7, '正在加载部署日志…');
         try {
             const project = await OB.api('/api/projects/' + projectId);
             el('pjLogsBreadcrumb').textContent = '项目 / ' + project.name + ' / 部署日志';
@@ -1209,6 +1266,9 @@
     async function loadLogDetail(taskId, stepIndex, fromTask) {
         state.logFromTask = !!fromTask;
         el('pjLogBack').textContent = state.logFromTask ? '返回任务' : '返回列表';
+        el('pjLogSummary').innerHTML = OB.loading('正在加载日志详情…');
+        el('pjStages').innerHTML = '';
+        el('pjLogLines').innerHTML = OB.loading('正在加载日志…');
         try {
             const detail = await OB.api('/api/tasks/' + taskId);
             state.logTask = detail.task || {};

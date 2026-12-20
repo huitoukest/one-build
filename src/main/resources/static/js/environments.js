@@ -151,9 +151,12 @@
     }
 
     async function loadEnvironments() {
+        el('evBody').innerHTML = OB.tableLoading(6, '正在加载环境列表…');
         try {
             state.environments = await OB.api('/api/environments') || [];
         } catch (e) {
+            el('evBody').innerHTML = '<tr><td colspan="6" class="hint error">'
+                + esc(e.message || '环境列表加载失败') + '</td></tr>';
             OB.toast(e.message || '环境列表加载失败', true);
             return;
         }
@@ -219,8 +222,16 @@
             renderTargetValues(null);
             return;
         }
+        const box = el('evPersonalList');
+        if (box) {
+            box.className = 'ev-personal-list hint';
+            box.innerHTML = OB.loading('正在加载个人变量…');
+        }
         try {
             const data = await OB.api('/api/environments/' + environmentId + '/personal-env');
+            if (state.personalEnvId !== environmentId) {
+                return;
+            }
             renderTargetValues(data);
         } catch (e) {
             OB.toast(e.message || '个人变量加载失败', true);

@@ -159,6 +159,9 @@ public class TaskService {
         if (TERMINAL.contains(task.getStatus())) {
             throw ApiException.badRequest("任务已处于终态，无法取消");
         }
+        if (!CurrentUser.isAdmin() && !CurrentUser.username().equals(task.getCreatedByName())) {
+            throw ApiException.forbidden("普通用户只能取消自己发起的任务");
+        }
         runtime.markCancel(taskId);
         runtime.kill(taskId);
     }

@@ -288,6 +288,84 @@ class FrontendContractTest {
         contains(page("settings.html"), "YYYY-MM-DD HH:MM:SS", "settings.html 时间格式");
     }
 
+    /** 简单用户管理：设置页管理员面板 + 普通用户隐藏配置导航/项目配置按钮与路由守卫。 */
+    @Test
+    void simpleUserManagementFrontendContract() throws IOException {
+        String settingsHtml = page("settings.html");
+        hasIds(settingsHtml, "settings.html", "stUsersPanel", "stNewUsername", "stNewPassword",
+                "stAddUser", "stUserMsg", "stUserBody");
+        contains(settingsHtml, "data-admin-only", "settings.html 用户管理仅管理员");
+        contains(settingsHtml, "md5+salt", "settings.html 密码存储说明");
+
+        String common = js("common.js");
+        contains(common, "data-admin-only", "common.js 角色可见性");
+        contains(common, "function isAdminUser", "common.js 管理员判断");
+        contains(common, "location.replace('/index.html#/projects')", "common.js 非管理员配置页重定向");
+
+        for (String name : SHELL_PAGES) {
+            String html = page(name);
+            contains(html, "data-nav=\"steps\" data-admin-only", name + " 步骤导航仅管理员");
+            contains(html, "data-nav=\"environments\" data-admin-only", name + " 环境导航仅管理员");
+            contains(html, "data-nav=\"credentials\" data-admin-only", name + " 凭证导航仅管理员");
+        }
+
+        String index = page("index.html");
+        contains(index, "id=\"pjNewTop\" type=\"button\" class=\"btn ob-btn primary\" data-admin-only",
+                "index.html 新建项目仅管理员");
+        contains(index, "id=\"pjRecycle\" type=\"button\" class=\"btn ob-btn\" data-admin-only",
+                "index.html 回收站仅管理员");
+        contains(index, "普通用户可登录、修改自身密码、项目选入/切换环境、部署/触发与查看任务和日志",
+                "index.html 普通用户权限说明");
+
+        contains(js("projects.js"), "OB.isAdmin()", "projects.js 管理员路由/表单守卫");
+        contains(js("tasks.js"), "仅任务发起人或管理员可取消", "tasks.js 取消权限提示");
+        String settings = js("settings.js");
+        for (String needle : List.of("/api/users", "newPassword", "重置密码", "初始密码")) {
+            contains(settings, needle, "settings.js 用户管理");
+        }
+    }
+
+    /** 统一加载态 + 项目页 A 方案（先渲染选入再异步加载分支）+ SSH 私钥帮助按钮契约。 */
+    @Test
+    void loadingUxAndSshKeyHelpFrontendContract() throws IOException {
+        String common = js("common.js");
+        contains(common, "function loading", "common.js 统一加载态");
+        contains(common, "function tableLoading", "common.js 表格加载行");
+        contains(common, "ob-loading-spinner", "common.js 加载图标");
+        contains(common, "obGlobalLoading", "common.js 全局加载条");
+        contains(common, "beginGlobalLoading", "common.js 全局加载计数");
+
+        String style = css();
+        contains(style, ".ob-loading-spinner", "app.css 加载图标");
+        contains(style, "@keyframes ob-spin", "app.css 旋转动画");
+        contains(style, ".ob-global-loading", "app.css 全局加载条");
+
+        for (String name : List.of("index.html", "tasks.html", "environments.html",
+                "credentials.html", "settings.html")) {
+            contains(page(name), "ob-loading-spinner", name + " 初始统一加载态");
+        }
+        contains(js("steps.js"), "OB.tableLoading(9, '正在加载步骤…')", "steps.js 统一加载态");
+
+        String projects = js("projects.js");
+        contains(projects, "branchesPromise", "projects.js 分支列表异步加载");
+        contains(projects, "OB.loading('正在加载选入…')", "projects.js 选入加载态");
+        contains(projects, "OB.tableLoading(4, '正在加载分支列表…')", "projects.js 分支加载态");
+        // A 方案：deployment-context 返回后立即渲染选入，再启动分支拉取
+        int renderChip = projects.indexOf("// 先展示选入/目标分支/上下文");
+        int loadBranch = projects.indexOf("const branchesPromise = loadBranches(0);");
+        assertTrue(renderChip > 0 && loadBranch > renderChip,
+                "projects.js 应先渲染来源分支选入，再异步加载分支列表");
+
+        String credentials = js("credentials.js");
+        contains(credentials, "crKeyHelp", "credentials.js 私钥帮助按钮");
+        contains(credentials, "openSshKeyHelp", "credentials.js 私钥帮助弹窗");
+        contains(credentials, "SSH 私钥标准格式示例", "credentials.js 标准格式示例标题");
+        contains(credentials, "字面量", "credentials.js 常见格式转换说明");
+        contains(page("credentials.html"), "点击值旁 ? 查看标准示例", "credentials.html 帮助说明");
+        contains(read(Path.of(STATIC_DIR, "css", "credentials.css").toString()),
+                ".cr-help-btn", "credentials.css 帮助按钮样式");
+    }
+
     /** R1 已验功能的关键逻辑字符串保留（admin.js 守卫迁移后指向 environments.js / steps.js）。 */
     @Test
     void r1LogicStringsRetained() throws IOException {

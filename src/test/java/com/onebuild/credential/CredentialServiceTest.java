@@ -104,6 +104,32 @@ class CredentialServiceTest {
     }
 
     @Test
+    void createNormalizesSshPrivateKeyBeforeEncryption() {
+        String raw = "-----BEGIN OPENSSH PRIVATE KEY-----\r\nAAAAB3NzaC1\r\n"
+                + "-----END OPENSSH PRIVATE KEY-----";
+        when(repository.existsByName("ssh-created")).thenReturn(false);
+        Map<String, Object> created = service.create("ssh-created", "SSH_KEY", null, raw);
+        assertEquals("ssh-created", created.get("name"));
+        assertEquals(false, created.containsKey("secret"));
+        org.mockito.ArgumentCaptor<Credential> captor =
+                org.mockito.ArgumentCaptor.forClass(Credential.class);
+        verify(repository).save(captor.capture());
+        String decrypted = crypto.decrypt(captor.getValue().getSecretCipher());
+        assertEquals("-----BEGIN OPENSSH PRIVATE KEY-----\nAAAAB3NzaC1\n"
+                + "-----END OPENSSH PRIVATE KEY-----\n", decrypted);
+    }
+
+    @Test
+    void createRejectsPublicKeyOrPpkAsSshKey() {
+        ApiException pub = assertThrows(ApiException.class,
+                () -> service.create("ssh-pub", "SSH_KEY", null, "ssh-ed25519 AAAAC3NzaC1 user@host"));
+        assertEquals("BAD_REQUEST", pub.getCode());
+        ApiException ppk = assertThrows(ApiException.class,
+                () -> service.create("ssh-ppk", "SSH_KEY", null, "PuTTY-User-Key-File-2: ssh-rsa"));
+        assertEquals("BAD_REQUEST", ppk.getCode());
+    }
+
+    @Test
     void testSshKeyFormatValidation() {
         Credential credential = credential(3L, "SSH_KEY", crypto.encrypt("not-a-pem"));
         when(repository.findById(3L)).thenReturn(Optional.of(credential));

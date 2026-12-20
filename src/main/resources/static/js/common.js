@@ -2,6 +2,9 @@ window.OB = (function () {
     const RETURN_TO_KEY = 'obReturnTo';
 
     let cachedUser = null;
+    let activeRequests = 0;
+    let globalLoadingTimer = null;
+    let globalLoadingEl = null;
 
     function getCookie(name) {
         const match = document.cookie.match(new RegExp('(?:^|; )' + name.replace(/([.*+?^${}()|[\]\\])/g, '\\$1') + '=([^;]*)'));
@@ -16,6 +19,65 @@ window.OB = (function () {
         }
     }
 
+    function ensureGlobalLoadingEl() {
+        if (globalLoadingEl && document.body && document.body.contains(globalLoadingEl)) {
+            return globalLoadingEl;
+        }
+        if (!document.body) {
+            return null;
+        }
+        const bar = document.createElement('div');
+        bar.id = 'obGlobalLoading';
+        bar.className = 'ob-global-loading';
+        bar.setAttribute('aria-hidden', 'true');
+        bar.innerHTML = '<span></span>';
+        document.body.appendChild(bar);
+        globalLoadingEl = bar;
+        return bar;
+    }
+
+    function beginGlobalLoading() {
+        activeRequests += 1;
+        if (globalLoadingTimer) {
+            return;
+        }
+        globalLoadingTimer = setTimeout(function () {
+            globalLoadingTimer = null;
+            if (activeRequests > 0) {
+                const bar = ensureGlobalLoadingEl();
+                if (bar) {
+                    bar.classList.add('show');
+                }
+            }
+        }, 120);
+    }
+
+    function endGlobalLoading() {
+        activeRequests = Math.max(0, activeRequests - 1);
+        if (activeRequests === 0) {
+            if (globalLoadingTimer) {
+                clearTimeout(globalLoadingTimer);
+                globalLoadingTimer = null;
+            }
+            if (globalLoadingEl) {
+                globalLoadingEl.classList.remove('show');
+            }
+        }
+    }
+
+    /** 统一加载态（内联/弹窗/提示格）：旋转图标 + 文案。 */
+    function loading(text) {
+        return '<span class="ob-loading" role="status" aria-live="polite">'
+            + '<span class="ob-loading-spinner" aria-hidden="true"></span>'
+            + '<span>' + escapeHtml(text || '加载中…') + '</span></span>';
+    }
+
+    /** 统一表格加载行：colspan 为列数。 */
+    function tableLoading(colspan, text) {
+        const cols = Number(colspan) > 0 ? Number(colspan) : 1;
+        return '<tr class="ob-loading-row"><td colspan="' + cols + '">' + loading(text) + '</td></tr>';
+    }
+
     async function api(path, options) {
         const opts = options || {};
         const method = (opts.method || 'GET').toUpperCase();
@@ -26,11 +88,17 @@ window.OB = (function () {
         if (method !== 'GET' && method !== 'HEAD') {
             headers['X-XSRF-TOKEN'] = getCookie('XSRF-TOKEN');
         }
-        const response = await fetch(path, Object.assign({}, opts, {
-            method: method,
-            headers: headers,
-            credentials: 'same-origin'
-        }));
+        beginGlobalLoading();
+        let response;
+        try {
+            response = await fetch(path, Object.assign({}, opts, {
+                method: method,
+                headers: headers,
+                credentials: 'same-origin'
+            }));
+        } finally {
+            endGlobalLoading();
+        }
         if (response.status === 401) {
             sessionStorage.setItem(RETURN_TO_KEY, location.pathname + location.hash);
             location.href = '/login.html';
@@ -350,10 +418,35 @@ window.OB = (function () {
         return new URLSearchParams(queryPart).get(name);
     }
 
+    function isAdminUser(user) {
+        const roles = (user && user.roles) || [];
+        return roles.some(function (role) {
+            return String(role).replace(/^ROLE_/, '') === 'ADMIN';
+        });
+    }
+
+    function isAdminPage() {
+        const page = document.body ? document.body.getAttribute('data-page') : '';
+        return page === 'steps' || page === 'environments' || page === 'credentials';
+    }
+
+    /** 管理员专属节点带 data-admin-only，普通用户隐藏。 */
+    function applyRoleVisibility(user) {
+        const admin = isAdminUser(user);
+        Array.prototype.forEach.call(document.querySelectorAll('[data-admin-only]'), function (node) {
+            node.style.display = admin ? '' : 'none';
+        });
+    }
+
     async function requireLogin() {
         await ensureCsrf();
         if (!cachedUser) {
             cachedUser = await api('/api/auth/me');
+        }
+        applyRoleVisibility(cachedUser);
+        if (isAdminPage() && !isAdminUser(cachedUser)) {
+            location.replace('/index.html#/projects');
+            throw new Error('无权限访问该页面');
         }
         return cachedUser;
     }
@@ -449,7 +542,7 @@ window.OB = (function () {
                 nameEl.textContent = user.username || user.name || '';
             }
         }).catch(function () {
-            // 401 已由 api() 回跳登录页
+            // 401 已由 api() 回跳登录页；无权限页面由 requireLogin 跳转项目页
         });
     }
 
@@ -464,6 +557,8 @@ window.OB = (function () {
         getCookie: getCookie,
         ensureCsrf: ensureCsrf,
         api: api,
+        loading: loading,
+        tableLoading: tableLoading,
         el: el,
         escapeHtml: escapeHtml,
         toast: toast,
@@ -485,6 +580,7 @@ window.OB = (function () {
         go: go,
         query: query,
         requireLogin: requireLogin,
+        isAdmin: function () { return isAdminUser(cachedUser); },
         get user() { return cachedUser; },
         logout: logout,
         returnTo: returnTo,

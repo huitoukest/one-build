@@ -4,6 +4,7 @@ import com.onebuild.auth.AppUserRepository;
 import com.onebuild.auth.SessionVersionFilter;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.ProviderManager;
 import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
@@ -11,7 +12,6 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.core.userdetails.UserDetailsService;
-import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.intercept.AuthorizationFilter;
@@ -27,7 +27,8 @@ public class SecurityConfig {
 
     @Bean
     public PasswordEncoder passwordEncoder() {
-        return new BCryptPasswordEncoder();
+        // 当前简化用户管理需求明确使用 md5+salt（格式 md5$salt$hash）；兼容校验既有 bcrypt 行
+        return new com.onebuild.auth.Md5SaltPasswordEncoder();
     }
 
     @Bean
@@ -56,6 +57,19 @@ public class SecurityConfig {
                         "/", "/login.html", "/index.html", "/tasks.html", "/admin.html",
                         "/steps.html", "/environments.html", "/credentials.html", "/settings.html",
                         "/css/**", "/js/**", "/vendor/**", "/favicon.ico", "/error").permitAll()
+                // 用户管理 / 配置管理仅管理员；普通用户仅项目选入、部署、查看任务与日志
+                .requestMatchers("/api/users", "/api/users/**").hasRole("ADMIN")
+                .requestMatchers("/api/credentials", "/api/credentials/**").hasRole("ADMIN")
+                .requestMatchers("/api/environments", "/api/environments/**").hasRole("ADMIN")
+                .requestMatchers("/api/trigger-configs", "/api/trigger-configs/**").hasRole("ADMIN")
+                .requestMatchers("/api/merge-tasks").hasRole("ADMIN")
+                .requestMatchers(HttpMethod.POST, "/api/projects", "/api/projects/validate",
+                        "/api/projects/*/restore").hasRole("ADMIN")
+                .requestMatchers(HttpMethod.PUT, "/api/projects/*", "/api/projects/*/enabled")
+                .hasRole("ADMIN")
+                .requestMatchers(HttpMethod.DELETE, "/api/projects/**").hasRole("ADMIN")
+                .requestMatchers(HttpMethod.GET, "/api/projects/recycle",
+                        "/api/projects/*/workspace-tree").hasRole("ADMIN")
                 .anyRequest().authenticated());
         http.formLogin(form -> form.disable());
         http.httpBasic(basic -> basic.disable());

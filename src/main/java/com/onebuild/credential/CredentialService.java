@@ -60,7 +60,7 @@ public class CredentialService {
         credential.setName(name);
         credential.setAuthType(authType);
         credential.setUsername(username);
-        credential.setSecretCipher(cryptoService.encrypt(secret));
+        credential.setSecretCipher(cryptoService.encrypt(requireValidSecret(authType, secret)));
         credential.setCreatedAt(LocalDateTime.now());
         credential.setUpdatedAt(LocalDateTime.now());
         return view(repository.save(credential));
@@ -76,7 +76,7 @@ public class CredentialService {
         credential.setAuthType(authType);
         credential.setUsername(username);
         if (secret != null && !secret.isBlank()) {
-            credential.setSecretCipher(cryptoService.encrypt(secret));
+            credential.setSecretCipher(cryptoService.encrypt(requireValidSecret(authType, secret)));
         }
         credential.setUpdatedAt(LocalDateTime.now());
         return view(repository.save(credential));
@@ -206,10 +206,26 @@ public class CredentialService {
     }
 
     private void validateSshKey(String secret) {
-        if (secret == null || secret.isBlank()
-                || !secret.contains("-----BEGIN") || !secret.contains("PRIVATE KEY-----")) {
+        if (!com.onebuild.common.SshKeyNormalizer.isPrivateKeyFormat(secret)) {
             throw new IllegalStateException("SSH 私钥格式不正确");
         }
+    }
+
+    private static String normalizeSecret(String authType, String secret) {
+        if ("SSH_KEY".equals(authType)) {
+            return com.onebuild.common.SshKeyNormalizer.normalize(secret);
+        }
+        return secret;
+    }
+
+    private static String requireValidSecret(String authType, String secret) {
+        String normalized = normalizeSecret(authType, secret);
+        if ("SSH_KEY".equals(authType)
+                && !com.onebuild.common.SshKeyNormalizer.isPrivateKeyFormat(normalized)) {
+            throw ApiException.badRequest(
+                    "SSH 私钥格式不正确：请粘贴完整 PEM/OpenSSH 私钥（包含 BEGIN/END 行，不能是公钥或 PPK）");
+        }
+        return normalized;
     }
 
     private void validate(String name, String authType) {

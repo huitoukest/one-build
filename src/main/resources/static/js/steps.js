@@ -192,6 +192,11 @@
 
     async function loadRows() {
         clearSteps();
+        const stepBody = $('stepBody');
+        if (stepBody) {
+            stepBody.innerHTML = OB.tableLoading(9, '正在加载步骤…');
+        }
+        $('stepsPager').innerHTML = '';
         try {
             if (state.envFilter === 'all') {
                 state.configList = await OB.api('/api/trigger-configs/list?projectId=' + state.projectId) || [];
@@ -834,7 +839,7 @@
         const treeEntries = (state.tree && state.tree.entries) || [];
         const treeHtml = treeEntries.length
             ? treeEntries.map(treeEntryHtml).join('')
-            : '<span class="step-modal-hint">加载中…</span>';
+            : OB.loading('正在加载目录…');
         let body;
         if (builtin) {
             // 内置步骤：只读信息 + 仅可调排序值

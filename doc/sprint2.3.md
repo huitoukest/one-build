@@ -125,3 +125,21 @@
 ### 8.5 验收口径
 
 AC-1..AC-26 逐项映射见 §6 与 `doc/需求文档.md` §10.11；本节为实现与测试结果的汇总，最终通过与否由独立 reviewer 判定。
+
+## 9. 20261220 追加实现（v1.8：自测修复 + 简单用户管理）
+
+### 9.1 范围
+
+| 项 | 实现 |
+|---|---|
+| SSH 私钥格式修复 | 新增 `SshKeyNormalizer`：写入临时私钥文件与凭证加密存储前去除 UTF-8 BOM、统一 LF 行尾、去除首尾空白并补齐单个末尾换行；支持被空格折叠的单行 PEM、字面量 `\n` 换行、引号/代码块包裹，按 64 列重排 OpenSSH/PEM 正文并拒绝公钥/PPK；凭证表单 SSH_KEY 值旁新增 `?` 帮助按钮展示标准格式示例与常见转换说明；单测覆盖缺末尾换行/BOM/CRLF/单行折叠/转义换行/非私钥拒绝。 |
+| 目标分支无变化跳过推送 | `MergeService` 在 AUTO2 已 fetch 的临时克隆中记录远端 `origin/<target>` 提交到 bare 的 `refs/one-build/remote-targets/<target>`；AUTO3 推送前若本地目标缓存提交与之相同，则不发起远端 `git push`，清理本地缓存与比对引用并记录「跳过推送」摘要/日志；有变化（含来源新提交）正常普通 push。 |
+| 简单用户管理 | 新增 `/api/users`（GET 列表、POST 创建普通用户、PUT `/{id}` 启用/禁用、PUT `/{id}/password` 重置密码，仅 ADMIN）；`UserService` 校验用户名唯一与密码 ≥8 位；密码编码改为 `Md5SaltPasswordEncoder`（`md5$salt$hash` 随机盐，不存储/不回显明文；兼容校验既有 bcrypt 行）；个人设置页新增管理员用户管理面板（添加/重置密码弹窗/启用禁用，列表不含密码）。 |
+| 普通用户最小权限 | 后端 `SecurityConfig` 对用户管理、凭证/环境/步骤配置、纯合并任务、项目配置写接口/回收站/目录树强制 ADMIN；普通用户保留项目读取、选入/切换当前环境、部署/触发、任务/日志查看与取消自己任务；前端隐藏步骤/环境/凭证导航及项目配置按钮，配置页访问重定向项目页；任务取消按钮按发起人/管理员显示。 |
+| 加载体验 + A 方案 | 全局统一加载态（`OB.loading` / `OB.tableLoading` + 顶部细进度条，覆盖项目/任务/步骤/环境/凭证/设置及弹窗）；项目页 `selectProject` 先渲染 `deployment-context` 得到的来源分支选入/目标分支/上下文，再异步加载分支列表（分支区统一加载态）与环境/操作人；B 方案（后端分支缓存/手动刷新）明确顺延下一迭代。 |
+
+### 9.2 验证记录
+
+- 目标测试：`SshKeyNormalizerTest`、`GitAuthProviderTest`、`CredentialServiceTest`、`Md5SaltPasswordEncoderTest`、`UserManagementIntegrationTest`、`AuthPasswordIntegrationTest`、`AutoPushIntegrationTest`、`FrontendContractTest` 通过（含新增用例）。
+- 全量验证：`mvn test` 实跑 **225 tests / 0 failures / 0 errors / 0 skipped**（2026-12-20，含后续 SSH 常见格式转换/帮助按钮、加载体验与 A 方案用例）。
+- 文档同步：`README.md`、`doc/需求文档.md` v1.8、本文件与 `doc/sprint3.md` 注记。

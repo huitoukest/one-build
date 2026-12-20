@@ -9,6 +9,7 @@ import com.onebuild.git.GitCommandRunner;
 import com.onebuild.git.GitResult;
 import com.onebuild.project.Project;
 import com.onebuild.project.ProjectRepository;
+import com.onebuild.trigger.BuiltinStepKeys;
 import com.onebuild.trigger.TriggerConfig;
 import com.onebuild.trigger.TriggerConfigRepository;
 import com.onebuild.trigger.TriggerStep;
@@ -36,6 +37,9 @@ import java.util.Set;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -110,6 +114,10 @@ class UnifiedStepPipelineIntegrationTest {
         Files.writeString(repo.resolve("build.txt"), "from-a1\n");
         git("commit", "-am", "a1");
         git("checkout", "master");
+        git("checkout", "-b", "b1");
+        Files.writeString(repo.resolve("build.txt"), "from-b1\n");
+        git("commit", "-am", "b1");
+        git("checkout", "master");
     }
 
     @Test
@@ -173,6 +181,77 @@ class UnifiedStepPipelineIntegrationTest {
         List<TaskStep> steps = taskStepRepository.findByTaskIdOrderByStepIndexAsc(taskId);
         assertEquals(2, steps.size()); // AUTO1 + AUTO2（FILE_PATH 无 AUTO3，不做工作空间准备）
         assertTrue(steps.stream().allMatch(s -> "AUTO".equals(s.getStepType())));
+    }
+
+    @Test
+    @WithMockUser(username = "admin", roles = "ADMIN")
+    void triggerAuto2ConflictEndsConflictAndSkipsDownstream() throws Exception {
+        // 防“两支相同”回归：CONFLICT 与 FAILED 必须是不同终态
+        assertNotEquals(TaskEnums.StepStatus.FAILED.name(), TaskEnums.TaskStatus.CONFLICT.name(),
+                "CONFLICT 与 FAILED 必须是不同的终态，防止 AUTO2 三元两支写成同一值");
+
+        Project project = project("pipe-conflict-" + System.nanoTime());
+        TriggerConfig config = config(project);
+        step(config, 902, 3, 10, "echo CUSTOM_SHOULD_NOT_RUN");
+        step(config, 903, 4, 10, "echo POST_SHOULD_NOT_RUN");
+
+        // a1 与 b1 都改 build.txt 同一行 → AUTO2 合并冲突
+        long taskId = trigger(project, config, List.of("a1", "b1"));
+        MvcResult done = awaitTerminal(taskId, "CONFLICT");
+        Map<String, Object> task = taskAt(done, "task");
+        assertEquals("CONFLICT", task.get("status"));
+        assertEquals("MERGE", task.get("failedStage"));
+        assertEquals(1, ((Number) task.get("failedStepIndex")).intValue()); // AUTO1=0, AUTO2=1
+        assertEquals("合并冲突", task.get("message"));
+        assertTrue(String.valueOf(task.get("errorMsg")).contains("合并冲突"));
+
+        // AUTO1(0) / AUTO2(1) / CUSTOM(2) / POST(3)：冲突后下游全部 SKIPPED
+        List<TaskStep> steps = taskStepRepository.findByTaskIdOrderByStepIndexAsc(taskId);
+        assertEquals(4, steps.size());
+        assertEquals(BuiltinStepKeys.AUTO_MERGE_LOCAL, steps.get(1).getBuiltinKey());
+        // task_step.step_status 无 CONFLICT 值：冲突行按规格记 FAILED（design §4.2 行193 / req §REQ-5）
+        assertEquals("FAILED", steps.get(1).getStatus());
+        assertEquals("SKIPPED", steps.get(2).getStatus());
+        assertEquals("SKIPPED", steps.get(3).getStatus());
+
+        // 远端/缓存无变化：无冲突提交落盘、不准备工作空间、源仓库不生成目标分支
+        assertNull(task.get("autoCommitSha"));
+        String autoBranch = (String) task.get("autoBranch");
+        assertNotNull(autoBranch);
+        assertNotEquals(0, gitExit("show-ref", "--verify", "--quiet", "refs/heads/" + autoBranch),
+                "冲突不应在源仓库落目标分支");
+        List<Map<String, Object>> logs = logs(taskId);
+        assertTrue(logs.stream().noneMatch(l -> contains(l, "本地目标已更新")), "冲突不得写本地目标缓存");
+        // AUTO2 摘要只含冲突信息，不含工作空间准备（AUTO1 也会记“工作空间就绪”，需按步骤区分）
+        String auto2Excerpt = steps.get(1).getLastBodyExcerpt();
+        assertNotNull(auto2Excerpt);
+        assertTrue(auto2Excerpt.contains("[CONFLICT]"), "AUTO2 应记录冲突摘要");
+        assertTrue(!auto2Excerpt.contains("工作空间"), "冲突不应执行工作空间准备");
+        assertTrue(logs.stream().noneMatch(l -> contains(l, "SHOULD_NOT_RUN")), "下游步骤不应执行");
+    }
+
+    @Test
+    @WithMockUser(username = "admin", roles = "ADMIN")
+    void mergeTaskAuto2ConflictEndsConflict() throws Exception {
+        Project project = project("pipe-merge-conflict-" + System.nanoTime());
+        MvcResult created = mockMvc.perform(post("/api/merge-tasks").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"projectId\":" + project.getId()
+                                + ",\"sourceBranches\":[\"a1\",\"b1\"]}"))
+                .andExpect(status().isOk()).andReturn();
+        long taskId = ((Number) JsonPath.read(
+                created.getResponse().getContentAsString(StandardCharsets.UTF_8), "$.data.id")).longValue();
+
+        MvcResult done = awaitTerminal(taskId, "CONFLICT");
+        Map<String, Object> task = taskAt(done, "task");
+        assertEquals("CONFLICT", task.get("status"));
+        assertEquals("MERGE", task.get("failedStage"));
+        assertEquals(1, ((Number) task.get("failedStepIndex")).intValue()); // AUTO1=0, AUTO2=1
+
+        List<TaskStep> steps = taskStepRepository.findByTaskIdOrderByStepIndexAsc(taskId);
+        assertEquals(2, steps.size()); // AUTO1 + AUTO2
+        assertEquals(BuiltinStepKeys.AUTO_MERGE_LOCAL, steps.get(1).getBuiltinKey());
+        assertEquals("FAILED", steps.get(1).getStatus()); // 冲突按规格 task_step 记 FAILED
     }
 
     // -------- helpers
@@ -296,5 +375,12 @@ class UnifiedStepPipelineIntegrationTest {
         if (!r.ok()) {
             throw new IllegalStateException("git failed: " + r.output());
         }
+    }
+
+    private int gitExit(String... args) {
+        String[] cmd = new String[args.length + 1];
+        cmd[0] = "git";
+        System.arraycopy(args, 0, cmd, 1, args.length);
+        return runner.run(repo, "it:" + repo, cmd).exitCode();
     }
 }

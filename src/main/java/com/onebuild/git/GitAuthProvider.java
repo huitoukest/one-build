@@ -173,7 +173,7 @@ public class GitAuthProvider {
         Path temp = createTempDir();
         try {
             Path keyFile = temp.resolve("id_key");
-            writeSecret(keyFile, privateKey);
+            writePrivateKey(keyFile, privateKey);
 
             String keyPath = toSshPath(keyFile);
             String hostsPath = toSshPath(acceptNew ? ensureCopy(persistent, temp.resolve("known_hosts")) : persistent);
@@ -278,6 +278,11 @@ public class GitAuthProvider {
         } else {
             restrictToOwner(path);
         }
+    }
+
+    /** SSH 私钥写入前规范化：OpenSSH 要求无 BOM、LF、末尾换行，缺失会报 invalid format。 */
+    private void writePrivateKey(Path path, String value) throws IOException {
+        writeSecret(path, com.onebuild.common.SshKeyNormalizer.normalize(value));
     }
 
     private void setPosix(Path path, String perms) {

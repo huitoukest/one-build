@@ -27,6 +27,9 @@ import java.util.function.BooleanSupplier;
 public class MergeService {
 
     private static final Logger log = LoggerFactory.getLogger(MergeService.class);
+    private static final String TARGET_CACHE_PREFIX = "refs/one-build/targets/";
+    private static final String REMOTE_TARGET_PREFIX = "refs/one-build/remote-targets/";
+    private static final String PUSH_SKIPPED_MARK = "跳过推送";
 
     private final AppProperties props;
     private final GitCommandRunner runner;
@@ -111,6 +114,14 @@ public class MergeService {
                 return failed(logBuf, describe(checkout, project, auth, "检出目标分支失败"), auth.secrets());
             }
             String baseSha = revParse(temp, key, taskId, cancelCheck, deadlineMillis, env, baseRef);
+            String remoteTargetSha = null;
+            if (remote) {
+                String remoteRef = "origin/" + target;
+                if (revParseExit(temp, key, taskId, cancelCheck, deadlineMillis, env,
+                        remoteRef + "^{commit}") == 0) {
+                    remoteTargetSha = revParse(temp, key, taskId, cancelCheck, deadlineMillis, env, remoteRef);
+                }
+            }
             if (runner.run(temp, key, taskId, cancelCheck, deadlineMillis, env,
                     "git", "merge-base", "--is-ancestor", baseRef, "HEAD").exitCode() != 0) {
                 GitResult mergeBase = runner.run(temp, key, taskId, cancelCheck, deadlineMillis, env,
@@ -150,7 +161,8 @@ public class MergeService {
             }
             String autoSha = revParse(temp, key, taskId, cancelCheck, deadlineMillis, env, "HEAD");
             GitResult land = remote
-                    ? landRemote(project, temp, key, taskId, cancelCheck, deadlineMillis, env, target)
+                    ? landRemote(project, temp, key, taskId, cancelCheck, deadlineMillis, env, target,
+                            remoteTargetSha)
                     : landFilePath(project, temp, key, taskId, cancelCheck, deadlineMillis, env, target, autoSha);
             append(logBuf, land, auth.secrets());
             if (!land.ok()) {
@@ -177,11 +189,20 @@ public class MergeService {
                                 BooleanSupplier cancelCheck, long deadlineMillis) {
         String key = "git:" + project.getId();
         Path bare = gitService.barePath(project.getId());
-        String cacheRef = "refs/one-build/targets/" + target;
+        String cacheRef = TARGET_CACHE_PREFIX + target;
+        String remoteTargetRef = REMOTE_TARGET_PREFIX + target;
         GitResult check = runner.run(null, key, taskId, cancelCheck, deadlineMillis,
                 "git", "--git-dir", bare.toString(), "rev-parse", "--verify", "--quiet", cacheRef);
         if (!check.ok()) {
             return new GitResult(1, "本地目标提交不存在: " + target);
+        }
+        String cacheSha = firstLine(check.output());
+        String remoteSha = bareRefSha(bare, key, taskId, cancelCheck, deadlineMillis, remoteTargetRef);
+        if (!cacheSha.isBlank() && cacheSha.equals(remoteSha)) {
+            // AUTO1/AUTO2 已拉取远端最新数据；合并结果与远端目标提交一致时不发起 push，直接清理本地缓存
+            deleteBareRef(bare, key, taskId, cancelCheck, deadlineMillis, cacheRef);
+            deleteBareRef(bare, key, taskId, cancelCheck, deadlineMillis, remoteTargetRef);
+            return new GitResult(0, "目标分支与远端一致，" + PUSH_SKIPPED_MARK + ": " + target);
         }
         try (GitAuthSession auth = open(project)) {
             List<String> push = new ArrayList<>(List.of("git", "--git-dir", bare.toString(), "push"));
@@ -195,13 +216,19 @@ public class MergeService {
             GitResult result = runner.run(null, key, taskId, cancelCheck, deadlineMillis, auth.env(),
                     push.toArray(String[]::new));
             if (result.ok()) {
-                runner.run(null, key, taskId, cancelCheck, deadlineMillis,
-                        "git", "--git-dir", bare.toString(), "update-ref", "-d", cacheRef);
+                deleteBareRef(bare, key, taskId, cancelCheck, deadlineMillis, cacheRef);
+                deleteBareRef(bare, key, taskId, cancelCheck, deadlineMillis, remoteTargetRef);
             }
             return result;
         } catch (GitAuthException e) {
             return new GitResult(1, e.getMessage());
         }
+    }
+
+    /** 标记为跳过推送的 AUTO3 成功结果（日志与摘要据此区分普通推送）。 */
+    public static boolean isPushSkipped(GitResult result) {
+        return result != null && result.ok() && result.output() != null
+                && result.output().contains(PUSH_SKIPPED_MARK);
     }
 
     /** design §4.4 seed 判定命令序列。 */
@@ -246,13 +273,44 @@ public class MergeService {
     /** 远程：普通本地 push 到 bare 命名空间 refs/one-build/targets/&lt;target&gt;（无认证、无 force）。 */
     private GitResult landRemote(Project project, Path temp, String key, Long taskId,
                                  BooleanSupplier cancelCheck, long deadlineMillis,
-                                 Map<String, String> env, String target) {
-        if (!Files.exists(gitService.barePath(project.getId()))) {
+                                 Map<String, String> env, String target, String remoteTargetSha) {
+        Path bare = gitService.barePath(project.getId());
+        if (!Files.exists(bare)) {
             gitService.ensureBare(project);
         }
-        return runner.run(temp, key, taskId, cancelCheck, deadlineMillis, Map.of(),
-                "git", "push", gitService.barePath(project.getId()).toString(),
-                "HEAD:refs/one-build/targets/" + target);
+        GitResult push = runner.run(temp, key, taskId, cancelCheck, deadlineMillis, Map.of(),
+                "git", "push", bare.toString(), "HEAD:refs/one-build/targets/" + target);
+        if (push.ok()) {
+            String remoteTargetRef = REMOTE_TARGET_PREFIX + target;
+            if (remoteTargetSha == null || remoteTargetSha.isBlank()) {
+                deleteBareRef(bare, key, taskId, cancelCheck, deadlineMillis, remoteTargetRef);
+            } else {
+                runner.run(null, key, taskId, cancelCheck, deadlineMillis,
+                        "git", "--git-dir", bare.toString(), "update-ref", remoteTargetRef, remoteTargetSha);
+            }
+        }
+        return push;
+    }
+
+    /** 记录本次 AUTO2 拉取到的远端目标分支提交（用于 AUTO3 无变化跳过推送）。 */
+    private String bareRefSha(Path bare, String key, Long taskId, BooleanSupplier cancelCheck,
+                              long deadlineMillis, String ref) {
+        GitResult result = runner.run(null, key, taskId, cancelCheck, deadlineMillis,
+                "git", "--git-dir", bare.toString(), "rev-parse", "--verify", "--quiet", ref);
+        return result.ok() ? firstLine(result.output()) : "";
+    }
+
+    private void deleteBareRef(Path bare, String key, Long taskId, BooleanSupplier cancelCheck,
+                               long deadlineMillis, String ref) {
+        runner.run(null, key, taskId, cancelCheck, deadlineMillis,
+                "git", "--git-dir", bare.toString(), "update-ref", "-d", ref);
+    }
+
+    private String firstLine(String text) {
+        if (text == null || text.isBlank()) {
+            return "";
+        }
+        return text.strip().split("\n")[0].strip();
     }
 
     /** FILE_PATH：push 前 HEAD detach（spike 结论），普通 push 回源仓库；冲突/失败/未推进恢复符号 HEAD。 */

@@ -28,4 +28,15 @@ public final class CurrentUser {
         }
         return authentication.getName();
     }
+
+    /** 当前登录用户是否管理员（ROLE_ADMIN）。 */
+    public static boolean isAdmin() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication == null || !authentication.isAuthenticated()
+                || "anonymousUser".equals(authentication.getPrincipal())) {
+            return false;
+        }
+        return authentication.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()));
+    }
 }

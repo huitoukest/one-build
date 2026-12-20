@@ -81,6 +81,13 @@ public class AuthController {
             SecurityContextHolder.setContext(context);
             securityContextRepository.saveContext(context, request, response);
             userRepository.findByUsername(authentication.getName()).ifPresent(user -> {
+                // 既有 bcrypt 行在成功登录后惰性升级为 md5+salt（新写入一律 md5+salt）
+                if (user.getPasswordHash() != null
+                        && !user.getPasswordHash().startsWith(Md5SaltPasswordEncoder.PREFIX)) {
+                    user.setPasswordHash(passwordEncoder.encode(body.password()));
+                    user.setUpdatedAt(LocalDateTime.now());
+                    userRepository.save(user);
+                }
                 HttpSession session = request.getSession(false);
                 if (session != null) {
                     session.setAttribute(SessionVersionFilter.SESSION_VERSION_ATTRIBUTE,
