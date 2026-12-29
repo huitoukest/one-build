@@ -48,6 +48,17 @@ public class MergeTask {
     private String message;
     private String callbackToken;
     private Boolean forceCancelled;
+    private Long triggerRuleId;
+    private String triggerRuleName;
+    private String triggerSource;
+    private String triggerEventType;
+    private String triggerBranch;
+    private String triggerTag;
+    private String triggerCommitSha;
+    private String triggerActor;
+    private String triggerMrId;
+    private String triggerDeliveryId;
+    private String triggerParams;
     private String errorMsg;
     private String conflictBranch;
     private Long createdBy;

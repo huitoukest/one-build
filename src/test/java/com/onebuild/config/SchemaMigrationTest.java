@@ -116,9 +116,14 @@ class SchemaMigrationTest {
         assertEquals(1, jdbc.queryForObject(
                 "select count(*) from schema_version where version = 4", Integer.class));
         assertEquals(1, jdbc.queryForObject(
+                "select count(*) from schema_version where version = 5", Integer.class));
+        assertEquals(1, jdbc.queryForObject(
                 "select count(*) from information_schema.tables "
                         + "where table_schema = 'PUBLIC' and table_name = 'BRANCH_CLEANUP_POLICY'",
                 Integer.class));
+        for (String table : List.of("trigger_token", "trigger_rule", "trigger_history", "webhook_delivery")) {
+            assertTrue(tableExists(table), "v5 迁移后应存在表 " + table);
+        }
         assertEquals(1, jdbc.queryForObject(
                 "select count(*) from information_schema.columns "
                         + "where table_schema = 'PUBLIC' and table_name = 'PROJECT' and column_name = 'OWNER_ID'",

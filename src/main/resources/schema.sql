@@ -317,3 +317,90 @@ ALTER TABLE trigger_config ADD COLUMN IF NOT EXISTS owner_id BIGINT;
 ALTER TABLE trigger_step ADD COLUMN IF NOT EXISTS owner_id BIGINT;
 ALTER TABLE project_verify_config ADD COLUMN IF NOT EXISTS owner_id BIGINT;
 CREATE INDEX IF NOT EXISTS idx_cleanup_policy_project ON branch_cleanup_policy (project_id);
+
+-- schema v5（Sprint 2.5）：事件触发规则、触发历史、多级令牌、Webhook 去重、任务触发上下文
+-- 2.5 新增对外主键统一使用雪花 ID（BIGINT 非自增，由应用生成）
+CREATE TABLE IF NOT EXISTS trigger_token (
+    id BIGINT PRIMARY KEY,
+    name VARCHAR(128) NOT NULL,
+    scope_type VARCHAR(16) NOT NULL,
+    scope_id BIGINT,
+    environment_ids VARCHAR(1024),
+    token_hash VARCHAR(64) NOT NULL,
+    token_cipher CLOB NOT NULL,
+    expires_at TIMESTAMP,
+    revoked_at TIMESTAMP,
+    owner_id BIGINT,
+    created_by VARCHAR(64),
+    created_at TIMESTAMP,
+    updated_at TIMESTAMP,
+    CONSTRAINT uk_trigger_token_hash UNIQUE (token_hash)
+);
+-- 已存在 v5 库升级：项目令牌可选限定环境集合（逗号分隔环境 ID；空=项目全部环境可用）
+ALTER TABLE trigger_token ADD COLUMN IF NOT EXISTS environment_ids VARCHAR(1024);
+CREATE INDEX IF NOT EXISTS idx_trigger_token_scope ON trigger_token (scope_type, scope_id);
+CREATE INDEX IF NOT EXISTS idx_trigger_token_created ON trigger_token (created_at);
+
+CREATE TABLE IF NOT EXISTS trigger_rule (
+    id BIGINT PRIMARY KEY,
+    name VARCHAR(128) NOT NULL,
+    environment_id BIGINT NOT NULL,
+    project_id BIGINT,
+    source_branches VARCHAR(1024),
+    event_type VARCHAR(16) NOT NULL,
+    branch_filter VARCHAR(256),
+    tag_filter VARCHAR(256),
+    mr_source_filter VARCHAR(256),
+    mr_target_filter VARCHAR(256),
+    cron_expression VARCHAR(128),
+    condition_key VARCHAR(64) NOT NULL,
+    enabled BOOLEAN DEFAULT TRUE NOT NULL,
+    owner_id BIGINT,
+    created_by VARCHAR(64),
+    created_at TIMESTAMP,
+    updated_at TIMESTAMP,
+    CONSTRAINT uk_trigger_rule_condition UNIQUE (condition_key)
+);
+CREATE INDEX IF NOT EXISTS idx_trigger_rule_env ON trigger_rule (environment_id);
+CREATE INDEX IF NOT EXISTS idx_trigger_rule_project ON trigger_rule (project_id);
+CREATE INDEX IF NOT EXISTS idx_trigger_rule_event ON trigger_rule (event_type);
+
+CREATE TABLE IF NOT EXISTS trigger_history (
+    id BIGINT PRIMARY KEY,
+    rule_id BIGINT,
+    rule_name VARCHAR(128),
+    project_id BIGINT,
+    environment_id BIGINT,
+    source VARCHAR(16),
+    event_type VARCHAR(16),
+    event_summary VARCHAR(1024),
+    delivery_id VARCHAR(128),
+    result VARCHAR(32),
+    error_msg VARCHAR(1024),
+    task_id BIGINT,
+    actor VARCHAR(128),
+    created_at TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_trigger_history_created ON trigger_history (created_at);
+CREATE INDEX IF NOT EXISTS idx_trigger_history_rule ON trigger_history (rule_id);
+CREATE INDEX IF NOT EXISTS idx_trigger_history_result ON trigger_history (result);
+
+CREATE TABLE IF NOT EXISTS webhook_delivery (
+    id BIGINT PRIMARY KEY,
+    provider VARCHAR(16) NOT NULL,
+    delivery_id VARCHAR(128) NOT NULL,
+    received_at TIMESTAMP,
+    CONSTRAINT uk_webhook_delivery UNIQUE (provider, delivery_id)
+);
+
+ALTER TABLE merge_task ADD COLUMN IF NOT EXISTS trigger_rule_id BIGINT;
+ALTER TABLE merge_task ADD COLUMN IF NOT EXISTS trigger_rule_name VARCHAR(128);
+ALTER TABLE merge_task ADD COLUMN IF NOT EXISTS trigger_source VARCHAR(16);
+ALTER TABLE merge_task ADD COLUMN IF NOT EXISTS trigger_event_type VARCHAR(16);
+ALTER TABLE merge_task ADD COLUMN IF NOT EXISTS trigger_branch VARCHAR(256);
+ALTER TABLE merge_task ADD COLUMN IF NOT EXISTS trigger_tag VARCHAR(256);
+ALTER TABLE merge_task ADD COLUMN IF NOT EXISTS trigger_commit_sha VARCHAR(64);
+ALTER TABLE merge_task ADD COLUMN IF NOT EXISTS trigger_actor VARCHAR(128);
+ALTER TABLE merge_task ADD COLUMN IF NOT EXISTS trigger_mr_id VARCHAR(64);
+ALTER TABLE merge_task ADD COLUMN IF NOT EXISTS trigger_delivery_id VARCHAR(128);
+ALTER TABLE merge_task ADD COLUMN IF NOT EXISTS trigger_params CLOB;

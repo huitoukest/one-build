@@ -51,18 +51,24 @@ public class SecurityConfig {
         CsrfTokenRequestAttributeHandler requestHandler = new CsrfTokenRequestAttributeHandler();
         http.csrf(csrf -> csrf
                 .csrfTokenRepository(CookieCsrfTokenRepository.withHttpOnlyFalse())
-                .csrfTokenRequestHandler(requestHandler));
+                .csrfTokenRequestHandler(requestHandler)
+                // 外部入站触发：Webhook 与 Bearer 开放 API 无浏览器 CSRF，使用平台验签/令牌鉴权
+                .ignoringRequestMatchers("/api/webhooks/**", "/api/open/trigger"));
         http.authorizeHttpRequests(auth -> auth
                 .requestMatchers("/api/auth/login", "/api/auth/csrf", "/api/health",
+                        "/api/webhooks/**", "/api/open/trigger",
                         "/", "/login.html", "/index.html", "/tasks.html", "/admin.html",
                         "/steps.html", "/environments.html", "/credentials.html", "/settings.html",
-                        "/audit.html", "/users.html",
+                        "/audit.html", "/users.html", "/triggers.html",
                         "/css/**", "/js/**", "/vendor/**", "/favicon.ico", "/error").permitAll()
                 // 审计查询、清理策略/执行、强制取消仅管理员
                 .requestMatchers("/api/audit-logs", "/api/audit-logs/**").hasRole("ADMIN")
                 .requestMatchers("/api/projects/*/cleanup-policy", "/api/projects/*/cleanup/run")
                 .hasRole("ADMIN")
                 .requestMatchers("/api/tasks/*/force-cancel").hasRole("ADMIN")
+                .requestMatchers("/api/trigger-rules", "/api/trigger-rules/**").hasRole("ADMIN")
+                .requestMatchers("/api/trigger-histories", "/api/trigger-histories/**").hasRole("ADMIN")
+                .requestMatchers("/api/trigger-tokens", "/api/trigger-tokens/**").hasRole("ADMIN")
                 // 用户管理 / 配置管理仅管理员；普通用户仅项目选入、部署、查看任务与日志
                 .requestMatchers("/api/users", "/api/users/**").hasRole("ADMIN")
                 .requestMatchers("/api/credentials", "/api/credentials/**").hasRole("ADMIN")

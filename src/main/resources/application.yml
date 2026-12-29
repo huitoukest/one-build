@@ -85,6 +85,9 @@ one-build:
   retention:
     task-days: 180
     cleanup-cron: "0 30 3 * * *"
+  id:
+    datacenter-id: 0
+    worker-id: 0
   init:
     # default-timeout-seconds 已废弃（A-3）：类型 1 预处理步骤缺省超时统一取 step.default-timeout-seconds=600
     dir: init                      # 相对 <home>；类型 1 预处理步骤目录根

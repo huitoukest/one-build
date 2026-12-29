@@ -11,6 +11,7 @@ import org.springframework.jdbc.datasource.init.ScriptUtils;
 
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -39,6 +40,33 @@ class SchemaIdempotencyTest {
         assertTrue(tableExists(jdbcTemplate, "BRANCH_CLEANUP_POLICY"));
         assertTrue(columnExists(jdbcTemplate, "BRANCH_CLEANUP_POLICY", "OWNER_ID"));
         assertEquals(1, indexCount(jdbcTemplate, "IDX_CLEANUP_POLICY_PROJECT"));
+        for (String table : List.of("TRIGGER_TOKEN", "TRIGGER_RULE", "TRIGGER_HISTORY", "WEBHOOK_DELIVERY")) {
+            assertTrue(tableExists(jdbcTemplate, table), "缺少 2.5 表 " + table);
+        }
+        for (String column : List.of("TRIGGER_RULE_ID", "TRIGGER_RULE_NAME", "TRIGGER_SOURCE",
+                "TRIGGER_EVENT_TYPE", "TRIGGER_BRANCH", "TRIGGER_TAG", "TRIGGER_COMMIT_SHA",
+                "TRIGGER_ACTOR", "TRIGGER_MR_ID", "TRIGGER_DELIVERY_ID", "TRIGGER_PARAMS")) {
+            assertTrue(columnExists(jdbcTemplate, "MERGE_TASK", column), "缺少 merge_task." + column);
+        }
+        assertTrue(columnExists(jdbcTemplate, "TRIGGER_TOKEN", "ENVIRONMENT_IDS"));
+        for (String constraint : List.of("UK_TRIGGER_RULE_CONDITION", "UK_TRIGGER_TOKEN_HASH",
+                "UK_WEBHOOK_DELIVERY")) {
+            assertEquals(1, jdbcTemplate.queryForObject(
+                    "select count(*) from information_schema.table_constraints where constraint_name = ?",
+                    Integer.class, constraint), "缺少唯一约束 " + constraint);
+        }
+        assertEquals("NO", jdbcTemplate.queryForObject(
+                "select is_identity from information_schema.columns "
+                        + "where table_name = 'TRIGGER_RULE' and column_name = 'ID'", String.class),
+                "trigger_rule.id 不得为自增");
+        assertEquals("NO", jdbcTemplate.queryForObject(
+                "select is_identity from information_schema.columns "
+                        + "where table_name = 'TRIGGER_HISTORY' and column_name = 'ID'", String.class),
+                "trigger_history.id 不得为自增");
+        assertEquals("NO", jdbcTemplate.queryForObject(
+                "select is_identity from information_schema.columns "
+                        + "where table_name = 'TRIGGER_TOKEN' and column_name = 'ID'", String.class),
+                "trigger_token.id 不得为自增");
     }
 
     /** 旧库升级：schema v2 结构（新列/新索引均不存在）上执行 schema.sql 两次，须幂等且补齐全部新列与新索引。 */
@@ -83,6 +111,12 @@ class SchemaIdempotencyTest {
                 "select step_category from trigger_step where name = '旧步骤'", Integer.class));
         assertEquals(1, jdbc.queryForObject("select count(*) from schema_version where version = 2",
                 Integer.class));
+        for (String table : List.of("TRIGGER_TOKEN", "TRIGGER_RULE", "TRIGGER_HISTORY", "WEBHOOK_DELIVERY")) {
+            assertTrue(tableExists(jdbc, table), "旧库升级后缺少 2.5 表 " + table);
+        }
+        assertTrue(columnExists(jdbc, "MERGE_TASK", "TRIGGER_RULE_ID"));
+        assertTrue(columnExists(jdbc, "MERGE_TASK", "TRIGGER_RULE_NAME"));
+        assertTrue(columnExists(jdbc, "MERGE_TASK", "TRIGGER_PARAMS"));
     }
 
     /** 用户真实旧库（schema_version=1）升级：schema.sql 两次不报错，v1 缺失的全部列与索引补齐。 */

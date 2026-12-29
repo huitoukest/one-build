@@ -22,6 +22,14 @@ public class AppProperties {
     private Verify verify = new Verify();
     private Cleanup cleanup = new Cleanup();
     private Retention retention = new Retention();
+    private Id id = new Id();
+
+    /** 雪花 ID 配置（2.5）：5 位数据中心 + 5 位工作节点（0..31），单机默认 0/0。 */
+    @Data
+    public static class Id {
+        private int datacenterId = 0;
+        private int workerId = 0;
+    }
 
     @Data
     public static class Admin {

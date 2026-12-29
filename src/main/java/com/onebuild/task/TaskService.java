@@ -118,6 +118,17 @@ public class TaskService {
     }
 
     public Map<String, Object> createTriggerTask(Long projectId, Long environmentId, List<String> sources) {
+        return createTriggerTaskInternal(projectId, environmentId, sources, null);
+    }
+
+    /** 由触发规则/事件/开放 API 创建 TRIGGER 任务；ctx 写入任务触发来源并供 OB_TRIGGER_* 注入。 */
+    public Map<String, Object> createTriggerTaskFromRule(Long projectId, Long environmentId,
+                                                         List<String> sources, TriggerTaskContext ctx) {
+        return createTriggerTaskInternal(projectId, environmentId, sources, ctx);
+    }
+
+    private Map<String, Object> createTriggerTaskInternal(Long projectId, Long environmentId,
+                                                           List<String> sources, TriggerTaskContext ctx) {
         Project project = requireProject(projectId);
         Environment environment = environmentRepository.findByIdAndDeletedAtIsNull(environmentId)
                 .orElseThrow(() -> ApiException.badRequest("环境不存在"));
@@ -164,11 +175,28 @@ public class TaskService {
         Long ownerId = ownerService.currentOwnerId();
         task.setCreatedBy(ownerId == null ? 0L : ownerId);
         task.setCreatedByName(CurrentUser.username());
+        if (ctx == null) {
+            task.setTriggerSource("MANUAL");
+        } else {
+            task.setTriggerSource(ctx.source());
+            task.setTriggerRuleId(ctx.ruleId());
+            task.setTriggerRuleName(ctx.ruleName());
+            task.setTriggerEventType(ctx.eventType());
+            task.setTriggerBranch(ctx.branch());
+            task.setTriggerTag(ctx.tag());
+            task.setTriggerCommitSha(ctx.commitSha());
+            task.setTriggerActor(ctx.actor());
+            task.setTriggerMrId(ctx.mrId());
+            task.setTriggerDeliveryId(ctx.deliveryId());
+            task.setTriggerParams(ctx.paramsJson());
+        }
         persistWithLock(task, ownerId);
         orchestrator.runTriggerAsync(task.getId());
         auditService.record("CREATE", "TASK", String.valueOf(task.getId()),
                 "新建部署任务：项目 " + projectId + "，环境 " + environmentId + "，来源 "
-                        + String.join(",", normalized));
+                        + String.join(",", normalized)
+                        + "，triggerSource=" + task.getTriggerSource()
+                        + (ctx != null && ctx.ruleId() != null ? "，ruleId=" + ctx.ruleId() : ""));
         return view(task);
     }
 
@@ -370,6 +398,17 @@ public class TaskService {
         map.put("autoCommitSha", task.getAutoCommitSha());
         map.put("createdByName", task.getCreatedByName());
         map.put("forceCancelled", Boolean.TRUE.equals(task.getForceCancelled()));
+        map.put("triggerRuleId", task.getTriggerRuleId() == null ? null : String.valueOf(task.getTriggerRuleId()));
+        map.put("triggerRuleName", task.getTriggerRuleName());
+        map.put("triggerSource", task.getTriggerSource());
+        map.put("triggerEventType", task.getTriggerEventType());
+        map.put("triggerBranch", task.getTriggerBranch());
+        map.put("triggerTag", task.getTriggerTag());
+        map.put("triggerCommitSha", task.getTriggerCommitSha());
+        map.put("triggerActor", task.getTriggerActor());
+        map.put("triggerMrId", task.getTriggerMrId());
+        map.put("triggerDeliveryId", task.getTriggerDeliveryId());
+        map.put("triggerParams", task.getTriggerParams());
         map.put("verifyAttempts", task.getVerifyAttempts());
         map.put("lastVerifyStatus", task.getLastVerifyStatus());
         map.put("lastVerifyMessage", task.getLastVerifyMessage());

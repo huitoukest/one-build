@@ -35,7 +35,8 @@ public class DatabaseInitializer implements ApplicationRunner {
 
     private static final Logger log = LoggerFactory.getLogger(DatabaseInitializer.class);
     private static final int V3_VERSION = 3;
-    private static final int SCHEMA_VERSION = 4;
+    private static final int V4_VERSION = 4;
+    private static final int SCHEMA_VERSION = 5;
     private static final int INIT_TEMP_BASE = -300000;
 
     private final JdbcTemplate jdbcTemplate;
@@ -75,6 +76,7 @@ public class DatabaseInitializer implements ApplicationRunner {
     private void runMigrations() {
         migrateToV3();
         migrateToV4();
+        migrateToV5();
     }
 
     private void migrateToV3() {
@@ -97,14 +99,31 @@ public class DatabaseInitializer implements ApplicationRunner {
     /** v4 无旧数据转换；仅校验 schema.sql 幂等建表/补列/索引已生效，再记录版本。 */
     private void migrateToV4() {
         txTemplate.executeWithoutResult(status -> {
-            if (versionExists(SCHEMA_VERSION)) {
+            if (versionExists(V4_VERSION)) {
                 return;
             }
             try {
                 verifyV4Schema();
-                jdbcTemplate.update("insert into schema_version(version) values (?)", SCHEMA_VERSION);
+                jdbcTemplate.update("insert into schema_version(version) values (?)", V4_VERSION);
             } catch (RuntimeException e) {
                 log.error("v4 结构校验失败，事务回滚（schema_version 不置 4，下次启动重试）", e);
+                throw e;
+            }
+            log.info("数据库迁移至 schema_version={} 完成", V4_VERSION);
+        });
+    }
+
+    /** v5 无旧数据转换；校验 2.5 新表与 merge_task 触发上下文字段已由 schema.sql 幂等创建，再记录版本。 */
+    private void migrateToV5() {
+        txTemplate.executeWithoutResult(status -> {
+            if (versionExists(SCHEMA_VERSION)) {
+                return;
+            }
+            try {
+                verifyV5Schema();
+                jdbcTemplate.update("insert into schema_version(version) values (?)", SCHEMA_VERSION);
+            } catch (RuntimeException e) {
+                log.error("v5 结构校验失败，事务回滚（schema_version 不置 5，下次启动重试）", e);
                 throw e;
             }
             log.info("数据库迁移至 schema_version={} 完成", SCHEMA_VERSION);
@@ -132,6 +151,33 @@ public class DatabaseInitializer implements ApplicationRunner {
                 Integer.class, "IDX_CLEANUP_POLICY_PROJECT");
         if (indexCount == null || indexCount < 1) {
             throw new IllegalStateException("缺少 idx_cleanup_policy_project 索引，v4 迁移中止");
+        }
+    }
+
+    private void verifyV5Schema() {
+        for (String table : List.of("trigger_token", "trigger_rule", "trigger_history", "webhook_delivery")) {
+            if (!tableExists(table)) {
+                throw new IllegalStateException("缺少 " + table + " 表，v5 迁移中止");
+            }
+        }
+        if (!tableExists("trigger_token") || !columnExists("trigger_token", "ENVIRONMENT_IDS")) {
+            throw new IllegalStateException("缺少 trigger_token.environment_ids 列，v5 迁移中止");
+        }
+        for (String column : List.of("TRIGGER_RULE_ID", "TRIGGER_RULE_NAME", "TRIGGER_SOURCE", "TRIGGER_EVENT_TYPE",
+                "TRIGGER_BRANCH", "TRIGGER_TAG", "TRIGGER_COMMIT_SHA", "TRIGGER_ACTOR",
+                "TRIGGER_MR_ID", "TRIGGER_DELIVERY_ID", "TRIGGER_PARAMS")) {
+            if (!columnExists("merge_task", column)) {
+                throw new IllegalStateException("缺少 merge_task." + column + " 列，v5 迁移中止");
+            }
+        }
+        for (String constraint : List.of("UK_TRIGGER_RULE_CONDITION", "UK_TRIGGER_TOKEN_HASH",
+                "UK_WEBHOOK_DELIVERY")) {
+            Integer count = jdbcTemplate.queryForObject(
+                    "select count(*) from information_schema.table_constraints where constraint_name = ?",
+                    Integer.class, constraint);
+            if (count == null || count < 1) {
+                throw new IllegalStateException("缺少唯一约束 " + constraint + "，v5 迁移中止");
+            }
         }
     }
 

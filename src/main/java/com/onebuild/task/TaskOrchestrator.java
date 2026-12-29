@@ -352,6 +352,7 @@ public class TaskOrchestrator {
                 personalEnv, task.getAutoBranch(), task.getSourceBranches(),
                 task.getId(), root, task.getAutoCommitSha(), "1");
         env.put("OB_INIT_DIR", initDir(task).toString());
+        injectTriggerVars(env, task);
         injectStepResults(env, priorSteps);
         env.putAll(parseEnv(step.getEnvJson()));
         try {
@@ -1016,6 +1017,21 @@ public class TaskOrchestrator {
         }
         int max = Math.max(2000, props.getStep().getExcerptMaxChars());
         return text.length() > max ? text.substring(text.length() - max) : text;
+    }
+
+    void injectTriggerVars(Map<String, String> env, MergeTask task) {
+        env.put("OB_TRIGGER_SOURCE", nullToEmpty(task.getTriggerSource()));
+        env.put("OB_TRIGGER_EVENT", nullToEmpty(task.getTriggerEventType()));
+        env.put("OB_TRIGGER_RULE_ID",
+                task.getTriggerRuleId() == null ? "" : String.valueOf(task.getTriggerRuleId()));
+        env.put("OB_TRIGGER_RULE_NAME", nullToEmpty(task.getTriggerRuleName()));
+        env.put("OB_TRIGGER_BRANCH", nullToEmpty(task.getTriggerBranch()));
+        env.put("OB_TRIGGER_TAG", nullToEmpty(task.getTriggerTag()));
+        env.put("OB_TRIGGER_COMMIT_SHA", nullToEmpty(task.getTriggerCommitSha()));
+        env.put("OB_TRIGGER_ACTOR", nullToEmpty(task.getTriggerActor()));
+        env.put("OB_TRIGGER_MR_ID", nullToEmpty(task.getTriggerMrId()));
+        env.put("OB_TRIGGER_DELIVERY_ID", nullToEmpty(task.getTriggerDeliveryId()));
+        env.put("OB_TRIGGER_PARAMS", nullToEmpty(task.getTriggerParams()));
     }
 
     private void injectStepResults(Map<String, String> env, List<StepResultView> priorSteps) {
