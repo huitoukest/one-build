@@ -372,7 +372,17 @@ window.OB = (function () {
         SUCCESS: ['成功', 'ok'],
         FAILED: ['失败', 'bad'],
         CANCELLED: ['已取消', 'off'],
+        FORCE_CANCELLED: ['强制取消', 'bad'],
         RUNNING: ['运行中', 'info'],
+        PENDING: ['待执行', 'off'],
+        INITIALIZING: ['预处理', 'info'],
+        MERGING: ['自动合并', 'info'],
+        PUSHING: ['推送目标分支', 'info'],
+        PREPARING: ['准备工作空间', 'info'],
+        EXECUTING: ['执行步骤', 'info'],
+        VERIFYING: ['部署后验证', 'info'],
+        INTERRUPTED: ['已中断', 'off'],
+        SKIPPED: ['已跳过', 'off'],
         ENABLED: ['启用', 'ok'],
         DISABLED: ['禁用', 'off'],
         BUSY: ['忙碌', 'busy'],
@@ -427,7 +437,8 @@ window.OB = (function () {
 
     function isAdminPage() {
         const page = document.body ? document.body.getAttribute('data-page') : '';
-        return page === 'steps' || page === 'environments' || page === 'credentials';
+        return page === 'steps' || page === 'environments' || page === 'credentials'
+            || page === 'audit' || page === 'users';
     }
 
     /** 管理员专属节点带 data-admin-only，普通用户隐藏。 */
@@ -477,6 +488,9 @@ window.OB = (function () {
         steps: '步骤',
         environments: '环境',
         credentials: '凭证',
+        audit: '审计日志',
+        'audit-logs': '审计日志',
+        users: '用户管理',
         settings: '个人设置',
         recycle: '回收站'
     };
@@ -487,6 +501,8 @@ window.OB = (function () {
         'steps.html': '步骤',
         'environments.html': '环境',
         'credentials.html': '凭证',
+        'audit.html': '审计日志',
+        'users.html': '用户管理',
         'settings.html': '个人设置'
     };
 

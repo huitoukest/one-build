@@ -48,7 +48,6 @@ public class MergeTask {
     private String message;
     private String callbackToken;
     private Boolean forceCancelled;
-    private Long undoOfTaskId;
     private String errorMsg;
     private String conflictBranch;
     private Long createdBy;

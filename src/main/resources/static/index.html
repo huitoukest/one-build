@@ -18,6 +18,8 @@
         <a data-nav="steps" data-admin-only class="ob-tab" href="steps.html#/steps">步骤</a>
         <a data-nav="environments" data-admin-only class="ob-tab" href="environments.html#/environments">环境</a>
         <a data-nav="credentials" data-admin-only class="ob-tab" href="credentials.html#/credentials">凭证</a>
+        <a data-nav="audit" data-admin-only class="ob-tab" href="audit.html#/audit-logs">审计日志</a>
+        <a data-nav="users" data-admin-only class="ob-tab" href="users.html#/users">用户管理</a>
     </nav>
     <div class="ob-topbar-right">
         <a data-nav="settings" class="ob-tab" href="settings.html#/settings">个人设置</a>
@@ -113,6 +115,7 @@
                                 <h3>来源分支表</h3>
                                 <button id="pjRefreshBranches" type="button" class="btn ob-btn">手动刷新</button>
                             </div>
+                            <div class="hint pj-branch-cache-hint">分支列表来自服务端缓存，可手动刷新。</div>
                             <div class="pj-table-wrap">
                                 <table class="table pj-table">
                                     <thead><tr><th>分支</th><th>最后提交时间</th><th>最后提交人</th><th style="width:120px">操作</th></tr></thead>
@@ -228,10 +231,10 @@
                 </div>
             </div>
             <div id="pjLogSummary" class="pj-panel pj-summary"></div>
-            <div id="pjStages" class="pj-stage-grid"></div>
+            <div id="pjStages" class="pj-stages"></div>
             <div class="pj-panel pj-log-panel">
                 <div class="pj-log-head">
-                    <span class="hint">每步最多保留前 3000 行，可滚动查看；点击阶段卡「查看日志」过滤。</span>
+                    <span class="hint">每步最多保留前 3000 行，可滚动查看；点击步骤方框「查看日志」过滤。</span>
                     <button id="pjLogRefresh" type="button" class="btn ob-btn">刷新日志</button>
                 </div>
                 <div id="pjLogLines" class="pj-log-lines"></div>

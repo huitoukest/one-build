@@ -67,6 +67,24 @@ one-build:
     shell: auto
   trigger:
     default-overall-timeout-seconds: 3600
+  verify:
+    default-timeout-seconds: 60
+    default-interval-seconds: 2
+    default-delay-seconds: 0
+    default-request-timeout-seconds: 5
+    max-response-bytes: 65536
+  cleanup:
+    enabled: true
+    retention-days: 30
+    time-basis: LAST_COMMIT_OR_LAST_USED
+    trigger-events: DAILY
+    include-regex: ""
+    exclude-regex: ""
+    keep-latest-count: 20
+    daily-cron: "0 0 3 * * *"
+  retention:
+    task-days: 180
+    cleanup-cron: "0 30 3 * * *"
   init:
     # default-timeout-seconds 已废弃（A-3）：类型 1 预处理步骤缺省超时统一取 step.default-timeout-seconds=600
     dir: init                      # 相对 <home>；类型 1 预处理步骤目录根

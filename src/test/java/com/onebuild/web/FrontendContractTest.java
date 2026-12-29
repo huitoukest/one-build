@@ -19,7 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * 前端静态契约测试（M7 终版）。
  *
- * - 6 业务页 + 登录/兼容页本地 Bootstrap、无 CDN；6 tab / 无侧栏 / 激活态 / admin.html 重定向。
+ * - 8 业务页 + 登录/兼容页本地 Bootstrap、无 CDN；8 tab / 无侧栏 / 激活态 / admin.html 重定向。
  * - 时间格式 YYYY-MM-DD HH:MM:SS、耗时、分页、弹窗等共享组件。
  * - 页面级关键区块（项目/任务/步骤/环境/凭证/设置）存在性。
  * - R1 关键逻辑字符串守卫（admin.js 已迁移→指向 environments.js/steps.js）；admin.js 删除后无引用。
@@ -33,16 +33,18 @@ class FrontendContractTest {
     private static final String BOOTSTRAP_JS = "/vendor/bootstrap/5.3/bootstrap.bundle.min.js";
     private static final String NEW_DOC_WORDING = "允许本地内置 Bootstrap 5.3";
 
-    /** 6 个业务页及其 body[data-page] / 导航 key。 */
+    /** 8 个业务页及其 body[data-page] / 导航 key（Sprint 2.4：审计日志与用户管理顶层 tab）。 */
     private static final List<String> SHELL_PAGES = List.of(
-            "index.html", "tasks.html", "steps.html", "environments.html", "credentials.html", "settings.html");
+            "index.html", "tasks.html", "steps.html", "environments.html", "credentials.html",
+            "audit.html", "users.html", "settings.html");
     private static final List<String> PAGE_KEYS = List.of(
-            "projects", "tasks", "steps", "environments", "credentials", "settings");
+            "projects", "tasks", "steps", "environments", "credentials", "audit", "users", "settings");
     private static final List<String> NAV_KEYS = List.of(
-            "projects", "tasks", "steps", "environments", "credentials", "settings");
+            "projects", "tasks", "steps", "environments", "credentials", "audit", "users", "settings");
     /** 各页业务脚本（admin.js 已删除，不在此列）。 */
     private static final List<String> PAGE_SCRIPTS = List.of(
-            "projects.js", "tasks.js", "steps.js", "environments.js", "credentials.js", "settings.js");
+            "projects.js", "tasks.js", "steps.js", "environments.js", "credentials.js",
+            "audit.js", "users.js", "settings.js");
 
     /** 读取项目根相对路径的文本文件。 */
     private static String read(String relativePath) throws IOException {
@@ -133,9 +135,9 @@ class FrontendContractTest {
         }
     }
 
-    /** 6 业务页统一 6 tab、无侧栏、body[data-page]、面包屑/退出；激活态由 common.js + app.css 提供。 */
+    /** 8 业务页统一 8 tab、无侧栏、body[data-page]、面包屑/退出；激活态由 common.js + app.css 提供。 */
     @Test
-    void shellHasSixTabsAndNoSidebar() throws IOException {
+    void shellHasEightTabsAndNoSidebar() throws IOException {
         for (int i = 0; i < SHELL_PAGES.size(); i++) {
             String name = SHELL_PAGES.get(i);
             String html = page(name);
@@ -288,18 +290,27 @@ class FrontendContractTest {
         contains(page("settings.html"), "YYYY-MM-DD HH:MM:SS", "settings.html 时间格式");
     }
 
-    /** 简单用户管理：设置页管理员面板 + 普通用户隐藏配置导航/项目配置按钮与路由守卫。 */
+    /** 简单用户管理：用户管理顶层管理员 tab（独立 users.html）+ 普通用户隐藏配置导航/项目配置按钮与路由守卫。 */
     @Test
     void simpleUserManagementFrontendContract() throws IOException {
+        String usersHtml = page("users.html");
+        hasIds(usersHtml, "users.html", "usNewUsername", "usNewPassword",
+                "usAddUser", "usUserMsg", "usUserBody");
+        contains(usersHtml, "data-page=\"users\"", "users.html 页面 key");
+        contains(usersHtml, "data-nav=\"users\" data-admin-only", "users.html 用户管理顶层 tab 仅管理员");
+        contains(usersHtml, "bcrypt", "users.html 新密码 bcrypt 存储说明");
+        contains(usersHtml, "兼容旧 md5", "users.html 旧 md5 兼容说明");
+
         String settingsHtml = page("settings.html");
-        hasIds(settingsHtml, "settings.html", "stUsersPanel", "stNewUsername", "stNewPassword",
-                "stAddUser", "stUserMsg", "stUserBody");
-        contains(settingsHtml, "data-admin-only", "settings.html 用户管理仅管理员");
-        contains(settingsHtml, "md5+salt", "settings.html 密码存储说明");
+        absent(settingsHtml, "stUsersPanel", "settings.html 用户管理已迁移为顶层 tab");
+        absent(settingsHtml, "stNewUsername", "settings.html 不再包含用户管理表单");
+        contains(settingsHtml, "bcrypt", "settings.html 新密码 bcrypt 存储说明");
+        contains(settingsHtml, "兼容旧 md5", "settings.html 旧 md5 兼容说明");
 
         String common = js("common.js");
         contains(common, "data-admin-only", "common.js 角色可见性");
         contains(common, "function isAdminUser", "common.js 管理员判断");
+        contains(common, "page === 'users'", "common.js 用户管理页管理员守卫");
         contains(common, "location.replace('/index.html#/projects')", "common.js 非管理员配置页重定向");
 
         for (String name : SHELL_PAGES) {
@@ -307,6 +318,8 @@ class FrontendContractTest {
             contains(html, "data-nav=\"steps\" data-admin-only", name + " 步骤导航仅管理员");
             contains(html, "data-nav=\"environments\" data-admin-only", name + " 环境导航仅管理员");
             contains(html, "data-nav=\"credentials\" data-admin-only", name + " 凭证导航仅管理员");
+            contains(html, "data-nav=\"audit\" data-admin-only", name + " 审计日志导航仅管理员");
+            contains(html, "data-nav=\"users\" data-admin-only", name + " 用户管理导航仅管理员");
         }
 
         String index = page("index.html");
@@ -319,10 +332,11 @@ class FrontendContractTest {
 
         contains(js("projects.js"), "OB.isAdmin()", "projects.js 管理员路由/表单守卫");
         contains(js("tasks.js"), "仅任务发起人或管理员可取消", "tasks.js 取消权限提示");
-        String settings = js("settings.js");
+        String users = js("users.js");
         for (String needle : List.of("/api/users", "newPassword", "重置密码", "初始密码")) {
-            contains(settings, needle, "settings.js 用户管理");
+            contains(users, needle, "users.js 用户管理");
         }
+        absent(js("settings.js"), "/api/users", "settings.js 不再包含用户管理逻辑");
     }
 
     /** 统一加载态 + 项目页 A 方案（先渲染选入再异步加载分支）+ SSH 私钥帮助按钮契约。 */
@@ -341,7 +355,7 @@ class FrontendContractTest {
         contains(style, ".ob-global-loading", "app.css 全局加载条");
 
         for (String name : List.of("index.html", "tasks.html", "environments.html",
-                "credentials.html", "settings.html")) {
+                "credentials.html", "users.html")) {
             contains(page(name), "ob-loading-spinner", name + " 初始统一加载态");
         }
         contains(js("steps.js"), "OB.tableLoading(9, '正在加载步骤…')", "steps.js 统一加载态");
@@ -519,7 +533,8 @@ class FrontendContractTest {
         absent(tasks, "step: -1", "tasks.js 不应有 -1 日志下标");
         absent(tasks, "index < 0", "tasks.js 不应有仅 >=0 特判");
         absent(tasks, "mergeCardStatus", "tasks.js 不应保留合并卡状态函数");
-        contains(tasks, "task.steps", "tasks.js 统一时间线渲染");
+        contains(tasks, "detail.steps", "tasks.js 统一时间线渲染");
+        contains(tasks, "steps.slice()", "tasks.js 按 task stepIndex 排序渲染");
         contains(tasks, "stepCategory", "tasks.js 类别徽标");
         contains(tasks, "builtinKey", "tasks.js 内置标签");
         contains(tasks, "OB.ensureRoute('tasks')", "tasks.js 路由守卫");
@@ -549,6 +564,59 @@ class FrontendContractTest {
         contains(index, "GIT_HTTP", "index.html 远程 HTTP 类型");
         contains(index, "GIT_SSH", "index.html 远程 SSH 类型");
         absent(index, "预留", "index.html 远程类型不应标预留");
+    }
+
+    /** Sprint 2.4 前端静态契约：审计顶层 tab、验证步骤(自定义 Header)、步骤网格、清理/强制取消与缓存刷新（撤销功能已取消）。 */
+    @Test
+    void sprint24FrontendContract() throws IOException {
+        String auditHtml = page("audit.html");
+        hasIds(auditHtml, "audit.html", "auAction", "auTargetType", "auKeyword", "auFrom", "auTo",
+                "auSearch", "auReset", "auBody", "auPager");
+        contains(auditHtml, "data-nav=\"audit\" data-admin-only", "audit.html 审计顶层 tab");
+        contains(js("audit.js"), "/api/audit-logs?", "audit.js 审计接口");
+        contains(js("common.js"), "page === 'audit'", "common.js 审计页管理员守卫");
+        absent(js("common.js"), "openUndoModal", "common.js 不应含已取消的撤销弹窗");
+        absent(auditHtml, "value=\"UNDO\"", "audit.html 不应含已取消的 UNDO 审计筛选");
+        absent(js("audit.js"), "UNDO", "audit.js 不应含已取消的 UNDO 审计映射");
+
+        String settingsHtml = page("settings.html");
+        absent(settingsHtml, "stAudit", "settings.html 不再包含审计面板");
+
+        String steps = js("steps.js");
+        contains(steps, "VERIFY_HTTP", "steps.js 验证步骤模式");
+        contains(steps, "data-role=\"headers\"", "steps.js 自定义请求头编辑");
+        for (String field : List.of("expectedStatus", "expectedContent", "delaySeconds",
+                "timeoutSeconds", "intervalSeconds", "requestTimeoutSeconds")) {
+            contains(steps, field, "steps.js 验证配置字段 " + field);
+        }
+
+        String tasks = js("tasks.js");
+        contains(tasks, "tk-step-grid", "tasks.js 步骤方框网格");
+        contains(tasks, "force-cancel", "tasks.js 强制取消接口");
+        contains(tasks, "forceCancelled", "tasks.js 强制取消标识");
+        contains(tasks, "stepIndex", "tasks.js 统一 stepIndex");
+        absent(page("tasks.html"), "tkUndoBtn", "tasks.html 不应含已取消的撤销按钮");
+        absent(tasks, "undoOfTaskId", "tasks.js 不应含已取消的撤销来源标识");
+        absent(tasks, "openUndoModal", "tasks.js 不应含已取消的撤销弹窗");
+
+        String projects = js("projects.js");
+        contains(projects, "/branches/refresh", "projects.js 手动刷新缓存接口");
+        contains(projects, "/cleanup-policy", "projects.js 清理策略接口");
+        contains(projects, "/cleanup/run", "projects.js 手动清理接口");
+        contains(projects, "dryRun", "projects.js dry-run 预览");
+        contains(projects, "pj-step-grid", "projects.js 部署日志阶段步骤网格");
+        absent(projects, "撤销最近成功来源", "projects.js 不应含已取消的撤销入口");
+        absent(projects, "openUndoModal", "projects.js 不应含已取消的撤销弹窗");
+        contains(read("src/main/resources/static/css/tasks.css"), ".tk-step-grid", "tasks.css 步骤网格样式");
+
+        String style = css();
+        contains(style, ".ob-modal-card", "app.css 弹窗");
+        absent(style, ".ob-undo-", "app.css 不应含已取消的撤销弹窗样式");
+        // 原型的说明块不得进入实际界面
+        String staticAudit = js("audit.js") + js("users.js") + steps + tasks + projects;
+        absent(staticAudit, "原型说明（非界面元素）", "前端不应渲染原型说明块");
+        absent(page("audit.html") + page("settings.html") + page("users.html"),
+                "原型说明（非界面元素）", "页面不应渲染原型说明块");
     }
 
     /** 全局弹窗尺寸约束：所有 ob-modal-card 变体宽高 ≤ 视口 90%，超出时仅内容区内部滚动。 */

@@ -18,6 +18,8 @@
         <a data-nav="steps" data-admin-only class="ob-tab" href="steps.html#/steps">步骤</a>
         <a data-nav="environments" data-admin-only class="ob-tab" href="environments.html#/environments">环境</a>
         <a data-nav="credentials" data-admin-only class="ob-tab" href="credentials.html#/credentials">凭证</a>
+        <a data-nav="audit" data-admin-only class="ob-tab" href="audit.html#/audit-logs">审计日志</a>
+        <a data-nav="users" data-admin-only class="ob-tab" href="users.html#/users">用户管理</a>
     </nav>
     <div class="ob-topbar-right">
         <a data-nav="settings" class="ob-tab" href="settings.html#/settings">个人设置</a>
@@ -64,38 +66,13 @@
             </section>
         </div>
 
-        <section id="stUsersPanel" class="st-panel st-users" data-admin-only style="display:none">
-            <h3>用户管理（管理员）</h3>
-            <div class="st-user-form">
-                <div class="st-form-field">
-                    <label for="stNewUsername">用户名</label>
-                    <input id="stNewUsername" type="text" autocomplete="off" maxlength="64" placeholder="例如 zhangsan">
-                </div>
-                <div class="st-form-field">
-                    <label for="stNewPassword">初始密码（至少 8 位）</label>
-                    <input id="stNewPassword" type="password" autocomplete="new-password">
-                </div>
-                <button id="stAddUser" type="button" class="btn ob-btn primary">添加普通用户</button>
-            </div>
-            <div id="stUserMsg" class="st-pwd-err" role="alert"></div>
-            <div class="st-users-table-wrap">
-                <table class="table st-users-table">
-                    <thead><tr>
-                        <th>账号</th><th>角色</th><th>状态</th><th>创建时间</th>
-                        <th style="width:220px">操作</th>
-                    </tr></thead>
-                    <tbody id="stUserBody"><tr class="ob-loading-row"><td colspan="5"><span class="ob-loading" role="status"><span class="ob-loading-spinner" aria-hidden="true"></span><span>加载中…</span></span></td></tr></tbody>
-                </table>
-            </div>
-        </section>
-
         <section class="st-panel st-rules">
             <h3>业务规则</h3>
             <ul>
-                <li>个人设置 = 个人管理（账号信息 / 修改密码 / 偏好 / 会话安全）。</li>
+                <li>个人设置 = 个人管理（账号信息 / 修改密码 / 偏好 / 会话安全）；用户管理已独立为顶层管理员 tab「用户管理」。</li>
                 <li>新密码需与确认一致且长度不少于 8 位；原密码错误将提示，不会修改。</li>
                 <li>改密成功后当前会话失效并跳转登录页；会话超时以服务端实际配置为准。</li>
-                <li>管理员可在「用户管理」添加普通用户、手动重置密码（输入新密码）与启用/禁用；密码以 md5+salt 编码存储，不保存/展示明文。</li>
+                <li>管理员可在顶层「用户管理」tab 添加普通用户、手动重置密码（输入新密码）与启用/禁用；新密码以 bcrypt 编码存储（兼容旧 md5 记录并在登录后自动升级），不保存/展示明文。</li>
                 <li>普通用户登录后仅可项目选入、切换部署环境、部署/触发与查看任务/日志，不能配置项目、步骤、环境、凭证或管理用户。</li>
             </ul>
         </section>

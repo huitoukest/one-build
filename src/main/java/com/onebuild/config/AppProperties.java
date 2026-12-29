@@ -19,6 +19,9 @@ public class AppProperties {
     private Project project = new Project();
     private Instance instance = new Instance();
     private Scheduler scheduler = new Scheduler();
+    private Verify verify = new Verify();
+    private Cleanup cleanup = new Cleanup();
+    private Retention retention = new Retention();
 
     @Data
     public static class Admin {
@@ -98,5 +101,35 @@ public class AppProperties {
     @Data
     public static class Scheduler {
         private String timezone = "Asia/Shanghai";
+    }
+
+    /** 部署后验证步骤默认值（2.4）。 */
+    @Data
+    public static class Verify {
+        private int defaultTimeoutSeconds = 60;
+        private int defaultIntervalSeconds = 2;
+        private int defaultDelaySeconds = 0;
+        private int defaultRequestTimeoutSeconds = 5;
+        private int maxResponseBytes = 65536;
+    }
+
+    /** 分支清理全局默认（2.4）。 */
+    @Data
+    public static class Cleanup {
+        private boolean enabled = true;
+        private int retentionDays = 30;
+        private String timeBasis = "LAST_COMMIT_OR_LAST_USED";
+        private String triggerEvents = "DAILY";
+        private String includeRegex = "";
+        private String excludeRegex = "";
+        private int keepLatestCount = 20;
+        private String dailyCron = "0 0 3 * * *";
+    }
+
+    /** 任务与日志保留清理（2.4）。 */
+    @Data
+    public static class Retention {
+        private int taskDays = 180;
+        private String cleanupCron = "0 30 3 * * *";
     }
 }

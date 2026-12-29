@@ -29,6 +29,9 @@ public class TaskController {
     public record TriggerRequest(Long projectId, Long environmentId, List<String> sourceBranches) {
     }
 
+    public record ForceCancelRequest(String reason) {
+    }
+
     @PostMapping("/merge-tasks")
     public ApiResponse<Map<String, Object>> merge(@RequestBody MergeRequest request) {
         return ApiResponse.ok(service.createMergeTask(request.projectId(), request.sourceBranches()));
@@ -43,6 +46,13 @@ public class TaskController {
     @PostMapping("/tasks/{id}/cancel")
     public ApiResponse<Void> cancel(@PathVariable Long id) {
         service.cancel(id);
+        return ApiResponse.ok();
+    }
+
+    @PostMapping("/tasks/{id}/force-cancel")
+    public ApiResponse<Void> forceCancel(@PathVariable Long id,
+                                         @RequestBody(required = false) ForceCancelRequest request) {
+        service.forceCancel(id, request == null ? null : request.reason());
         return ApiResponse.ok();
     }
 

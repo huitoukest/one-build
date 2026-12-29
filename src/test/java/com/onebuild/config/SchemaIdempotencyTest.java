@@ -36,6 +36,9 @@ class SchemaIdempotencyTest {
                 "select count(*) from information_schema.indexes "
                         + "where index_name = 'UK_TRIGGER_CONFIG_BATCH'", Integer.class);
         assertEquals(1, indexes);
+        assertTrue(tableExists(jdbcTemplate, "BRANCH_CLEANUP_POLICY"));
+        assertTrue(columnExists(jdbcTemplate, "BRANCH_CLEANUP_POLICY", "OWNER_ID"));
+        assertEquals(1, indexCount(jdbcTemplate, "IDX_CLEANUP_POLICY_PROJECT"));
     }
 
     /** 旧库升级：schema v2 结构（新列/新索引均不存在）上执行 schema.sql 两次，须幂等且补齐全部新列与新索引。 */
@@ -64,6 +67,14 @@ class SchemaIdempotencyTest {
         assertTrue(columnExists(jdbc, "TASK_STEP", "BUILTIN_KEY"));
         assertTrue(columnExists(jdbc, "TASK_STEP", "CONFIG_STEP_INDEX"));
         assertTrue(columnExists(jdbc, "MERGE_TASK", "CONFLICT_BRANCH"));
+        assertTrue(tableExists(jdbc, "BRANCH_CLEANUP_POLICY"));
+        assertTrue(columnExists(jdbc, "PROJECT", "OWNER_ID"));
+        assertTrue(columnExists(jdbc, "ENVIRONMENT", "OWNER_ID"));
+        assertTrue(columnExists(jdbc, "CREDENTIAL", "OWNER_ID"));
+        assertTrue(columnExists(jdbc, "TRIGGER_CONFIG", "OWNER_ID"));
+        assertTrue(columnExists(jdbc, "TRIGGER_STEP", "OWNER_ID"));
+        assertTrue(columnExists(jdbc, "PROJECT_VERIFY_CONFIG", "OWNER_ID"));
+        assertEquals(1, indexCount(jdbc, "IDX_CLEANUP_POLICY_PROJECT"));
         assertEquals(1, indexCount(jdbc, "UK_TRIGGER_STEP_BUILTIN"));
         assertEquals(1, jdbc.queryForObject(
                 "select count(*) from information_schema.indexes where index_name = 'UK_TRIGGER_STEP_BATCH'",
@@ -102,6 +113,10 @@ class SchemaIdempotencyTest {
         assertTrue(columnExists(jdbc, "TASK_STEP", "BUILTIN_KEY"));
         assertTrue(columnExists(jdbc, "TASK_STEP", "CONFIG_STEP_INDEX"));
         assertTrue(columnExists(jdbc, "MERGE_TASK", "CONFLICT_BRANCH"));
+        assertTrue(tableExists(jdbc, "BRANCH_CLEANUP_POLICY"));
+        assertTrue(columnExists(jdbc, "PROJECT", "OWNER_ID"));
+        assertTrue(columnExists(jdbc, "PROJECT_VERIFY_CONFIG", "OWNER_ID"));
+        assertEquals(1, indexCount(jdbc, "IDX_CLEANUP_POLICY_PROJECT"));
         assertEquals(1, indexCount(jdbc, "UK_ENVIRONMENT_NAME_BATCH"));
         assertEquals(1, indexCount(jdbc, "UK_TRIGGER_STEP_BUILTIN"));
         assertEquals(1, indexCount(jdbc, "UK_TRIGGER_CONFIG_BATCH"));
@@ -126,6 +141,13 @@ class SchemaIdempotencyTest {
         Integer count = jdbc.queryForObject("select count(*) from information_schema.columns "
                         + "where table_schema = 'PUBLIC' and table_name = ? and column_name = ?",
                 Integer.class, table, column);
+        return count != null && count == 1;
+    }
+
+    private boolean tableExists(JdbcTemplate jdbc, String table) {
+        Integer count = jdbc.queryForObject("select count(*) from information_schema.tables "
+                        + "where table_schema = 'PUBLIC' and table_name = ?",
+                Integer.class, table);
         return count != null && count == 1;
     }
 

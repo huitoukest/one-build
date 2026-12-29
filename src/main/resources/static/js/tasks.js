@@ -100,6 +100,38 @@
         return '<span class="tk-builtin-tag">' + esc(BUILTIN_LABELS[step.builtinKey] || '内置') + '</span>';
     }
 
+    function isVerifyStep(step) {
+        return !!step && (step.mode === 'VERIFY_HTTP' || step.verify === true
+            || (typeof step.verify === 'object' && step.verify !== null));
+    }
+
+    function verifyTag(step) {
+        return isVerifyStep(step) ? '<span class="tk-verify-tag">验证</span>' : '';
+    }
+
+    function stepSummary(step) {
+        if (isVerifyStep(step)) {
+            const parts = [];
+            if (step.lastStatusCode !== null && step.lastStatusCode !== undefined) {
+                parts.push('HTTP ' + step.lastStatusCode);
+            }
+            if (step.attempts !== null && step.attempts !== undefined) {
+                parts.push('尝试 ' + step.attempts + ' 次');
+            }
+            if (step.lastBodyExcerpt) {
+                parts.push(String(step.lastBodyExcerpt).slice(0, 80));
+            }
+            return parts.join(' · ') || '部署后验证';
+        }
+        if (step.exitCode !== null && step.exitCode !== undefined) {
+            return '退出码 ' + step.exitCode;
+        }
+        if (step.resultCode) {
+            return String(step.resultCode);
+        }
+        return '';
+    }
+
     function showView(id) {
         Array.prototype.forEach.call(document.querySelectorAll('.tk-view'), function (section) {
             section.style.display = section.id === id ? '' : 'none';
@@ -247,15 +279,33 @@
 
     function renderDetail(task, steps) {
         el('tkDetailTitle').textContent = '任务运行详情 #' + task.id;
-        el('tkDetailBadge').innerHTML = OB.badge(resultGroup(task.status));
+        el('tkDetailBadge').innerHTML = OB.badge(resultGroup(task.status))
+            + (task.forceCancelled ? '<span class="ob-badge bad">强制取消</span>' : '');
         const conflictBranch = conflictBranchOf(task);
+        const done = (task.stepCurrent === null || task.stepCurrent === undefined)
+            ? steps.filter(function (s) { return s.status === 'SUCCESS'; }).length : task.stepCurrent;
+        const total = (task.stepTotal === null || task.stepTotal === undefined) ? steps.length : task.stepTotal;
+        const failed = (task.failedStepIndex === null || task.failedStepIndex === undefined)
+            ? '-' : task.failedStepIndex;
         const rows = [
             ['项目', state.projects[task.projectId] || ('#' + task.projectId)],
             ['类型', task.taskType || '-'],
             ['环境', task.environmentName || '—'],
             ['目标分支', task.autoBranch || '-'],
-            ['来源分支', task.sourceBranches || '-']
+            ['来源分支', task.sourceBranches || '-'],
+            ['步骤进度', done + '/' + total + '（失败步骤 ' + failed
+                + ' · 失败阶段 ' + (task.failedStage || '-') + '）']
         ];
+        if (task.forceCancelled) {
+            rows.push(['强制取消', '是']);
+        }
+        if (task.lastVerifyStatus || task.lastVerifyMessage || task.verifyAttempts !== null
+            && task.verifyAttempts !== undefined) {
+            rows.push(['验证结果', (task.lastVerifyStatus || '-')
+                + (task.verifyAttempts !== null && task.verifyAttempts !== undefined
+                    ? ' · 尝试 ' + task.verifyAttempts + ' 次' : '')
+                + (task.lastVerifyMessage ? ' · ' + task.lastVerifyMessage : '')]);
+        }
         if (task.status === 'CONFLICT' || conflictBranch) {
             rows.push(['冲突分支', conflictBranch || '-']);
         }
@@ -269,52 +319,53 @@
             ['耗时', duration(task)]
         );
         el('tkSummary').innerHTML = rows.map(function (row) {
+            const html = row[1] && row[1].html ? row[1].html : esc(String(row[1]));
             return '<div class="tk-kv-item"><span class="tk-k">' + esc(row[0]) + '</span>'
-                + '<span class="tk-v">' + esc(String(row[1])) + '</span></div>';
+                + '<span class="tk-v">' + html + '</span></div>';
         }).join('');
 
-        // 统一时间线：按 task.steps 的 0 基 stepIndex 渲染全部计划步骤（含预处理与内置自动步骤）
-        const cards = steps.slice().sort(function (a, b) {
+        // 响应式步骤方框网格：按统一 0 基 stepIndex 从左到右、从上到下排列
+        const sortedSteps = steps.slice().sort(function (a, b) {
             return a.stepIndex - b.stepIndex;
-        }).map(function (step) {
-            return {
-                index: step.stepIndex,
-                name: step.name || ('步骤 ' + step.stepIndex),
-                category: categoryBadge(step),
-                builtin: builtinTag(step),
-                status: step.status,
-                duration: duration(step),
-                attempts: step.attempts,
-                exitCode: step.exitCode
-            };
         });
-        const done = (task.stepCurrent === null || task.stepCurrent === undefined)
-            ? steps.filter(function (s) { return s.status === 'SUCCESS'; }).length : task.stepCurrent;
-        const total = (task.stepTotal === null || task.stepTotal === undefined) ? steps.length : task.stepTotal;
-        const failed = (task.failedStepIndex === null || task.failedStepIndex === undefined)
-            ? '-' : task.failedStepIndex;
         const conflictBanner = task.status === 'CONFLICT'
             ? '<div class="tk-conflict-banner">合并冲突：冲突分支 <b>' + esc(conflictBranch || '-') + '</b>'
                 + '；目标分支 <span class="mono">' + esc(task.autoBranch || '-') + '</span> '
                 + '已在本地与远端保留冲突分支之前已合入的版本，停在合并该分支之前</div>'
             : '';
+        const gridHtml = '<div class="tk-step-grid">' + sortedSteps.map(function (step) {
+            const status = String(step.status || '');
+            let cls = 'tk-step-card';
+            if (status === 'FAILED' || status === 'TIMEOUT') {
+                cls += ' tk-step-failed';
+            } else if (status === 'SKIPPED') {
+                cls += ' tk-step-skipped';
+            }
+            if (task.failedStepIndex === step.stepIndex
+                && (status === 'FAILED' || status === 'TIMEOUT')) {
+                cls += ' tk-step-current-failed';
+            }
+            const summary = stepSummary(step);
+            return '<div class="' + cls + '">'
+                + '<div class="tk-step-card-head">'
+                + '<span class="tk-step-idx">#' + esc(step.stepIndex) + '</span>'
+                + '<div class="tk-step-tags">' + categoryBadge(step) + builtinTag(step)
+                + verifyTag(step) + '</div></div>'
+                + '<div class="tk-step-name" title="' + esc(step.name || '') + '">'
+                + esc(step.name || ('步骤 ' + step.stepIndex)) + '</div>'
+                + '<div class="tk-step-status">' + stepBadge(status)
+                + '<span class="tk-step-duration">' + esc(duration(step)) + '</span></div>'
+                + (summary ? '<div class="tk-step-summary" title="' + esc(summary) + '">'
+                    + esc(summary) + '</div>' : '')
+                + '<button type="button" class="tk-log-btn" data-log="'
+                + esc(step.stepIndex) + '">查看日志</button>'
+                + '</div>';
+        }).join('') + '</div>';
         el('tkSteps').innerHTML = conflictBanner
-            + '<div class="hint tk-progress-line">进度 ' + done + '/' + total
-            + '（含预处理与内置自动步骤） · 失败步骤序号 ' + failed
+            + '<div class="hint tk-progress-line">步骤 ' + done + '/' + total
+            + ' · 失败步骤序号 ' + failed
             + ' · 失败阶段 ' + esc(task.failedStage || '-') + '</div>'
-            + cards.map(function (card) {
-                return '<div class="tk-step-card">'
-                    + '<div class="tk-step-head"><h4>#' + card.index + ' ' + esc(card.name) + '</h4>'
-                    + '<div class="tk-step-meta">' + card.category + card.builtin
-                    + stepBadge(card.status)
-                    + '<span class="hint">耗时：' + esc(card.duration) + '</span>'
-                    + '<span class="hint">尝试：' + (card.attempts === null || card.attempts === undefined
-                        ? '-' : card.attempts) + ' · 退出码：'
-                    + (card.exitCode === null || card.exitCode === undefined ? '-' : card.exitCode) + '</span>'
-                    + '</div></div>'
-                    + '<button type="button" class="tk-log-btn" data-log="' + card.index + '">查看日志</button>'
-                    + '</div>';
-            }).join('');
+            + gridHtml;
         Array.prototype.forEach.call(el('tkSteps').querySelectorAll('button[data-log]'), function (button) {
             button.addEventListener('click', function () {
                 openLogDetail(task.id, button.getAttribute('data-log'));
@@ -322,11 +373,13 @@
         });
 
         const isTerminal = terminal.indexOf(task.status) >= 0;
+        const admin = OB.isAdmin();
         const currentUser = OB.user || {};
-        const canCancel = OB.isAdmin()
+        const canCancel = admin
             || (!!currentUser.username && currentUser.username === task.createdByName);
         el('tkCancelBtn').disabled = isTerminal || !canCancel;
         el('tkCancelBtn').style.display = canCancel ? '' : 'none';
+        el('tkForceCancelBtn').style.display = admin && !isTerminal ? '' : 'none';
         el('tkCancelHint').textContent = isTerminal ? '任务已结束，不可取消'
             : (!canCancel ? '仅任务发起人或管理员可取消' : '取消将终止当前本地进程');
     }
@@ -416,6 +469,66 @@
         }
     }
 
+    function forceCancelTask() {
+        const task = state.current;
+        if (!task || !OB.isAdmin()) {
+            return;
+        }
+        const body = '<div class="tk-danger-box">高风险操作，二次确认：'
+            + '立即终止任务当前进程（含子进程），任务将置为「已取消」并标记「强制取消」，'
+            + '同时立即释放项目锁；已执行的步骤不会回滚。</div>'
+            + '<div class="tk-modal-kv">项目：' + esc(state.projects[task.projectId]
+                || ('#' + task.projectId)) + ' · 状态：' + esc(task.status || '-')
+            + ' · 当前：' + esc(task.stepCurrent === null || task.stepCurrent === undefined
+                ? '-' : task.stepCurrent) + '/' + esc(task.stepTotal === null
+                || task.stepTotal === undefined ? '-' : task.stepTotal) + '</div>'
+            + '<label class="tk-reason-field"><span class="form-label required">强制取消原因（1-500 字）</span>'
+            + '<textarea data-field="reason" class="form-control" maxlength="500"'
+            + ' placeholder="请输入强制取消原因"></textarea></label>'
+            + '<label class="tk-confirm-check"><input type="checkbox" data-field="confirm">'
+            + ' 我已了解风险，确认执行强制取消</label>'
+            + '<div class="tk-modal-err" data-role="error"></div>';
+        const box = OB.modal({
+            title: '强制取消任务 #' + task.id,
+            body: body,
+            actions: [
+                { label: '取消', onClick: function () { box.close(); } },
+                {
+                    label: '确认强制取消', kind: 'danger',
+                    onClick: async function () {
+                        const reasonEl = box.element.querySelector('[data-field="reason"]');
+                        const confirmEl = box.element.querySelector('[data-field="confirm"]');
+                        const err = box.element.querySelector('[data-role="error"]');
+                        const reason = reasonEl ? reasonEl.value.trim() : '';
+                        if (!reason || reason.length > 500) {
+                            const message = '请输入 1-500 字的强制取消原因';
+                            if (err) { err.textContent = message; }
+                            OB.toast(message, true);
+                            return;
+                        }
+                        if (!confirmEl || !confirmEl.checked) {
+                            const message = '请勾选风险确认';
+                            if (err) { err.textContent = message; }
+                            OB.toast(message, true);
+                            return;
+                        }
+                        try {
+                            await OB.api('/api/tasks/' + task.id + '/force-cancel', {
+                                method: 'POST', body: JSON.stringify({ reason: reason })
+                            });
+                            box.close();
+                            OB.toast('已强制取消任务');
+                            await refreshTask(task.id);
+                        } catch (e) {
+                            if (err) { err.textContent = e.message; }
+                            OB.toast(e.message, true);
+                        }
+                    }
+                }
+            ]
+        });
+    }
+
     async function route() {
         OB.renderBreadcrumb();
         const hash = OB.route() || 'tasks';
@@ -475,6 +588,7 @@
             });
         });
         el('tkCancelBtn').addEventListener('click', cancelTask);
+        el('tkForceCancelBtn').addEventListener('click', forceCancelTask);
         el('tkCopyUrl').addEventListener('click', function () {
             if (state.current) {
                 OB.copyUrl('#/task/' + state.current.id);

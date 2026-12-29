@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>审计日志 - one-build</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="/vendor/bootstrap/5.3/bootstrap.min.css">
+    <link rel="stylesheet" href="/css/app.css">
+    <link rel="stylesheet" href="/css/audit.css">
+</head>
+<body data-page="audit">
+<header class="top navbar fixed-top ob-topbar">
+    <a class="brand navbar-brand ob-brand" href="index.html#/projects">one-build</a>
+    <nav class="ob-topbar-nav" aria-label="主导航">
+        <a data-nav="projects" class="ob-tab" href="index.html#/projects">项目</a>
+        <a data-nav="tasks" class="ob-tab" href="tasks.html#/tasks">任务</a>
+        <a data-nav="steps" data-admin-only class="ob-tab" href="steps.html#/steps">步骤</a>
+        <a data-nav="environments" data-admin-only class="ob-tab" href="environments.html#/environments">环境</a>
+        <a data-nav="credentials" data-admin-only class="ob-tab" href="credentials.html#/credentials">凭证</a>
+        <a data-nav="audit" data-admin-only class="ob-tab" href="audit.html#/audit-logs">审计日志</a>
+        <a data-nav="users" data-admin-only class="ob-tab" href="users.html#/users">用户管理</a>
+    </nav>
+    <div class="ob-topbar-right">
+        <a data-nav="settings" class="ob-tab" href="settings.html#/settings">个人设置</a>
+        <span class="ob-user" id="obUserName"></span>
+        <a href="#" id="logoutLink" class="ob-logout">退出</a>
+    </div>
+</header>
+<div class="ob-main">
+    <nav id="breadcrumb" class="ob-breadcrumb" aria-label="breadcrumb">首页 / 审计日志</nav>
+    <main class="ob-content">
+        <div class="au-title-bar">
+            <div>
+                <h2>审计日志</h2>
+                <div class="hint">记录关键操作，支持按动作、对象类型、关键字与时间筛选；敏感信息已脱敏。</div>
+            </div>
+        </div>
+
+        <section class="card ob-content-card au-panel">
+            <div class="au-filter">
+                <label class="au-field">
+                    <span class="form-label">动作</span>
+                    <select id="auAction" class="form-select">
+                        <option value="">全部</option>
+                        <option value="CREATE">CREATE</option>
+                        <option value="UPDATE">UPDATE</option>
+                        <option value="DELETE">DELETE</option>
+                        <option value="TEST_STEP">TEST_STEP</option>
+                        <option value="FORCE_CANCEL">FORCE_CANCEL</option>
+                        <option value="CLEANUP">CLEANUP</option>
+                        <option value="TOGGLE">TOGGLE</option>
+                    </select>
+                </label>
+                <label class="au-field">
+                    <span class="form-label">对象类型</span>
+                    <select id="auTargetType" class="form-select">
+                        <option value="">全部</option>
+                        <option value="PROJECT">PROJECT</option>
+                        <option value="ENVIRONMENT">ENVIRONMENT</option>
+                        <option value="CREDENTIAL">CREDENTIAL</option>
+                        <option value="CONFIG">CONFIG</option>
+                        <option value="STEP">STEP</option>
+                        <option value="TASK">TASK</option>
+                        <option value="USER">USER</option>
+                        <option value="BRANCH">BRANCH</option>
+                        <option value="CLEANUP_POLICY">CLEANUP_POLICY</option>
+                    </select>
+                </label>
+                <label class="au-field au-field-keyword">
+                    <span class="form-label">关键字</span>
+                    <input id="auKeyword" class="form-control" type="text" autocomplete="off"
+                           placeholder="操作人 / 对象ID / 详情">
+                </label>
+                <label class="au-field">
+                    <span class="form-label">开始时间</span>
+                    <input id="auFrom" class="form-control" type="text" autocomplete="off"
+                           placeholder="yyyy-MM-dd HH:mm:ss">
+                </label>
+                <label class="au-field">
+                    <span class="form-label">结束时间</span>
+                    <input id="auTo" class="form-control" type="text" autocomplete="off"
+                           placeholder="yyyy-MM-dd HH:mm:ss">
+                </label>
+                <div class="au-filter-actions">
+                    <button id="auSearch" type="button" class="btn ob-btn primary">查询</button>
+                    <button id="auReset" type="button" class="btn ob-btn">重置</button>
+                </div>
+            </div>
+
+            <div class="au-table-wrap">
+                <table class="table au-table">
+                    <thead><tr>
+                        <th style="width:160px">时间</th>
+                        <th style="width:100px">操作人</th>
+                        <th style="width:130px">动作</th>
+                        <th style="width:140px">对象类型</th>
+                        <th style="width:100px">对象ID</th>
+                        <th>详情（脱敏）</th>
+                        <th style="width:130px">IP</th>
+                    </tr></thead>
+                    <tbody id="auBody">
+                        <tr class="ob-loading-row"><td colspan="7"><span class="ob-loading" role="status"><span class="ob-loading-spinner" aria-hidden="true"></span><span>加载中…</span></span></td></tr>
+                    </tbody>
+                </table>
+            </div>
+            <div id="auPager" class="ob-pager au-pager"></div>
+        </section>
+    </main>
+</div>
+<script src="/vendor/bootstrap/5.3/bootstrap.bundle.min.js"></script>
+<script src="/js/common.js"></script>
+<script src="/js/audit.js"></script>
+</body>
+</html>

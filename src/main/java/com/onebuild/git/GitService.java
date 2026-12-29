@@ -1,6 +1,7 @@
 package com.onebuild.git;
 
 import com.onebuild.common.ApiException;
+import com.onebuild.common.Masking;
 import com.onebuild.config.AppProperties;
 import com.onebuild.project.Project;
 import com.onebuild.project.RepoType;
@@ -361,12 +362,67 @@ public class GitService {
     }
 
     private List<BranchInfo> parseBranchOutput(GitResult result) {
-        if (!result.ok()) {
-            throw ApiException.badRequest("读取分支失败: " + GitErrorMapper.trim(result.output()));
-        }
         ZoneId zone = ZoneId.of(props.getScheduler().getTimezone());
         String prefix = props.getMerge().getBranchPrefix();
         List<BranchInfo> branches = new ArrayList<>();
+        for (BranchRef ref : parseAllRefs(result)) {
+            if (ref.name().startsWith(prefix)) {
+                continue;
+            }
+            LocalDateTime time = LocalDateTime.ofInstant(Instant.ofEpochSecond(ref.commitEpoch()), zone);
+            branches.add(new BranchInfo(ref.name(), ref.commitEpoch(), DISPLAY.format(time), ref.author()));
+        }
+        branches.sort(Comparator.comparingLong(BranchInfo::epochSeconds).reversed());
+        return branches;
+    }
+
+    /** 全分支引用的原始信息（含自动分支）；commitEpoch 为秒级提交时间。 */
+    public record BranchRef(String name, long commitEpoch, String author) {
+    }
+
+    /** 读取所有本地 refs/heads（含自动分支）；远程先 fetch --prune，FILE_PATH 直接读本地 refs。 */
+    public List<BranchRef> listAllRefs(Project project) {
+        if (!isRemote(project)) {
+            return parseAllRefs(runner.run(null, "filepath:" + project.getId(),
+                    "git", "-C", repoPath(project).toString(),
+                    "for-each-ref", "--format=%(refname:short)%09%(committerdate:unix)%09%(authorname)",
+                    "refs/heads"));
+        }
+        fetchPrune(project);
+        return parseAllRefs(runner.run(null, repoKey(project),
+                "git", "--git-dir", barePath(project.getId()).toString(),
+                "for-each-ref", "--format=%(refname:short)%09%(committerdate:unix)%09%(authorname)",
+                "refs/heads"));
+    }
+
+    /** 只读列出 refs（不 fetch、不改 bare）：用于清理 dry-run 预览；远程 bare 不存在时返回空。 */
+    public List<BranchRef> listAllRefsReadOnly(Project project) {
+        if (!isRemote(project)) {
+            return listAllRefs(project);
+        }
+        Path bare = barePath(project.getId());
+        if (!Files.exists(bare)) {
+            return List.of();
+        }
+        return parseAllRefs(runner.run(null, repoKey(project),
+                "git", "--git-dir", bare.toString(),
+                "for-each-ref", "--format=%(refname:short)%09%(committerdate:unix)%09%(authorname)",
+                "refs/heads"));
+    }
+
+    /** 仅返回自动分支前缀匹配的全分支引用（前缀来自 merge.branch-prefix）。 */
+    public List<BranchRef> listAutoBranchRefs(Project project) {
+        String prefix = props.getMerge().getBranchPrefix();
+        return listAllRefs(project).stream()
+                .filter(ref -> ref.name().startsWith(prefix))
+                .toList();
+    }
+
+    private List<BranchRef> parseAllRefs(GitResult result) {
+        if (!result.ok()) {
+            throw ApiException.badRequest("读取分支失败: " + GitErrorMapper.trim(result.output()));
+        }
+        List<BranchRef> refs = new ArrayList<>();
         for (String line : result.output().split("\n")) {
             if (line.isBlank()) {
                 continue;
@@ -376,7 +432,7 @@ public class GitService {
                 continue;
             }
             String name = parts[0];
-            if (name.isBlank() || name.equals("HEAD") || name.startsWith(prefix)) {
+            if (name.isBlank() || name.equals("HEAD")) {
                 continue;
             }
             long epoch;
@@ -386,11 +442,107 @@ public class GitService {
                 epoch = 0;
             }
             String author = parts.length > 2 ? parts[2] : "";
-            LocalDateTime time = LocalDateTime.ofInstant(Instant.ofEpochSecond(epoch), zone);
-            branches.add(new BranchInfo(name, epoch, DISPLAY.format(time), author));
+            refs.add(new BranchRef(name, epoch, author));
         }
-        branches.sort(Comparator.comparingLong(BranchInfo::epochSeconds).reversed());
-        return branches;
+        refs.sort(Comparator.comparingLong(BranchRef::commitEpoch).reversed());
+        return refs;
+    }
+
+    /** FILE_PATH 当前检出 HEAD 分支；detached/命令失败/远程项目返回 null。 */
+    public String currentHeadBranch(Project project) {
+        if (isRemote(project)) {
+            return null;
+        }
+        GitResult result = runner.run(null, "filepath:" + project.getId(),
+                "git", "-C", repoPath(project).toString(),
+                "symbolic-ref", "--short", "HEAD");
+        if (!result.ok()) {
+            return null;
+        }
+        String branch = result.output().strip();
+        return branch.isBlank() || branch.equals("HEAD") ? null : branch;
+    }
+
+    /** 删除远程分支（带认证环境，禁止 force），并清理 bare 跟踪 refs；FILE_PATH 不适用。 */
+    public void deleteRemoteBranch(Project project, String branch) {
+        String name = validateBranchName(branch);
+        if (!isRemote(project)) {
+            throw ApiException.badRequest("FILE_PATH 项目不适用远程分支删除，请使用本地分支删除");
+        }
+        fetchPrune(project);
+        try (GitAuthSession auth = open(project)) {
+            GitResult result = runner.run(null, repoKey(project), null, null,
+                    System.currentTimeMillis() + 30_000L, auth.env(),
+                    "git", "--git-dir", barePath(project.getId()).toString(),
+                    "push", "origin", "--delete", name);
+            if (!result.ok()) {
+                throw ApiException.badRequest("删除远程分支失败: "
+                        + GitErrorMapper.describe(result, project.getRepoType(), auth.secrets(),
+                        "删除远程分支失败"));
+            }
+            String bare = barePath(project.getId()).toString();
+            for (String ref : List.of("refs/heads/" + name,
+                    "refs/one-build/targets/" + name,
+                    "refs/one-build/remote-targets/" + name)) {
+                runner.run(null, repoKey(project),
+                        "git", "--git-dir", bare, "update-ref", "-d", ref);
+            }
+        } catch (GitAuthException e) {
+            throw ApiException.badRequest(Masking.mask(e.getMessage()));
+        } catch (ApiException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            throw ApiException.badRequest("删除远程分支失败: "
+                    + Masking.mask(GitErrorMapper.trim(e.getMessage())));
+        }
+    }
+
+    /** FILE_PATH 本地强删分支；远程项目不适用。 */
+    public void deleteLocalBranch(Project project, String branch) {
+        String name = validateBranchName(branch);
+        if (isRemote(project)) {
+            throw ApiException.badRequest("远程项目不适用本地分支删除，请使用远程分支删除");
+        }
+        try {
+            GitResult result = runner.run(null, "filepath:" + project.getId(),
+                    "git", "-C", repoPath(project).toString(),
+                    "branch", "-D", name);
+            if (!result.ok()) {
+                throw ApiException.badRequest("删除本地分支失败: "
+                        + Masking.mask(GitErrorMapper.trim(result.output())));
+            }
+        } catch (ApiException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            throw ApiException.badRequest("删除本地分支失败: "
+                    + Masking.mask(GitErrorMapper.trim(e.getMessage())));
+        }
+    }
+
+    /** 分支名参数校验：禁止空、HEAD、选项前缀、危险 ref 字符，防止参数注入。 */
+    private static String validateBranchName(String branch) {
+        if (branch == null || branch.isBlank()) {
+            throw ApiException.badRequest("分支名不能为空");
+        }
+        String name = branch.trim();
+        if (name.startsWith("-") || name.equals("HEAD")) {
+            throw ApiException.badRequest("非法的分支名: " + name);
+        }
+        for (int i = 0; i < name.length(); i++) {
+            char c = name.charAt(i);
+            if (Character.isISOControl(c) || Character.isWhitespace(c)
+                    || c == '~' || c == '^' || c == ':' || c == '?' || c == '*'
+                    || c == '[' || c == '\\') {
+                throw ApiException.badRequest("非法的分支名: " + name);
+            }
+            if (c == '.' && i + 1 < name.length() && name.charAt(i + 1) == '.') {
+                throw ApiException.badRequest("非法的分支名: " + name);
+            }
+            if (c == '@' && i + 1 < name.length() && name.charAt(i + 1) == '{') {
+                throw ApiException.badRequest("非法的分支名: " + name);
+            }
+        }
+        return name;
     }
 
     public boolean branchExists(Project project, String branch) {

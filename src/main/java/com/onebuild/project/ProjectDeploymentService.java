@@ -252,6 +252,10 @@ public class ProjectDeploymentService {
         result.put("message", task == null ? null : task.getMessage());
         result.put("errorMsg", task == null ? null : task.getErrorMsg());
         result.put("conflictBranch", task == null ? null : task.resolvedConflictBranch());
+        result.put("forceCancelled", task != null && Boolean.TRUE.equals(task.getForceCancelled()));
+        result.put("verifyAttempts", task == null ? null : task.getVerifyAttempts());
+        result.put("lastVerifyStatus", task == null ? null : task.getLastVerifyStatus());
+        result.put("lastVerifyMessage", task == null ? null : task.getLastVerifyMessage());
         result.put("autoBranch", task == null ? null : task.getAutoBranch());
         result.put("sourceBranches", task == null ? List.of() : toBranches(task.getSourceBranches()));
         result.put("environmentId", task == null ? null : task.getEnvironmentId());

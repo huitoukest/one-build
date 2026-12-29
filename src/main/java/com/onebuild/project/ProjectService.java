@@ -1,6 +1,9 @@
 package com.onebuild.project;
 
+import com.onebuild.audit.AuditService;
+import com.onebuild.cleanup.BranchCleanupPolicyRepository;
 import com.onebuild.common.ApiException;
+import com.onebuild.common.OwnerService;
 import com.onebuild.common.PageResult;
 import com.onebuild.config.AppProperties;
 import com.onebuild.credential.Credential;
@@ -9,6 +12,7 @@ import com.onebuild.environment.Environment;
 import com.onebuild.environment.EnvironmentRepository;
 import com.onebuild.git.AutoBranch;
 import com.onebuild.git.AutoBranchRepository;
+import com.onebuild.git.BranchCacheService;
 import com.onebuild.git.BranchInfo;
 import com.onebuild.git.GitService;
 import com.onebuild.task.MergeTask;
@@ -65,6 +69,10 @@ public class ProjectService {
     private final StepCatalogService stepCatalogService;
     private final MergeTaskRepository taskRepository;
     private final ProjectDeploymentService deploymentService;
+    private final BranchCacheService branchCacheService;
+    private final BranchCleanupPolicyRepository cleanupPolicyRepository;
+    private final AuditService auditService;
+    private final OwnerService ownerService;
     private final AppProperties props;
 
     public ProjectService(ProjectRepository repository, CredentialRepository credentialRepository,
@@ -73,6 +81,9 @@ public class ProjectService {
                           TriggerConfigRepository configRepository, TriggerStepRepository stepRepository,
                           StepCatalogService stepCatalogService,
                           MergeTaskRepository taskRepository, ProjectDeploymentService deploymentService,
+                          BranchCacheService branchCacheService,
+                          BranchCleanupPolicyRepository cleanupPolicyRepository,
+                          AuditService auditService, OwnerService ownerService,
                           AppProperties props) {
         this.repository = repository;
         this.credentialRepository = credentialRepository;
@@ -85,6 +96,10 @@ public class ProjectService {
         this.stepCatalogService = stepCatalogService;
         this.taskRepository = taskRepository;
         this.deploymentService = deploymentService;
+        this.branchCacheService = branchCacheService;
+        this.cleanupPolicyRepository = cleanupPolicyRepository;
+        this.auditService = auditService;
+        this.ownerService = ownerService;
         this.props = props;
     }
 
@@ -145,10 +160,13 @@ public class ProjectService {
         project.setAutoPush(autoPush == null || autoPush); // 缺省/null => true
         project.setEnabled(true);
         project.setDeleteBatchId(ACTIVE_BATCH);
+        project.setOwnerId(ownerService.currentOwnerId());
         project.setCreatedAt(LocalDateTime.now());
         project.setUpdatedAt(LocalDateTime.now());
         project = repository.save(project);
         refreshMetaQuietly(project);
+        auditService.record("CREATE", "PROJECT", String.valueOf(project.getId()),
+                "新建项目 " + project.getName() + "（" + type.name() + "）");
         return view(project);
     }
 
@@ -240,6 +258,7 @@ public class ProjectService {
         }
         project.setUpdatedAt(LocalDateTime.now());
         project = repository.save(project);
+        branchCacheService.invalidate(id);
         boolean busy = lockRepository.findById(id).isPresent();
         if (changedUrl || changedType) {
             cleanupOldPaths(project, before);
@@ -247,6 +266,8 @@ public class ProjectService {
             moveWorkspaceQuietly(before, project);
         }
         refreshMetaQuietly(project);
+        auditService.record("UPDATE", "PROJECT", String.valueOf(id),
+                "修改项目 " + project.getName() + "：仓库/基准/凭证/推送设置");
         return view(project);
     }
 
@@ -266,6 +287,9 @@ public class ProjectService {
         project.setUpdatedAt(LocalDateTime.now());
         repository.save(project);
         cascadeConfigEnabled(id, enabled);
+        branchCacheService.invalidate(id);
+        auditService.record("UPDATE", "PROJECT", String.valueOf(id),
+                (enabled ? "启用项目 " : "禁用项目 ") + project.getName());
         return view(project);
     }
 
@@ -287,6 +311,9 @@ public class ProjectService {
         project.setUpdatedAt(LocalDateTime.now());
         repository.save(project);
         softDeleteConfigs(id, batch);
+        branchCacheService.invalidate(id);
+        auditService.record("DELETE", "PROJECT", String.valueOf(id),
+                "项目 " + project.getName() + " 移入回收站");
         log.info("项目进入回收站 id={}, name={}, batch={}", id, project.getName(), batch);
     }
 
@@ -310,6 +337,9 @@ public class ProjectService {
         project.setEnabled(true);
         project.setUpdatedAt(LocalDateTime.now());
         repository.save(project);
+        branchCacheService.invalidate(id);
+        auditService.record("UPDATE", "PROJECT", String.valueOf(id),
+                "从回收站恢复项目 " + project.getName());
         log.info("回收站恢复项目 id={}, name={}", id, project.getName());
         return view(project);
     }
@@ -329,9 +359,13 @@ public class ProjectService {
             throw ApiException.badRequest("项目未删除，禁止彻底清理");
         }
         purgeConfigs(id);
+        cleanupPolicyRepository.findByProjectId(id).ifPresent(cleanupPolicyRepository::delete);
         autoBranchRepository.deleteAll(autoBranchRepository.findByProjectId(id));
         repository.delete(project);
         cleanupProjectPaths(project, true);
+        branchCacheService.invalidate(id);
+        auditService.record("DELETE", "PROJECT", String.valueOf(id),
+                "彻底清理回收站项目 " + project.getName());
         log.info("彻底清理项目 id={}, name={}", id, project.getName());
     }
 
@@ -377,7 +411,19 @@ public class ProjectService {
      */
     public PageResult<BranchInfo> branches(Long id, int page, int size) {
         Project project = getActive(id);
-        List<BranchInfo> all = gitService.listBranches(project);
+        List<BranchInfo> all = branchCacheService.list(project);
+        return paginateBranches(all, project, page, size);
+    }
+
+    /** 强制刷新（远程 fetch --prune）并更新分支缓存；失败保留旧缓存并抛错。 */
+    public PageResult<BranchInfo> refreshBranches(Long id, int page, int size) {
+        Project project = getActive(id);
+        List<BranchInfo> all = branchCacheService.refresh(project);
+        return paginateBranches(all, project, page, size);
+    }
+
+    private PageResult<BranchInfo> paginateBranches(List<BranchInfo> all, Project project,
+                                                    int page, int size) {
         String base = project.getBaseBranch();
         List<BranchInfo> filtered = all.stream()
                 .filter(b -> !b.name().equals(base))
@@ -829,7 +875,8 @@ public class ProjectService {
 
     private void refreshMetaQuietly(Project project) {
         try {
-            List<BranchInfo> branches = gitService.listBranches(project);
+            List<BranchInfo> branches = branchCacheService == null
+                    ? gitService.listBranches(project) : branchCacheService.refresh(project);
             if (branches.isEmpty()) {
                 return;
             }
@@ -863,6 +910,7 @@ public class ProjectService {
         map.put("lastCommitAuthor", project.getLastCommitAuthor());
         map.put("createdAt", project.getCreatedAt());
         map.put("updatedAt", project.getUpdatedAt());
+        map.put("ownerId", project.getOwnerId());
         ProjectLock lock = lockRepository.findById(project.getId()).orElse(null);
         map.put("busy", lock != null);
         return map;

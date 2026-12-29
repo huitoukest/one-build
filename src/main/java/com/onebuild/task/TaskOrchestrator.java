@@ -2,6 +2,7 @@ package com.onebuild.task;
 
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
+import com.onebuild.cleanup.BranchCleanupService;
 import com.onebuild.common.Masking;
 import com.onebuild.common.PathGuard;
 import com.onebuild.config.AppProperties;
@@ -15,6 +16,7 @@ import com.onebuild.exec.StepExpressionRoot;
 import com.onebuild.exec.StepResultView;
 import com.onebuild.exec.TaskExpressionView;
 import com.onebuild.git.GitCommandRunner;
+import com.onebuild.git.BranchCacheService;
 import com.onebuild.project.Project;
 import com.onebuild.project.ProjectRepository;
 import com.onebuild.trigger.BuiltinStepKeys;
@@ -22,6 +24,10 @@ import com.onebuild.trigger.StepCatalogService;
 import com.onebuild.trigger.TriggerConfig;
 import com.onebuild.trigger.TriggerConfigRepository;
 import com.onebuild.trigger.TriggerStep;
+import com.onebuild.verify.HttpProbeClient;
+import com.onebuild.verify.ProbeAttempt;
+import com.onebuild.verify.VerificationConfig;
+import com.onebuild.verify.VerificationService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Async;
@@ -64,6 +70,11 @@ public class TaskOrchestrator {
     private final TaskRuntime runtime;
     private final TaskLogWriter logWriter;
     private final ProjectLockService lockService;
+    private final VerificationService verificationService;
+    private final HttpProbeClient probeClient;
+    private final BranchCleanupService cleanupService;
+    private final BranchCacheService branchCacheService;
+    private final TaskStateGuard stateGuard;
     private final AppProperties props;
 
     public TaskOrchestrator(MergeTaskRepository taskRepository, TaskStepRepository taskStepRepository,
@@ -73,7 +84,10 @@ public class TaskOrchestrator {
                             ScriptExecutor scriptExecutor,
                             StepExpressionEvaluator expressionEvaluator,
                             EnvAssembler envAssembler, PersonalEnvService personalEnvService, TaskRuntime runtime,
-                            TaskLogWriter logWriter, ProjectLockService lockService, AppProperties props) {
+                            TaskLogWriter logWriter, ProjectLockService lockService,
+                            VerificationService verificationService, HttpProbeClient probeClient,
+                            BranchCleanupService cleanupService, BranchCacheService branchCacheService,
+                            TaskStateGuard stateGuard, AppProperties props) {
         this.taskRepository = taskRepository;
         this.taskStepRepository = taskStepRepository;
         this.projectRepository = projectRepository;
@@ -89,6 +103,11 @@ public class TaskOrchestrator {
         this.runtime = runtime;
         this.logWriter = logWriter;
         this.lockService = lockService;
+        this.verificationService = verificationService;
+        this.probeClient = probeClient;
+        this.cleanupService = cleanupService;
+        this.branchCacheService = branchCacheService;
+        this.stateGuard = stateGuard;
         this.props = props;
     }
 
@@ -113,6 +132,7 @@ public class TaskOrchestrator {
                     "执行异常: " + Masking.mask(e.getMessage()));
         } finally {
             release(task);
+            invalidateBranchCache(taskId);
             runtime.clear(taskId);
             logWriter.clear(taskId);
         }
@@ -124,12 +144,17 @@ public class TaskOrchestrator {
         if (task == null) {
             return;
         }
+        Project project = null;
         try {
             long deadline = overallDeadline(task);
+            if (willTimeoutBeforeCancel(task, deadline)) {
+                triggerCleanupBeforeTerminal(
+                        projectRepository.findById(task.getProjectId()).orElse(null), task, false);
+            }
             if (abortIfNeeded(task, deadline, TaskEnums.TaskStage.MERGE)) {
                 return;
             }
-            Project project = loadProject(task);
+            project = loadProject(task);
             TriggerConfig config = configRepository
                     .findByProjectIdAndEnvironmentIdAndDeleteBatchId(
                             task.getProjectId(), task.getEnvironmentId(), 0L)
@@ -138,15 +163,52 @@ public class TaskOrchestrator {
             boolean emptySources = isEmptySources(task);
             List<StepCatalogService.PlannedStep> plans = stepCatalogService.resolvePlan(
                     config, project, !emptySources);
+            // 部署前清理：任务持有项目锁，best-effort，绝不阻塞/改变部署流程
+            try {
+                cleanupService.runForEvent(project, "DEPLOY_BEFORE", task);
+            } catch (Exception e) {
+                log.warn("部署前清理钩子异常（已忽略）: task={}", taskId, e);
+            }
             runPlan(task, project, config, plans, deadline, true, emptySources);
         } catch (Exception e) {
             log.error("触发任务 {} 执行异常", taskId, e);
+            triggerCleanupBeforeTerminal(project, task, false);
             fail(task, task.getStage() == null ? TaskEnums.TaskStage.MERGE.name() : task.getStage(),
                     task.getStepCurrent(), "执行异常: " + Masking.mask(e.getMessage()));
         } finally {
             release(task);
+            invalidateBranchCache(taskId);
             runtime.clear(taskId);
             logWriter.clear(taskId);
+        }
+    }
+
+    /** 任务结束清理：在终态可见前、仍持有任务锁时 best-effort 执行，避免终态后锁占用窗口。 */
+    private void triggerCleanupBeforeTerminal(Project project, MergeTask task, boolean success) {
+        if (project == null || task == null || !"TRIGGER".equals(task.getTaskType())) {
+            return;
+        }
+        try {
+            if (success) {
+                cleanupService.runWithTaskLock(project, task, "TASK_SUCCESS", "DEPLOY_AFTER");
+            } else {
+                cleanupService.runForEvent(project, "DEPLOY_AFTER", task);
+            }
+        } catch (Exception e) {
+            log.warn("任务结束清理钩子异常（已忽略）: task={}", task.getId(), e);
+        }
+    }
+
+    private void invalidateBranchCache(Long taskId) {
+        try {
+            if (branchCacheService == null || taskId == null) {
+                return;
+            }
+            taskRepository.findById(taskId)
+                    .map(MergeTask::getProjectId)
+                    .ifPresent(branchCacheService::invalidate);
+        } catch (Exception e) {
+            log.debug("失效分支缓存失败（已忽略）: task={}", taskId);
         }
     }
 
@@ -172,7 +234,8 @@ public class TaskOrchestrator {
             taskStep.setStepCategory(plan.stepCategory());
             taskStep.setBuiltinKey(plan.builtinKey());
             taskStep.setName(step.getName());
-            taskStep.setStepType(step.getStepType());
+            taskStep.setStepType(isVerifyPlan(plan)
+                    ? VerificationConfig.MODE_VERIFY_HTTP : step.getStepType());
             taskStep.setStatus(TaskEnums.StepStatus.PENDING.name());
             taskStep.setAttempts(0);
             taskStep.setLogSize(0L);
@@ -187,6 +250,9 @@ public class TaskOrchestrator {
 
         for (StepCatalogService.PlannedStep plan : plans) {
             int i = plan.executionIndex();
+            if (willTimeoutBeforeCancel(task, deadline)) {
+                triggerCleanupBeforeTerminal(project, task, false);
+            }
             if (abortIfNeeded(task, deadline, stageOf(plan))) {
                 markRemaining(taskSteps, i, TaskEnums.StepStatus.SKIPPED.name());
                 return;
@@ -214,6 +280,9 @@ public class TaskOrchestrator {
                     continue;
                 }
                 markRemaining(taskSteps, i, TaskEnums.StepStatus.SKIPPED.name());
+                if (trigger && outcome != StepOutcome.CANCELLED) {
+                    triggerCleanupBeforeTerminal(project, task, false);
+                }
                 terminalFromAuto(task, outcome, auto, i);
                 return;
             }
@@ -222,19 +291,32 @@ public class TaskOrchestrator {
             if (root == null) {
                 root = gitServiceWorkspace(project);
             }
-            outcome = runScriptStep(task, project, environment, config, plan, taskStep, i,
-                    root, priorSteps, cancelCheck, deadline);
+            boolean verifyPlan = isVerifyPlan(plan);
+            outcome = verifyPlan
+                    ? runVerificationStep(task, plan, taskStep, i, deadline)
+                    : runScriptStep(task, project, environment, config, plan, taskStep, i,
+                            root, priorSteps, cancelCheck, deadline);
             if (outcome == StepOutcome.SUCCESS) {
                 priorSteps.add(new StepResultView(i, taskStep.getName(),
-                        TaskEnums.StepStatus.SUCCESS.name(), taskStep.getExitCode(),
+                        TaskEnums.StepStatus.SUCCESS.name(),
+                        verifyPlan ? 0 : taskStep.getExitCode(),
                         taskStep.getLastBodyExcerpt(), taskStep.getStartedAt(), taskStep.getFinishedAt()));
                 continue;
             }
             markRemaining(taskSteps, i, TaskEnums.StepStatus.SKIPPED.name());
-            terminalFromScript(task, outcome, plan, taskStep, i);
+            if (trigger && outcome != StepOutcome.CANCELLED) {
+                triggerCleanupBeforeTerminal(project, task, false);
+            }
+            if (verifyPlan) {
+                terminalFromVerify(task, outcome, taskStep, i);
+            } else {
+                terminalFromScript(task, outcome, plan, taskStep, i);
+            }
             return;
         }
 
+        triggerCleanupBeforeTerminal(project, task, true);
+        release(task);
         task.setStatus((trigger ? TaskEnums.TaskStatus.SUCCESS : TaskEnums.TaskStatus.MERGED).name());
         task.setStage(null);
         task.setStepCurrent(plans.size());
@@ -341,8 +423,251 @@ public class TaskOrchestrator {
         return StepOutcome.FAILED;
     }
 
+    private StepOutcome runVerificationStep(MergeTask task, StepCatalogService.PlannedStep plan,
+                                            TaskStep taskStep, int stepIndex, long deadlineMillis) {
+        TriggerStep step = plan.step();
+        taskStep.setAttempts(0);
+        try {
+            VerificationConfig config = verificationService.loadForExecution(step.getConfigJson());
+            if (config == null) {
+                String message = "部署后验证配置缺失";
+                taskStep.setStatus(TaskEnums.StepStatus.FAILED.name());
+                taskStep.setFinishedAt(LocalDateTime.now());
+                taskStepRepository.save(taskStep);
+                task.setLastVerifyStatus("FAILED");
+                task.setLastVerifyMessage(message);
+                return StepOutcome.FAILED;
+            }
+            logWriter.log(task.getId(), stepIndex, step.getName(), "INFO",
+                    "开始部署后验证: " + Masking.mask(config.url()) + " (GET) · 延迟 "
+                            + config.delaySeconds() + "s · 总超时 " + config.timeoutSeconds()
+                            + "s · 间隔 " + config.intervalSeconds() + "s");
+
+            long now = System.currentTimeMillis();
+            long delayEnd = now + config.delaySeconds() * 1000L;
+            if (delayEnd > now) {
+                sleepUntil(task.getId(), Math.min(delayEnd, deadlineMillis), deadlineMillis);
+                if (runtime.isCancelled(task.getId())) {
+                    taskStep.setStatus(TaskEnums.StepStatus.CANCELLED.name());
+                    taskStep.setFinishedAt(LocalDateTime.now());
+                    taskStepRepository.save(taskStep);
+                    return StepOutcome.CANCELLED;
+                }
+                if (System.currentTimeMillis() >= deadlineMillis) {
+                    String message = "整体超时";
+                    taskStep.setStatus(TaskEnums.StepStatus.TIMEOUT.name());
+                    taskStep.setFinishedAt(LocalDateTime.now());
+                    taskStepRepository.save(taskStep);
+                    task.setLastVerifyStatus("TIMEOUT");
+                    task.setLastVerifyMessage(message);
+                    return StepOutcome.TIMEOUT;
+                }
+            }
+
+            long probeEnd = Math.min(System.currentTimeMillis() + config.timeoutSeconds() * 1000L,
+                    deadlineMillis);
+            int attempts = 0;
+            ProbeAttempt lastResponse = null;
+            boolean lastTimedOut = false;
+            while (true) {
+                now = System.currentTimeMillis();
+                if (runtime.isCancelled(task.getId())) {
+                    taskStep.setStatus(TaskEnums.StepStatus.CANCELLED.name());
+                    taskStep.setFinishedAt(LocalDateTime.now());
+                    taskStepRepository.save(taskStep);
+                    return StepOutcome.CANCELLED;
+                }
+                if (now >= deadlineMillis) {
+                    String message = "整体超时";
+                    taskStep.setStatus(TaskEnums.StepStatus.TIMEOUT.name());
+                    taskStep.setFinishedAt(LocalDateTime.now());
+                    taskStepRepository.save(taskStep);
+                    task.setLastVerifyStatus("TIMEOUT");
+                    task.setLastVerifyMessage(message);
+                    task.setVerifyAttempts(attempts);
+                    return StepOutcome.TIMEOUT;
+                }
+                if (now >= probeEnd) {
+                    break;
+                }
+                long remaining = Math.min(probeEnd - now, deadlineMillis - now);
+                long requestBudget = Math.min(config.requestTimeoutSeconds() * 1000L, remaining);
+                if (requestBudget <= 0) {
+                    break;
+                }
+                attempts++;
+                task.setVerifyAttempts(attempts);
+                taskStep.setAttempts(attempts);
+                taskStepRepository.save(taskStep);
+                ProbeAttempt attempt = probeClient.get(config, requestBudget);
+                if (attempt.cancelled() || runtime.isCancelled(task.getId())) {
+                    taskStep.setStatus(TaskEnums.StepStatus.CANCELLED.name());
+                    taskStep.setFinishedAt(LocalDateTime.now());
+                    taskStepRepository.save(taskStep);
+                    return StepOutcome.CANCELLED;
+                }
+                if (attempt.hasResponse()) {
+                    lastResponse = attempt;
+                    taskStep.setLastStatusCode(attempt.statusCode());
+                    taskStep.setLastBodyExcerpt(verificationService.summarize(attempt));
+                } else if (attempt.timedOut()) {
+                    lastTimedOut = true;
+                }
+                boolean matched = verificationService.matches(config, attempt);
+                logWriter.log(task.getId(), stepIndex, step.getName(), matched ? "INFO" : "WARN",
+                        "验证尝试 #" + attempts + ": " + verificationService.summarize(attempt)
+                                + " · " + attempt.elapsedMs() + " ms"
+                                + (matched ? " · 验证通过" : ""));
+                if (matched) {
+                    String message = "验证通过: HTTP " + attempt.statusCode()
+                            + "（" + attempts + " 次尝试）";
+                    task.setLastVerifyStatus("SUCCESS");
+                    task.setLastVerifyMessage(message);
+                    taskStep.setStatus(TaskEnums.StepStatus.SUCCESS.name());
+                    taskStep.setResultCode(0);
+                    taskStep.setLogSize(logWriter.size(task.getId(), stepIndex));
+                    taskStep.setFinishedAt(LocalDateTime.now());
+                    taskStepRepository.save(taskStep);
+                    return StepOutcome.SUCCESS;
+                }
+                long intervalMillis = config.intervalSeconds() <= 0
+                        ? Math.max(100L, props.getStep().getMinPollIntervalMillis())
+                        : config.intervalSeconds() * 1000L;
+                long waitEnd = Math.min(System.currentTimeMillis() + intervalMillis, probeEnd);
+                sleepUntil(task.getId(), waitEnd, deadlineMillis);
+                if (runtime.isCancelled(task.getId())) {
+                    taskStep.setStatus(TaskEnums.StepStatus.CANCELLED.name());
+                    taskStep.setFinishedAt(LocalDateTime.now());
+                    taskStepRepository.save(taskStep);
+                    return StepOutcome.CANCELLED;
+                }
+                if (System.currentTimeMillis() >= deadlineMillis) {
+                    String message = "整体超时";
+                    taskStep.setStatus(TaskEnums.StepStatus.TIMEOUT.name());
+                    taskStep.setFinishedAt(LocalDateTime.now());
+                    taskStepRepository.save(taskStep);
+                    task.setLastVerifyStatus("TIMEOUT");
+                    task.setLastVerifyMessage(message);
+                    task.setVerifyAttempts(attempts);
+                    return StepOutcome.TIMEOUT;
+                }
+                if (System.currentTimeMillis() >= probeEnd) {
+                    break;
+                }
+            }
+
+            boolean overallTimeout = System.currentTimeMillis() >= deadlineMillis;
+            if (overallTimeout) {
+                String message = "整体超时";
+                task.setLastVerifyStatus("TIMEOUT");
+                task.setLastVerifyMessage(message);
+                taskStep.setStatus(TaskEnums.StepStatus.TIMEOUT.name());
+                taskStep.setFinishedAt(LocalDateTime.now());
+                taskStepRepository.save(taskStep);
+                return StepOutcome.TIMEOUT;
+            }
+            if (lastResponse != null) {
+                StringBuilder expected = new StringBuilder("HTTP " + config.expectedStatus());
+                if (config.expectedContent() != null && !config.expectedContent().isEmpty()) {
+                    expected.append(" 且包含指定内容");
+                }
+                String message = "部署后验证失败：返回非期望数据 ("
+                        + verificationService.summarize(lastResponse) + "，期望 " + expected + ")";
+                task.setLastVerifyStatus("FAILED");
+                task.setLastVerifyMessage(Masking.mask(message));
+                taskStep.setStatus(TaskEnums.StepStatus.FAILED.name());
+                taskStep.setLastBodyExcerpt(verificationService.summarize(lastResponse));
+                taskStep.setFinishedAt(LocalDateTime.now());
+                taskStepRepository.save(taskStep);
+                return StepOutcome.FAILED;
+            }
+            String message = overallTimeout ? "整体超时"
+                    : "部署后验证超时: " + (lastTimedOut ? "请求超时/无有效响应" : "无有效响应");
+            task.setLastVerifyStatus("TIMEOUT");
+            task.setLastVerifyMessage(message);
+            taskStep.setStatus(TaskEnums.StepStatus.TIMEOUT.name());
+            taskStep.setFinishedAt(LocalDateTime.now());
+            taskStepRepository.save(taskStep);
+            return StepOutcome.TIMEOUT;
+        } catch (Exception e) {
+            log.warn("验证步骤执行异常 task={} step={}", task.getId(), stepIndex, e);
+            String message = "部署后验证执行异常: " + Masking.mask(String.valueOf(e.getMessage()));
+            task.setLastVerifyStatus("FAILED");
+            task.setLastVerifyMessage(message);
+            taskStep.setStatus(TaskEnums.StepStatus.FAILED.name());
+            taskStep.setFinishedAt(LocalDateTime.now());
+            taskStepRepository.save(taskStep);
+            return StepOutcome.FAILED;
+        }
+    }
+
+    /** 分段等待，响应取消/整体超时；到达 targetMillis 返回 true，否则 false（调用方检查原因）。 */
+    private boolean sleepUntil(Long taskId, long targetMillis, long deadlineMillis) {
+        while (true) {
+            if (runtime.isCancelled(taskId)) {
+                return false;
+            }
+            long now = System.currentTimeMillis();
+            if (now >= deadlineMillis) {
+                return false;
+            }
+            if (now >= targetMillis) {
+                return true;
+            }
+            long sleep = Math.min(100L, Math.min(targetMillis - now, deadlineMillis - now));
+            try {
+                Thread.sleep(Math.max(1L, sleep));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+    }
+
+    private void terminalFromVerify(MergeTask task, StepOutcome outcome, TaskStep taskStep, int stepIndex) {
+        if (outcome == StepOutcome.CANCELLED) {
+            finishCancelled(task);
+            return;
+        }
+        release(task);
+        String message = task.getLastVerifyMessage();
+        if (outcome == StepOutcome.TIMEOUT) {
+            task.setStatus(TaskEnums.TaskStatus.TIMEOUT.name());
+            task.setFailedStage(TaskEnums.TaskStage.VERIFY.name());
+            task.setFailedStepIndex(stepIndex);
+            task.setErrorMsg(message == null ? "部署后验证超时" : message);
+            task.setMessage("部署后验证超时");
+            task.setLastVerifyStatus("TIMEOUT");
+            task.setFinishedAt(LocalDateTime.now());
+            save(task);
+            logWriter.log(task.getId(), stepIndex, taskStep.getName(), "ERROR",
+                    task.getErrorMsg());
+            return;
+        }
+        task.setStatus(TaskEnums.TaskStatus.FAILED.name());
+        task.setFailedStage(TaskEnums.TaskStage.VERIFY.name());
+        task.setFailedStepIndex(stepIndex);
+        task.setErrorMsg(message == null ? "部署后验证失败" : message);
+        task.setMessage("部署后验证失败");
+        task.setLastVerifyStatus("FAILED");
+        task.setFinishedAt(LocalDateTime.now());
+        save(task);
+        logWriter.log(task.getId(), stepIndex, taskStep.getName(), "ERROR",
+                task.getErrorMsg());
+    }
+
+    private boolean isVerifyPlan(StepCatalogService.PlannedStep plan) {
+        return plan != null && plan.builtinKey() == null
+                && verificationService.isVerify(plan.step().getConfigJson());
+    }
+
     private void terminalFromAuto(MergeTask task, StepOutcome outcome,
                                   AutoStepExecutor.AutoStepOutcome auto, int stepIndex) {
+        if (outcome == StepOutcome.CANCELLED) {
+            finishCancelled(task);
+            return;
+        }
+        release(task);
         switch (outcome) {
             case CANCELLED -> finishCancelled(task);
             case TIMEOUT -> {
@@ -379,6 +704,11 @@ public class TaskOrchestrator {
 
     private void terminalFromScript(MergeTask task, StepOutcome outcome,
                                     StepCatalogService.PlannedStep plan, TaskStep taskStep, int stepIndex) {
+        if (outcome == StepOutcome.CANCELLED) {
+            finishCancelled(task);
+            return;
+        }
+        release(task);
         String stage = failedStageOf(plan);
         switch (outcome) {
             case CANCELLED -> finishCancelled(task);
@@ -452,6 +782,9 @@ public class TaskOrchestrator {
     }
 
     private String failedStageOf(StepCatalogService.PlannedStep plan) {
+        if (isVerifyPlan(plan)) {
+            return TaskEnums.TaskStage.VERIFY.name();
+        }
         if (plan.builtinKey() != null) {
             return switch (plan.builtinKey()) {
                 case BuiltinStepKeys.AUTO_CHECK_OR_PULL -> TaskEnums.TaskStage.PREPARE.name();
@@ -465,6 +798,9 @@ public class TaskOrchestrator {
     }
 
     private TaskEnums.TaskStage stageOf(StepCatalogService.PlannedStep plan) {
+        if (isVerifyPlan(plan)) {
+            return TaskEnums.TaskStage.VERIFY;
+        }
         if (plan.builtinKey() != null) {
             return switch (plan.builtinKey()) {
                 case BuiltinStepKeys.AUTO_CHECK_OR_PULL -> TaskEnums.TaskStage.PREPARE;
@@ -478,6 +814,11 @@ public class TaskOrchestrator {
     }
 
     private void setStage(MergeTask task, StepCatalogService.PlannedStep plan) {
+        if (isVerifyPlan(plan)) {
+            task.setStatus(TaskEnums.TaskStatus.VERIFYING.name());
+            task.setStage(TaskEnums.TaskStage.VERIFY.name());
+            return;
+        }
         if (plan.builtinKey() != null) {
             switch (plan.builtinKey()) {
                 case BuiltinStepKeys.AUTO_CHECK_OR_PULL -> {
@@ -587,6 +928,12 @@ public class TaskOrchestrator {
                 });
     }
 
+    private boolean willTimeoutBeforeCancel(MergeTask task, long deadline) {
+        boolean cancelled = runtime.isCancelled(task.getId());
+        boolean timedOut = System.currentTimeMillis() >= deadline;
+        return timedOut && (!cancelled || !runtime.isCancelledBefore(task.getId(), deadline));
+    }
+
     private boolean abortIfNeeded(MergeTask task, long deadline, TaskEnums.TaskStage stage) {
         boolean cancelled = runtime.isCancelled(task.getId());
         boolean timedOut = System.currentTimeMillis() >= deadline;
@@ -602,6 +949,7 @@ public class TaskOrchestrator {
     }
 
     private void finishTimeout(MergeTask task, TaskEnums.TaskStage stage) {
+        release(task);
         task.setStatus(TaskEnums.TaskStatus.TIMEOUT.name());
         task.setFailedStage(stage.name());
         task.setErrorMsg("整体超时");
@@ -612,14 +960,17 @@ public class TaskOrchestrator {
     }
 
     private void finishCancelled(MergeTask task) {
+        release(task);
         task.setStatus(TaskEnums.TaskStatus.CANCELLED.name());
         task.setFinishedAt(LocalDateTime.now());
         task.setMessage("已取消");
-        save(task);
-        logWriter.log(task.getId(), null, "CANCEL", "WARN", "任务已取消");
+        boolean saved = saveInternal(task);
+        logWriter.log(task.getId(), null, "CANCEL", "WARN",
+                saved ? "任务已取消" : "任务已被强制取消");
     }
 
     private void fail(MergeTask task, String failedStage, Integer failedStepIndex, String message) {
+        release(task);
         task.setStatus(TaskEnums.TaskStatus.FAILED.name());
         task.setFailedStage(failedStage);
         task.setFailedStepIndex(failedStepIndex);
@@ -634,7 +985,19 @@ public class TaskOrchestrator {
     }
 
     private void save(MergeTask task) {
+        saveInternal(task);
+    }
+
+    private boolean saveInternal(MergeTask task) {
+        if (task.getId() != null) {
+            boolean saved = stateGuard.saveUnlessForced(task);
+            if (!saved) {
+                runtime.markCancel(task.getId());
+            }
+            return saved;
+        }
         taskRepository.save(task);
+        return true;
     }
 
     private void release(MergeTask task) {

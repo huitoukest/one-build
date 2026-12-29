@@ -39,6 +39,8 @@ public class Environment {
     private String targetUser;
     private Long targetCredentialId;
     private String knownHostsPolicy;
+    /** 资源归属预留（2.4 仅写入，不启用过滤）。 */
+    private Long ownerId;
     private LocalDateTime deletedAt;
     private Long deleteBatchId;
     private LocalDateTime createdAt;

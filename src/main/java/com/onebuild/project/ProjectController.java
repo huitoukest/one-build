@@ -119,6 +119,14 @@ public class ProjectController {
         return ApiResponse.ok(service.branches(id, page, size));
     }
 
+    @PostMapping("/{id}/branches/refresh")
+    public ApiResponse<PageResult<BranchInfo>> refreshBranches(
+            @PathVariable Long id,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size) {
+        return ApiResponse.ok(service.refreshBranches(id, page, size));
+    }
+
     @GetMapping("/{id}/actual-branch")
     public ApiResponse<Map<String, Object>> actualBranch(@PathVariable Long id) {
         return ApiResponse.ok(service.actualBranch(id));

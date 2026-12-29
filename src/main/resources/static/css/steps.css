@@ -127,6 +127,37 @@
 .steps-page .rules-title { font-size: var(--fs-sm); font-weight: 600; color: var(--ob-text); margin-bottom: 4px; }
 
 /* 步骤弹窗（命令详情 / 新增编辑）内的私有样式 */
+.ob-modal-card .st-mode-switch { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.ob-modal-card .st-mode-btn {
+    border: 1px solid var(--ob-border); background: #fff; border-radius: 4px;
+    padding: 6px 14px; cursor: pointer; color: var(--ob-muted); font-size: var(--fs-sm);
+}
+.ob-modal-card .st-mode-btn:hover:not(:disabled) { border-color: var(--ob-primary); color: var(--ob-primary); }
+.ob-modal-card .st-mode-btn.active { background: var(--ob-primary); border-color: var(--ob-primary); color: #fff; }
+.ob-modal-card .st-mode-btn:disabled { opacity: .5; cursor: not-allowed; }
+.ob-modal-card .st-headers-block { margin-top: 4px; }
+.ob-modal-card .st-headers-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+}
+.ob-modal-card .st-header-cols,
+.ob-modal-card .st-header-row {
+    display: grid; grid-template-columns: minmax(120px, 1fr) minmax(160px, 1.6fr) 68px 64px;
+    gap: 8px; align-items: center; margin-top: 6px;
+}
+.ob-modal-card .st-header-cols { color: var(--ob-muted); font-size: var(--fs-sm); }
+.ob-modal-card .st-header-secret { display: flex; align-items: center; gap: 4px; margin: 0; font-size: var(--fs-sm); white-space: nowrap; }
+.ob-modal-card .st-header-row button { padding: 4px 8px; font-size: var(--fs-sm); color: #B3261E; }
+.ob-modal-card .st-modal-foot {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    margin-top: 12px;
+}
+.ob-modal-card .st-enabled-field { display: flex; align-items: center; gap: 6px; margin: 0; }
+.ob-modal-card .st-modal-test { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.steps-page .verify-tag {
+    display: inline-block; padding: 1px 7px; border-radius: 10px;
+    font-size: 11px; white-space: nowrap; margin-left: 4px;
+    background: #FFF3CD; color: #8A6100; border: 1px solid #F5D98D;
+}
 .ob-modal-card .step-form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .ob-modal-card .step-form-grid label { margin-bottom: 0; }
 .ob-modal-card .step-form-full { grid-column: 1 / -1; }

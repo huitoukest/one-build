@@ -108,6 +108,38 @@
         return STEP_CATEGORY_LABELS[step.stepCategory] || ('类别 ' + (step.stepCategory || '-'));
     }
 
+    function isVerifyStep(step) {
+        return !!step && (step.mode === 'VERIFY_HTTP' || step.verify === true
+            || (typeof step.verify === 'object' && step.verify !== null));
+    }
+
+    function verifyTag(step) {
+        return isVerifyStep(step) ? '<span class="pj-verify-tag">验证</span>' : '';
+    }
+
+    function stepSummary(step) {
+        if (isVerifyStep(step)) {
+            const parts = [];
+            if (step.lastStatusCode !== null && step.lastStatusCode !== undefined) {
+                parts.push('HTTP ' + step.lastStatusCode);
+            }
+            if (step.attempts !== null && step.attempts !== undefined) {
+                parts.push('尝试 ' + step.attempts + ' 次');
+            }
+            if (step.lastBodyExcerpt) {
+                parts.push(String(step.lastBodyExcerpt).slice(0, 80));
+            }
+            return parts.join(' · ') || '部署后验证';
+        }
+        if (step.exitCode !== null && step.exitCode !== undefined) {
+            return '退出码 ' + step.exitCode;
+        }
+        if (step.resultCode) {
+            return String(step.resultCode);
+        }
+        return '';
+    }
+
     function selectedArray() {
         return Array.from(state.selected).sort();
     }
@@ -410,6 +442,7 @@
         const label = {
             SUCCESS: '部署成功',
             MERGED: '合并完成',
+            VERIFYING: '部署后验证',
             FAILED: '部署失败',
             TIMEOUT: '部署超时',
             CONFLICT: '合并冲突',
@@ -545,17 +578,22 @@
         });
     }
 
-    async function loadBranches(page) {
+    async function loadBranches(page, refresh) {
         if (!state.project) {
             return;
         }
         const projectId = state.project.id;
+        const previous = state.branches;
         state.branchesLoading = true;
         state.branchError = '';
         renderBranches();
         try {
-            const data = await OB.api('/api/projects/' + projectId
-                + '/branches?page=' + page + '&size=' + PAGE_SIZE);
+            const path = '/api/projects/' + projectId
+                + (refresh ? '/branches/refresh' : '/branches')
+                + '?page=' + page + '&size=' + PAGE_SIZE;
+            const data = refresh
+                ? await OB.api(path, { method: 'POST' })
+                : await OB.api(path);
             if (!state.project || state.project.id !== projectId) {
                 return;
             }
@@ -566,8 +604,14 @@
             if (!state.project || state.project.id !== projectId) {
                 return;
             }
-            state.branches = [];
-            state.branchError = e.message || '分支列表加载失败';
+            if (refresh) {
+                // 刷新失败保留旧列表并提示错误，不清空缓存视图
+                state.branches = previous;
+                OB.toast('刷新分支失败：' + (e.message || '保留旧列表'), true);
+            } else {
+                state.branches = [];
+                state.branchError = e.message || '分支列表加载失败';
+            }
         } finally {
             if (state.project && state.project.id === projectId) {
                 state.branchesLoading = false;
@@ -823,6 +867,9 @@
         if (task.status === 'PREPARING') {
             return '准备工作空间';
         }
+        if (task.status === 'VERIFYING') {
+            return '部署后验证';
+        }
         if (['EXECUTING', 'FAILED', 'TIMEOUT', 'CANCELLED', 'INTERRUPTED'].indexOf(task.status) >= 0) {
             const running = steps.find(function (step) { return step.status === 'RUNNING'; });
             const failed = task.failedStepIndex === null || task.failedStepIndex === undefined
@@ -841,7 +888,7 @@
 
     /** 终态结果文案：保留在进度卡上，不再关闭弹窗。 */
     function terminalLabel(task) {
-        return {
+        const label = {
             SUCCESS: '部署成功',
             MERGED: '合并完成',
             FAILED: '部署失败',
@@ -850,6 +897,13 @@
             CANCELLED: '任务已取消',
             INTERRUPTED: '任务已中断'
         }[task.status] || ('任务结束：' + task.status);
+        if (task.failedStage === 'VERIFY') {
+            return label + '（部署后验证失败）';
+        }
+        if (task.forceCancelled) {
+            return label + '（强制取消）';
+        }
+        return label;
     }
 
     function updateProgress(task, steps) {
@@ -1353,8 +1407,7 @@
     }
 
     function renderStages() {
-        const task = state.logTask;
-        // 阶段卡统一从 task.steps 的 0 基 stepIndex 生成（无 INIT/-1 或硬编码合并卡）
+        // 步骤方框网格：按统一 0 基 stepIndex 渲染（验证步骤为网格成员，无独立验证卡）
         const cards = state.logSteps.slice().sort(function (a, b) {
             return a.stepIndex - b.stepIndex;
         }).map(function (step) {
@@ -1362,31 +1415,34 @@
                 ? (' · ' + (BUILTIN_STEP_LABELS[step.builtinKey] || '内置')) : '';
             return {
                 key: 'step-' + step.stepIndex,
-                name: '#' + step.stepIndex + ' ' + stepCategoryLabel(step) + '：'
-                    + (step.name || ('步骤 ' + step.stepIndex)) + builtin,
+                stepIndex: step.stepIndex,
+                name: step.name || ('步骤 ' + step.stepIndex),
+                category: stepCategoryLabel(step) + builtin,
                 status: step.status,
                 duration: duration(step.startedAt, step.finishedAt),
-                stepIndex: step.stepIndex
+                summary: stepSummary(step),
+                verifyTag: verifyTag(step),
+                failed: step.status === 'FAILED' || step.status === 'TIMEOUT',
+                skipped: step.status === 'SKIPPED'
             };
         });
-        if (task.status === 'VERIFYING' || task.stage === 'VERIFY') {
-            cards.push({
-                key: 'verify',
-                name: '存活验证',
-                status: 'RUNNING',
-                duration: '-',
-                stepIndex: null
-            });
-        }
-        el('pjStages').innerHTML = cards.map(function (card) {
-            const active = state.logStepFilter === card.key ? ' active' : '';
-            return '<div class="pj-stage-card' + active + '" data-stage="' + esc(card.key) + '">'
-                + '<h4>' + esc(card.name) + '</h4>'
+        el('pjStages').innerHTML = '<div class="pj-step-grid">' + cards.map(function (card) {
+            let cls = 'pj-stage-card';
+            if (card.failed) { cls += ' pj-stage-failed'; }
+            if (card.skipped) { cls += ' pj-stage-skipped'; }
+            if (state.logStepFilter === card.key) { cls += ' active'; }
+            return '<div class="' + cls + '" data-stage="' + esc(card.key) + '">'
+                + '<div class="pj-stage-head"><span class="pj-stage-idx">#'
+                + esc(card.stepIndex) + '</span><span class="pj-stage-cat">'
+                + esc(card.category) + '</span>' + card.verifyTag + '</div>'
+                + '<h4 title="' + esc(card.name) + '">' + esc(card.name) + '</h4>'
                 + '<div class="pj-stage-meta">' + OB.badge(card.status)
                 + '<span class="hint">' + esc(card.duration) + '</span></div>'
+                + (card.summary ? '<div class="pj-stage-summary" title="' + esc(card.summary)
+                    + '">' + esc(card.summary) + '</div>' : '')
                 + '<button type="button" data-log="' + esc(card.key) + '">查看日志</button>'
                 + '</div>';
-        }).join('');
+        }).join('') + '</div>';
         Array.prototype.forEach.call(el('pjStages').querySelectorAll('button[data-log]'), function (button) {
             button.addEventListener('click', function () {
                 const key = button.getAttribute('data-log');
@@ -1559,36 +1615,305 @@
         if (!project) {
             return;
         }
-        const box = OB.modal({
-            title: '更多操作 · ' + project.name,
-            body: '<div class="pj-modal-lead">选择一项操作：</div>',
-            actions: [
-                {
-                    label: '手动刷新', onClick: function () {
-                        box.close();
-                        selectProject(project.id);
+        Array.prototype.forEach.call(document.querySelectorAll('.pj-more-menu'), function (node) {
+            node.remove();
+        });
+        const menu = document.createElement('div');
+        menu.className = 'pj-more-menu';
+        menu.innerHTML = '<div class="pj-more-title">更多维护 · ' + esc(project.name) + '</div>'
+            + '<button type="button" data-act="cleanup-policy">分支清理策略</button>'
+            + '<button type="button" data-act="refresh-branches">手动刷新分支列表</button>'
+            + '<button type="button" data-act="copy-branch">复制目标分支</button>';
+        document.body.appendChild(menu);
+        const anchor = el('pjMore');
+        const rect = anchor ? anchor.getBoundingClientRect() : { right: 200, bottom: 100 };
+        const left = Math.max(12, Math.min(rect.right - 220, window.innerWidth - 248));
+        menu.style.left = left + 'px';
+        menu.style.top = (rect.bottom + 6) + 'px';
+        function close() {
+            menu.remove();
+            document.removeEventListener('click', onOutside);
+            document.removeEventListener('keydown', onKey);
+        }
+        function onOutside(event) {
+            if (!menu.contains(event.target) && event.target !== anchor) {
+                close();
+            }
+        }
+        function onKey(event) {
+            if (event.key === 'Escape') {
+                close();
+            }
+        }
+        menu.addEventListener('click', function (event) {
+            const button = event.target.closest('[data-act]');
+            if (!button) {
+                return;
+            }
+            const act = button.getAttribute('data-act');
+            close();
+            if (act === 'cleanup-policy') {
+                openCleanupPolicyModal();
+            } else if (act === 'refresh-branches') {
+                loadBranches(state.branchPage, true);
+                loadAvailability(project.id);
+            } else if (act === 'copy-branch') {
+                OB.copyText(el('pjAutoBranch').textContent || '');
+            }
+        });
+        setTimeout(function () {
+            document.addEventListener('click', onOutside);
+            document.addEventListener('keydown', onKey);
+        }, 0);
+    }
+
+    const TIME_BASIS_OPTIONS = [
+        ['LAST_COMMIT', '最后提交时间'],
+        ['LAST_USED', '最近使用时间'],
+        ['LAST_COMMIT_OR_LAST_USED', '最后提交 / 最近使用（较晚者）'],
+        ['CREATED_AT', '分支记录创建时间']
+    ];
+    const TRIGGER_EVENT_OPTIONS = [
+        ['DEPLOY_BEFORE', '部署前'],
+        ['DEPLOY_AFTER', '部署后'],
+        ['TASK_SUCCESS', '任务成功后'],
+        ['DAILY', '每日定时'],
+        ['MANUAL', '手动触发']
+    ];
+    const CLEANUP_REASON_LABELS = {
+        'expired': '已过期',
+        'not-expired': '未过期',
+        'protected-base': '受保护（基准分支）',
+        'protected-head': '受保护（当前检出）',
+        'protected-active': '受保护（运行中任务）',
+        'excluded-regex': '排除正则',
+        'not-matched': '未匹配包含正则',
+        'keep-latest': '保留最近 N 个',
+        'missing-record': '缺少使用记录'
+    };
+
+    function eventsArray(value) {
+        if (Array.isArray(value)) {
+            return value.map(function (v) { return String(v || '').trim(); }).filter(Boolean);
+        }
+        return String(value || '').split(',').map(function (v) { return v.trim(); }).filter(Boolean);
+    }
+
+    function cleanupReasonText(reason) {
+        const key = String(reason || '');
+        return CLEANUP_REASON_LABELS[key] || key || '-';
+    }
+
+    function cleanupPolicyPayload(modal) {
+        const val = function (field) {
+            const node = modal.element.querySelector('[data-field="' + field + '"]');
+            return node ? node.value : '';
+        };
+        const retentionDays = Number(val('retentionDays'));
+        const keepLatestCount = Number(val('keepLatestCount'));
+        const triggerEvents = Array.from(
+            modal.element.querySelectorAll('[data-event]:checked')
+        ).map(function (input) { return input.value; });
+        if (!Number.isInteger(retentionDays) || retentionDays < 1 || retentionDays > 3650) {
+            throw new Error('保留天数必须为 1-3650');
+        }
+        if (!Number.isInteger(keepLatestCount) || keepLatestCount < 0 || keepLatestCount > 1000) {
+            throw new Error('保留最近数量必须为 0-1000');
+        }
+        if (!triggerEvents.length) {
+            throw new Error('请至少选择一个触发事件');
+        }
+        return {
+            enabled: !!modal.element.querySelector('[data-field="enabled"]').checked,
+            retentionDays: retentionDays,
+            timeBasis: val('timeBasis'),
+            includeRegex: val('includeRegex').trim(),
+            excludeRegex: val('excludeRegex').trim(),
+            triggerEvents: triggerEvents,
+            keepLatestCount: keepLatestCount
+        };
+    }
+
+    async function saveCleanupPolicy(modal) {
+        const err = modal.element.querySelector('[data-role="cleanup-error"]');
+        try {
+            const payload = cleanupPolicyPayload(modal);
+            const data = await OB.api('/api/projects/' + state.project.id + '/cleanup-policy', {
+                method: 'PUT', body: JSON.stringify(payload)
+            });
+            if (data) {
+                applyCleanupPolicyView(modal, data);
+            }
+            if (err) { err.textContent = ''; }
+            return true;
+        } catch (e) {
+            if (err) { err.textContent = e.message || '策略保存失败'; }
+            OB.toast(e.message, true);
+            return false;
+        }
+    }
+
+    function applyCleanupPolicyView(modal, policy) {
+        const effective = modal.element.querySelector('[data-role="effective-regex"]');
+        const cron = modal.element.querySelector('[data-role="daily-cron"]');
+        if (effective) {
+            effective.textContent = policy.effectiveIncludeRegex || policy.includeRegex || '（跟随项目前缀）';
+        }
+        if (cron) {
+            cron.textContent = policy.dailyCron || '-';
+        }
+    }
+
+    function openCleanupResultModal(result, policyModal) {
+        const candidates = result.candidates || [];
+        const deletable = candidates.filter(function (c) {
+            return c.action === 'DELETE' || c.eligible;
+        }).length;
+        const deleted = result.deleted || [];
+        const failed = result.failed || [];
+        const stats = '<div class="pj-cleanup-stats">扫描 ' + esc(result.scanned)
+            + ' 个分支 · 可删除 ' + deletable + ' · 已删除 ' + deleted.length
+            + ' · 失败 ' + failed.length + '</div>';
+        const rows = candidates.map(function (c) {
+            const action = c.action === 'DELETE' ? '<span class="pj-cleanup-del">可删除</span>' : '跳过';
+            return '<tr><td class="mono">' + esc(c.branch) + '</td>'
+                + '<td>' + esc(time(c.commitTime)) + '</td>'
+                + '<td>' + esc(time(c.lastUsedAt)) + '</td>'
+                + '<td>' + esc(c.ageDays === null || c.ageDays === undefined
+                    ? '-' : c.ageDays) + ' 天</td>'
+                + '<td>' + action + '</td>'
+                + '<td>' + esc(cleanupReasonText(c.reason)) + '</td></tr>';
+        }).join('');
+        const table = candidates.length
+            ? '<div class="pj-table-wrap"><table class="table pj-table pj-cleanup-table">'
+                + '<thead><tr><th>分支</th><th>最后提交</th><th>最近使用</th><th>年龄</th>'
+                + '<th>动作</th><th>原因</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
+            : '<div class="hint">无匹配分支</div>';
+        const failedHtml = failed.length
+            ? '<div class="pj-modal-warn">失败：' + failed.map(function (f) {
+                return esc(f.branch) + '（' + esc(f.message || '') + '）';
+            }).join('；') + '</div>'
+            : '';
+        const actions = [];
+        if (result.dryRun) {
+            actions.push({
+                label: '确认清理', kind: 'danger',
+                onClick: async function () {
+                    if (!(await OB.confirm('确认立即删除 ' + deletable
+                        + ' 个符合条件的分支？此操作不可恢复。', '清理二次确认'))) {
+                        return;
                     }
-                },
-                {
-                    label: '复制目标分支', onClick: function () {
-                        box.close();
-                        OB.copyText(el('pjAutoBranch').textContent || '');
-                    }
-                },
-                {
-                    label: '回收站', onClick: function () {
-                        box.close();
-                        nav('recycle');
-                    }
-                },
-                {
-                    label: '删除', kind: 'danger', onClick: function () {
-                        box.close();
-                        deleteProject();
+                    try {
+                        const executed = await OB.api('/api/projects/' + state.project.id
+                            + '/cleanup/run', {
+                            method: 'POST', body: JSON.stringify({ dryRun: false })
+                        });
+                        OB.toast('清理完成：已删除 ' + ((executed.deleted || []).length) + ' 个分支');
+                        if (policyModal) { policyModal.close(); }
+                        resultModal.close();
+                        openCleanupResultModal(executed, null);
+                        loadBranches(state.branchPage, false);
+                    } catch (e) {
+                        OB.toast(e.message, true);
                     }
                 }
+            });
+        }
+        actions.push({ label: '关闭', onClick: function () { resultModal.close(); } });
+        const resultModal = OB.modal({
+            title: '清理执行预览（' + (result.dryRun ? 'dry-run' : '立即清理') + '）',
+            size: 'lg',
+            body: stats + table + failedHtml,
+            actions: actions
+        });
+    }
+
+    async function runCleanup(modal, dryRun) {
+        if (!(await saveCleanupPolicy(modal))) {
+            return;
+        }
+        if (!dryRun && !(await OB.confirm('确认立即清理？将删除所有过期且受保护规则允许的分支，不可恢复。',
+            '清理二次确认'))) {
+            return;
+        }
+        try {
+            const result = await OB.api('/api/projects/' + state.project.id + '/cleanup/run', {
+                method: 'POST', body: JSON.stringify({ dryRun: dryRun })
+            });
+            if (!dryRun) {
+                OB.toast('清理完成：已删除 ' + ((result.deleted || []).length) + ' 个分支');
+            }
+            openCleanupResultModal(result, dryRun ? modal : null);
+        } catch (e) {
+            OB.toast(e.message, true);
+        }
+    }
+
+    async function openCleanupPolicyModal() {
+        const project = state.project;
+        if (!project || !OB.isAdmin()) {
+            return;
+        }
+        let policy;
+        try {
+            policy = await OB.api('/api/projects/' + project.id + '/cleanup-policy');
+        } catch (e) {
+            OB.toast(e.message, true);
+            return;
+        }
+        const events = eventsArray(policy.triggerEvents);
+        const body = '<div class="pj-cleanup-form">'
+            + '<label class="pj-cleanup-check"><input type="checkbox" data-field="enabled"'
+            + (policy.enabled !== false ? ' checked' : '') + '> 启用自动清理（默认 30 天，无项目级策略时按服务端默认）</label>'
+            + '<div class="pj-cleanup-grid">'
+            + '<label><span class="form-label">保留天数（1-3650，默认 30）</span>'
+            + '<input data-field="retentionDays" class="form-control" type="number" min="1" max="3650" value="'
+            + esc(policy.retentionDays === null || policy.retentionDays === undefined
+                ? 30 : policy.retentionDays) + '"></label>'
+            + '<label><span class="form-label">保留最近数量（0-1000，默认 20）</span>'
+            + '<input data-field="keepLatestCount" class="form-control" type="number" min="0" max="1000" value="'
+            + esc(policy.keepLatestCount === null || policy.keepLatestCount === undefined
+                ? 20 : policy.keepLatestCount) + '"></label>'
+            + '<label><span class="form-label">判定基准（时间，默认最后提交或合并记录较晚者）</span>'
+            + '<select data-field="timeBasis" class="form-select">'
+            + TIME_BASIS_OPTIONS.map(function (item) {
+                const sel = policy.timeBasis === item[0] ? ' selected' : '';
+                return '<option value="' + item[0] + '"' + sel + '>' + item[1] + '</option>';
+            }).join('') + '</select></label>'
+            + '<label><span class="form-label">包含正则（空=仅自动合并分支，跟随自动分支前缀）</span>'
+            + '<input data-field="includeRegex" class="form-control" value="'
+            + esc(policy.includeRegex || '') + '" placeholder="^auto_merge/.*"></label>'
+            + '<label class="pj-cleanup-full"><span class="form-label">排除正则（deny 优先，可空）</span>'
+            + '<input data-field="excludeRegex" class="form-control" value="'
+            + esc(policy.excludeRegex || '') + '" placeholder="^auto_merge/release/.*"></label>'
+            + '</div>'
+            + '<div class="pj-cleanup-events"><span class="form-label">清理触发事件（可多选，默认每日定时）</span>'
+            + '<div class="pj-cleanup-event-list">'
+            + TRIGGER_EVENT_OPTIONS.map(function (item) {
+                const checked = events.indexOf(item[0]) >= 0 ? ' checked' : '';
+                return '<label><input type="checkbox" data-event="' + item[0] + '"' + checked
+                    + '> ' + item[1] + '（' + item[0] + '）</label>';
+            }).join('') + '</div></div>'
+            + '<div class="pj-modal-info">当前生效包含正则：<span class="mono" data-role="effective-regex"></span>'
+            + ' · 每日定时：<span class="mono" data-role="daily-cron"></span></div>'
+            + '<div data-role="cleanup-error" class="pj-modal-err"></div>'
+            + '</div>';
+        const modal = OB.modal({
+            title: '分支清理策略 · ' + project.name,
+            size: 'lg',
+            body: body,
+            actions: [
+                { label: '取消', onClick: function () { modal.close(); } },
+                { label: '保存', kind: 'primary', onClick: async function () {
+                    if (await saveCleanupPolicy(modal)) {
+                        OB.toast('清理策略已保存');
+                    }
+                } },
+                { label: '预览清理（dry-run）', onClick: function () { runCleanup(modal, true); } },
+                { label: '立即清理', kind: 'danger', onClick: function () { runCleanup(modal, false); } }
             ]
         });
+        applyCleanupPolicyView(modal, policy || {});
     }
 
     // -------------------------------------------------------------- 初始化
@@ -1629,7 +1954,7 @@
         el('pjConflictHelp').addEventListener('click', showConflictHelp);
         el('pjDeploy').addEventListener('click', submitTask);
         el('pjRefreshBranches').addEventListener('click', function () {
-            loadBranches(state.branchPage);
+            loadBranches(state.branchPage, true);
             if (state.project) {
                 loadAvailability(state.project.id);
             }

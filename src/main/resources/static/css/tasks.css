@@ -47,15 +47,34 @@
 .tk-v { font-size: var(--fs-base); word-break: break-all; }
 
 .tk-section-title { font-size: var(--fs-section); margin: 16px 0 8px; }
-.tk-steps { display: flex; flex-direction: column; gap: 12px; }
-.tk-step-card {
-    display: flex; align-items: center; justify-content: space-between; gap: 12px;
-    padding: 14px 16px; background: #fff; border: 1px solid var(--ob-border); border-radius: 6px;
+.tk-steps { min-width: 0; }
+/* 响应式步骤方框网格：1920 ≈ 8 列 / 1440 ≈ 6 列 / 1280 ≈ 4 列，0 基序号从左到右换行 */
+.tk-step-grid {
+    display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 10px;
 }
-.tk-step-head { min-width: 0; }
-.tk-step-head h4 { font-size: var(--fs-base); margin: 0 0 6px; }
-.tk-step-meta { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.tk-cat-badge, .tk-builtin-tag {
+.tk-step-card {
+    display: flex; flex-direction: column; gap: 6px; min-width: 0;
+    padding: 10px 12px; background: #fff;
+    border: 1px solid var(--ob-border); border-radius: 6px;
+}
+.tk-step-card-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.tk-step-idx { font-size: var(--fs-sm); font-weight: 700; color: var(--ob-primary); }
+.tk-step-tags { display: flex; gap: 4px; flex-wrap: wrap; }
+.tk-step-name {
+    font-size: var(--fs-base); font-weight: 600;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.tk-step-status { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.tk-step-status .ob-badge { margin-left: 0; }
+.tk-step-duration { font-size: 12px; color: var(--ob-muted); }
+.tk-step-summary {
+    font-size: 12px; color: var(--ob-muted);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.tk-step-failed { border-color: #DC3545; background: #FFF5F5; }
+.tk-step-current-failed { border: 2px solid #DC3545; box-shadow: 0 0 0 2px rgba(220, 53, 69, .12); }
+.tk-step-skipped { background: var(--ob-bg); color: var(--ob-muted); }
+.tk-cat-badge, .tk-builtin-tag, .tk-verify-tag {
     display: inline-block; padding: 1px 7px; border-radius: 10px;
     font-size: 11px; white-space: nowrap;
 }
@@ -64,13 +83,25 @@
 .tk-cat-badge.cat-custom { background: #F1EFFD; color: #5A3EC8; }
 .tk-cat-badge.cat-post { background: #FFF3CD; color: #8A6100; }
 .tk-builtin-tag { background: #DEE2E6; color: #495057; }
-.tk-progress-line { margin-bottom: 4px; }
+.tk-verify-tag { background: #FFF3CD; color: #8A6100; border: 1px solid #F5D98D; }
+.tk-progress-line { margin-bottom: 8px; }
 .tk-conflict-banner {
     margin-bottom: 10px; padding: 10px 12px; border: 1px solid #F0C2C0; border-radius: 6px;
     background: #FFF5F4; color: #842029; font-size: var(--fs-sm); word-break: break-all;
 }
 .tk-conflict-banner .mono { font-family: Consolas, "Courier New", monospace; }
-.tk-log-btn { flex: none; font-size: var(--fs-sm); padding: 5px 12px; }
+.tk-log-btn { align-self: flex-start; flex: none; font-size: var(--fs-sm); padding: 3px 10px; }
+
+/* 强制取消弹窗 */
+.tk-danger-box {
+    padding: 10px 12px; border: 1px solid #F0C2C0; border-radius: 6px;
+    background: #FFF5F5; color: #B3261E; font-size: var(--fs-sm); line-height: 1.7;
+}
+.tk-modal-kv { margin: 10px 0; font-size: var(--fs-sm); color: var(--ob-muted); }
+.tk-reason-field { display: block; margin: 10px 0; }
+.tk-reason-field textarea { min-height: 90px; }
+.tk-confirm-check { display: flex; align-items: center; gap: 6px; margin: 8px 0; }
+.tk-modal-err { color: #B3261E; font-size: var(--fs-sm); margin-top: 8px; }
 
 .tk-live { margin-top: 16px; }
 .tk-live-head { color: var(--ob-muted); font-size: var(--fs-sm); margin-bottom: 6px; }
@@ -84,12 +115,16 @@
 .tk-rules ul { margin: 0; padding-left: 18px; }
 .tk-rules li { font-size: var(--fs-sm); color: var(--ob-muted); line-height: 1.7; }
 
-/* 窄屏：摘要降列、步骤卡纵向排列，避免横向溢出 */
+/* 窄屏：网格降列、摘要降列，1280–3840 无横向溢出 */
+@media (max-width: 1600px) {
+    .tk-step-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+}
+@media (max-width: 1360px) {
+    .tk-step-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
 @media (max-width: 1200px) {
     .tk-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 760px) {
-    .tk-summary { grid-template-columns: minmax(0, 1fr); }
-    .tk-step-card { flex-direction: column; align-items: flex-start; }
-    .tk-log-btn { align-self: flex-start; }
+    .tk-summary, .tk-step-grid { grid-template-columns: minmax(0, 1fr); }
 }

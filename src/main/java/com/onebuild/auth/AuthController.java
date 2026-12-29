@@ -1,11 +1,14 @@
 package com.onebuild.auth;
 
+import com.onebuild.audit.AuditService;
 import com.onebuild.common.ApiException;
 import com.onebuild.common.ApiResponse;
 import com.onebuild.config.AppProperties;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
@@ -29,6 +32,8 @@ import java.util.Map;
 @RequestMapping("/api/auth")
 public class AuthController {
 
+    private static final Logger log = LoggerFactory.getLogger(AuthController.class);
+
     /** 会话超时固定为 8 小时（需求文档 §9），设置页展示实际值。 */
     private static final int SESSION_TIMEOUT_MINUTES = 8 * 60;
 
@@ -37,6 +42,7 @@ public class AuthController {
     private final LoginFailLimiter limiter;
     private final AppUserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
+    private final AuditService auditService;
     private final AppProperties props;
 
     public AuthController(AuthenticationManager authenticationManager,
@@ -44,12 +50,14 @@ public class AuthController {
                           LoginFailLimiter limiter,
                           AppUserRepository userRepository,
                           PasswordEncoder passwordEncoder,
+                          AuditService auditService,
                           AppProperties props) {
         this.authenticationManager = authenticationManager;
         this.securityContextRepository = securityContextRepository;
         this.limiter = limiter;
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
+        this.auditService = auditService;
         this.props = props;
     }
 
@@ -81,12 +89,17 @@ public class AuthController {
             SecurityContextHolder.setContext(context);
             securityContextRepository.saveContext(context, request, response);
             userRepository.findByUsername(authentication.getName()).ifPresent(user -> {
-                // 既有 bcrypt 行在成功登录后惰性升级为 md5+salt（新写入一律 md5+salt）
+                // 旧 md5 等在成功登录后惰性升级为 bcrypt（新写入一律 bcrypt），session_version 不变
                 if (user.getPasswordHash() != null
-                        && !user.getPasswordHash().startsWith(Md5SaltPasswordEncoder.PREFIX)) {
-                    user.setPasswordHash(passwordEncoder.encode(body.password()));
-                    user.setUpdatedAt(LocalDateTime.now());
-                    userRepository.save(user);
+                        && !user.getPasswordHash().startsWith("$2")) {
+                    try {
+                        user.setPasswordHash(passwordEncoder.encode(body.password()));
+                        user.setUpdatedAt(LocalDateTime.now());
+                        userRepository.save(user);
+                    } catch (Exception upgradeError) {
+                        // 升级写库失败不阻断本次正确口令登录，下次登录成功后重试
+                        log.warn("旧口令 hash 惰性升级失败，不影响本次登录: user={}", user.getUsername());
+                    }
                 }
                 HttpSession session = request.getSession(false);
                 if (session != null) {
@@ -136,6 +149,8 @@ public class AuthController {
             user.setSessionVersion((user.getSessionVersion() == null ? 0 : user.getSessionVersion()) + 1);
             user.setUpdatedAt(now);
             userRepository.save(user);
+            auditService.recordAs(username, "UPDATE", "USER", String.valueOf(user.getId()),
+                    "修改本人密码（bcrypt）");
         } else {
             if (body.oldPassword() == null
                     || !body.oldPassword().equals(props.getAdmin().getPassword())) {
@@ -151,6 +166,8 @@ public class AuthController {
             created.setCreatedAt(now);
             created.setUpdatedAt(now);
             userRepository.save(created);
+            auditService.recordAs(username, "UPDATE", "USER", String.valueOf(created.getId()),
+                    "修改本人密码并初始化管理员账号（bcrypt）");
         }
         HttpSession session = request.getSession(false);
         if (session != null) {

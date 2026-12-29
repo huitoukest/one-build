@@ -1,5 +1,6 @@
 package com.onebuild.auth;
 
+import com.onebuild.audit.AuditService;
 import com.onebuild.common.ApiException;
 import com.onebuild.common.CurrentUser;
 import com.onebuild.config.AppProperties;
@@ -12,7 +13,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 简单用户管理：管理员创建普通用户、启用/禁用、重置密码；密码均以 md5+salt 编码保存。
+ * 简单用户管理：管理员创建普通用户、启用/禁用、重置密码；密码均以 bcrypt 编码保存（兼容校验旧 md5+salt）。
  */
 @Service
 public class UserService {
@@ -22,11 +23,14 @@ public class UserService {
 
     private final AppUserRepository repository;
     private final PasswordEncoder passwordEncoder;
+    private final AuditService auditService;
     private final AppProperties props;
 
-    public UserService(AppUserRepository repository, PasswordEncoder passwordEncoder, AppProperties props) {
+    public UserService(AppUserRepository repository, PasswordEncoder passwordEncoder,
+                       AuditService auditService, AppProperties props) {
         this.repository = repository;
         this.passwordEncoder = passwordEncoder;
+        this.auditService = auditService;
         this.props = props;
     }
 
@@ -54,7 +58,10 @@ public class UserService {
         user.setCreatedBy(operatorId);
         user.setCreatedAt(now);
         user.setUpdatedAt(now);
-        return view(repository.save(user));
+        AppUser saved = repository.save(user);
+        auditService.record("CREATE", "USER", String.valueOf(saved.getId()),
+                "创建用户 " + saved.getUsername() + "（USER）");
+        return view(saved);
     }
 
     public Map<String, Object> resetPassword(Long id, String newPassword) {
@@ -63,7 +70,10 @@ public class UserService {
         user.setPasswordHash(passwordEncoder.encode(newPassword));
         user.setSessionVersion(nextVersion(user));
         user.setUpdatedAt(LocalDateTime.now());
-        return view(repository.save(user));
+        AppUser saved = repository.save(user);
+        auditService.record("UPDATE", "USER", String.valueOf(saved.getId()),
+                "重置用户 " + saved.getUsername() + " 密码（bcrypt）");
+        return view(saved);
     }
 
     public Map<String, Object> setEnabled(Long id, Boolean enabled) {
@@ -79,7 +89,10 @@ public class UserService {
             user.setSessionVersion(nextVersion(user));
         }
         user.setUpdatedAt(LocalDateTime.now());
-        return view(repository.save(user));
+        AppUser saved = repository.save(user);
+        auditService.record("UPDATE", "USER", String.valueOf(saved.getId()),
+                (enabled ? "启用用户 " : "禁用用户 ") + saved.getUsername());
+        return view(saved);
     }
 
     private AppUser get(Long id) {

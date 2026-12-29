@@ -1,7 +1,9 @@
 package com.onebuild.credential;
 
+import com.onebuild.audit.AuditService;
 import com.onebuild.common.ApiException;
 import com.onebuild.common.CryptoService;
+import com.onebuild.common.OwnerService;
 import com.onebuild.common.SecretScrubber;
 import com.onebuild.environment.EnvironmentRepository;
 import com.onebuild.git.GitService;
@@ -28,23 +30,34 @@ public class CredentialService {
     private final ProjectRepository projectRepository;
     private final EnvironmentRepository environmentRepository;
     private final GitService gitService;
+    private final AuditService auditService;
+    private final OwnerService ownerService;
 
     /** 兼容既有单测构造：无 GitService（远程测试回退本地校验）。 */
     public CredentialService(CredentialRepository repository, CryptoService cryptoService,
                              ProjectRepository projectRepository,
                              EnvironmentRepository environmentRepository) {
-        this(repository, cryptoService, projectRepository, environmentRepository, null);
+        this(repository, cryptoService, projectRepository, environmentRepository, null, null, null);
+    }
+
+    public CredentialService(CredentialRepository repository, CryptoService cryptoService,
+                             ProjectRepository projectRepository,
+                             EnvironmentRepository environmentRepository, GitService gitService) {
+        this(repository, cryptoService, projectRepository, environmentRepository, gitService, null, null);
     }
 
     @Autowired
     public CredentialService(CredentialRepository repository, CryptoService cryptoService,
                              ProjectRepository projectRepository,
-                             EnvironmentRepository environmentRepository, GitService gitService) {
+                             EnvironmentRepository environmentRepository, GitService gitService,
+                             AuditService auditService, OwnerService ownerService) {
         this.repository = repository;
         this.cryptoService = cryptoService;
         this.projectRepository = projectRepository;
         this.environmentRepository = environmentRepository;
         this.gitService = gitService;
+        this.auditService = auditService;
+        this.ownerService = ownerService;
     }
 
     public List<Map<String, Object>> list() {
@@ -61,9 +74,17 @@ public class CredentialService {
         credential.setAuthType(authType);
         credential.setUsername(username);
         credential.setSecretCipher(cryptoService.encrypt(requireValidSecret(authType, secret)));
+        if (ownerService != null) {
+            credential.setOwnerId(ownerService.currentOwnerId());
+        }
         credential.setCreatedAt(LocalDateTime.now());
         credential.setUpdatedAt(LocalDateTime.now());
-        return view(repository.save(credential));
+        Credential saved = repository.save(credential);
+        if (auditService != null) {
+            auditService.record("CREATE", "CREDENTIAL", String.valueOf(saved.getId()),
+                    "新增凭证 " + saved.getName() + "（" + saved.getAuthType() + "，值已加密）");
+        }
+        return view(saved);
     }
 
     public Map<String, Object> update(Long id, String name, String authType, String username, String secret) {
@@ -79,16 +100,25 @@ public class CredentialService {
             credential.setSecretCipher(cryptoService.encrypt(requireValidSecret(authType, secret)));
         }
         credential.setUpdatedAt(LocalDateTime.now());
-        return view(repository.save(credential));
+        Credential saved = repository.save(credential);
+        if (auditService != null) {
+            auditService.record("UPDATE", "CREDENTIAL", String.valueOf(saved.getId()),
+                    "修改凭证 " + saved.getName() + "（" + saved.getAuthType() + "）");
+        }
+        return view(saved);
     }
 
     public void delete(Long id) {
-        get(id);
+        Credential credential = get(id);
         if (projectRepository.countByCredentialId(id) > 0
                 || environmentRepository.countByTargetCredentialIdAndDeletedAtIsNull(id) > 0) {
             throw ApiException.conflict("CREDENTIAL_IN_USE", "凭证被项目或环境引用，禁止删除", null);
         }
         repository.deleteById(id);
+        if (auditService != null) {
+            auditService.record("DELETE", "CREDENTIAL", String.valueOf(id),
+                    "删除凭证 " + credential.getName());
+        }
     }
 
     public Credential get(Long id) {
@@ -148,6 +178,10 @@ public class CredentialService {
         credential.setLastTestedAt(LocalDateTime.now());
         credential.setLastTestResult(safe);
         repository.save(credential);
+        if (auditService != null) {
+            auditService.record("TEST", "CREDENTIAL", String.valueOf(id),
+                    "测试凭证 " + credential.getName() + "：" + safe);
+        }
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("message", safe);
         data.put("success", safe.contains("成功") || safe.contains("有效"));

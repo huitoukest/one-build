@@ -25,16 +25,17 @@ import java.util.List;
 /**
  * 数据库结构版本初始化（schema.sql 幂等 DDL 已由 Spring SQL init 先执行）。
  *
- * <p>单一 ApplicationRunner，固定顺序：a) 旧数据迁移（schema_version&lt;3，旧 INIT→类型 1、
- * 旧步骤补类别/排序、删旧表、升级版本）→ b) 全部活跃配置 ensureBuiltins → c) 全部活跃配置
- * recomputeStepIndex。可双跑幂等。</p>
+ * <p>单一 ApplicationRunner，固定顺序：a) 按版本递进迁移（先 v3 旧 INIT→类型 1、旧步骤补类别/排序、
+ * 删旧表，再 v4 校验新表/列/索引）→ b) 全部活跃配置 ensureBuiltins → c) 全部活跃配置
+ * recomputeStepIndex。版本插入严格位于对应迁移成功之后，可双跑幂等。</p>
  */
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE)
 public class DatabaseInitializer implements ApplicationRunner {
 
     private static final Logger log = LoggerFactory.getLogger(DatabaseInitializer.class);
-    private static final int SCHEMA_VERSION = 3;
+    private static final int V3_VERSION = 3;
+    private static final int SCHEMA_VERSION = 4;
     private static final int INIT_TEMP_BASE = -300000;
 
     private final JdbcTemplate jdbcTemplate;
@@ -65,29 +66,73 @@ public class DatabaseInitializer implements ApplicationRunner {
     }
 
     /**
-     * a) 仅 schema_version&lt;3 时执行旧数据迁移；双跑幂等。
+     * a) 按版本递进迁移：无 3 则执行 v3 旧数据迁移并置 3，无 4 则校验 v4 结构并置 4；双跑幂等。
      *
-     * <p>版本判定、旧 INIT 迁移、旧步骤映射、版本=3 插入在同一 REQUIRES_NEW 事务内完成：
-     * 任一迁移步骤失败则整体回滚（version 不会被置 3），下次启动自动重入；version 插入严格
-     * 位于全部迁移成功之后（design §2.4 顺序）。</p>
+     * <p>每个版本在独立 REQUIRES_NEW 事务内完成版本判定、迁移与版本插入：任一迁移步骤失败则
+     * 该版本事务整体回滚（version 不会被置该版本），下次启动自动重入；版本插入严格位于对应
+     * 迁移成功之后（design §3.2 顺序）。</p>
      */
     private void runMigrations() {
+        migrateToV3();
+        migrateToV4();
+    }
+
+    private void migrateToV3() {
         txTemplate.executeWithoutResult(status -> {
-            Integer count = jdbcTemplate.queryForObject(
-                    "select count(*) from schema_version where version = ?", Integer.class, SCHEMA_VERSION);
-            if (count != null && count > 0) {
+            if (versionExists(V3_VERSION)) {
                 return;
             }
             try {
                 migrateInitHooks();
                 migrateLegacySteps();
+                jdbcTemplate.update("insert into schema_version(version) values (?)", V3_VERSION);
+            } catch (RuntimeException e) {
+                log.error("v3 旧数据迁移失败，事务回滚（schema_version 不置 3，下次启动重试）", e);
+                throw e;
+            }
+            log.info("数据库迁移至 schema_version={} 完成", V3_VERSION);
+        });
+    }
+
+    /** v4 无旧数据转换；仅校验 schema.sql 幂等建表/补列/索引已生效，再记录版本。 */
+    private void migrateToV4() {
+        txTemplate.executeWithoutResult(status -> {
+            if (versionExists(SCHEMA_VERSION)) {
+                return;
+            }
+            try {
+                verifyV4Schema();
                 jdbcTemplate.update("insert into schema_version(version) values (?)", SCHEMA_VERSION);
             } catch (RuntimeException e) {
-                log.error("旧数据迁移失败，事务回滚（schema_version 不置 3，下次启动重试）", e);
+                log.error("v4 结构校验失败，事务回滚（schema_version 不置 4，下次启动重试）", e);
                 throw e;
             }
             log.info("数据库迁移至 schema_version={} 完成", SCHEMA_VERSION);
         });
+    }
+
+    private boolean versionExists(int version) {
+        Integer count = jdbcTemplate.queryForObject(
+                "select count(*) from schema_version where version = ?", Integer.class, version);
+        return count != null && count > 0;
+    }
+
+    private void verifyV4Schema() {
+        if (!tableExists("branch_cleanup_policy")) {
+            throw new IllegalStateException("缺少 branch_cleanup_policy 表，v4 迁移中止");
+        }
+        for (String table : List.of("project", "environment", "credential",
+                "trigger_config", "trigger_step", "project_verify_config")) {
+            if (!columnExists(table, "OWNER_ID")) {
+                throw new IllegalStateException("缺少 " + table + ".owner_id 列，v4 迁移中止");
+            }
+        }
+        Integer indexCount = jdbcTemplate.queryForObject(
+                "select count(*) from information_schema.indexes where index_name = ?",
+                Integer.class, "IDX_CLEANUP_POLICY_PROJECT");
+        if (indexCount == null || indexCount < 1) {
+            throw new IllegalStateException("缺少 idx_cleanup_policy_project 索引，v4 迁移中止");
+        }
     }
 
     /** 旧 trigger_init_hook 活跃行 → 类型 1 trigger_step；随后删表。 */
@@ -158,6 +203,18 @@ public class DatabaseInitializer implements ApplicationRunner {
             }
         } catch (SQLException e) {
             log.warn("检测表 {} 是否存在失败: {}", tableName, e.getMessage());
+            return false;
+        }
+    }
+
+    private boolean columnExists(String tableName, String columnName) {
+        try (Connection connection = dataSource.getConnection()) {
+            DatabaseMetaData meta = connection.getMetaData();
+            try (ResultSet rs = meta.getColumns(null, null, tableName.toUpperCase(), columnName)) {
+                return rs.next();
+            }
+        } catch (SQLException e) {
+            log.warn("检测列 {}.{} 是否存在失败: {}", tableName, columnName, e.getMessage());
             return false;
         }
     }

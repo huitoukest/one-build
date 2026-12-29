@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>用户管理 - one-build</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="/vendor/bootstrap/5.3/bootstrap.min.css">
+    <link rel="stylesheet" href="/css/app.css">
+    <link rel="stylesheet" href="/css/users.css">
+</head>
+<body data-page="users">
+<header class="top navbar fixed-top ob-topbar">
+    <a class="brand navbar-brand ob-brand" href="index.html#/projects">one-build</a>
+    <nav class="ob-topbar-nav" aria-label="主导航">
+        <a data-nav="projects" class="ob-tab" href="index.html#/projects">项目</a>
+        <a data-nav="tasks" class="ob-tab" href="tasks.html#/tasks">任务</a>
+        <a data-nav="steps" data-admin-only class="ob-tab" href="steps.html#/steps">步骤</a>
+        <a data-nav="environments" data-admin-only class="ob-tab" href="environments.html#/environments">环境</a>
+        <a data-nav="credentials" data-admin-only class="ob-tab" href="credentials.html#/credentials">凭证</a>
+        <a data-nav="audit" data-admin-only class="ob-tab" href="audit.html#/audit-logs">审计日志</a>
+        <a data-nav="users" data-admin-only class="ob-tab" href="users.html#/users">用户管理</a>
+    </nav>
+    <div class="ob-topbar-right">
+        <a data-nav="settings" class="ob-tab" href="settings.html#/settings">个人设置</a>
+        <span class="ob-user" id="obUserName"></span>
+        <a href="#" id="logoutLink" class="ob-logout">退出</a>
+    </div>
+</header>
+<div class="ob-main">
+    <nav id="breadcrumb" class="ob-breadcrumb" aria-label="breadcrumb">首页 / 用户管理</nav>
+    <main class="ob-content">
+        <div class="ob-title-bar us-title-bar">
+            <div>
+                <h2>用户管理</h2>
+                <div class="hint">仅管理员可见与操作；创建普通用户、重置密码与启用/禁用，口令以 bcrypt 编码存储。</div>
+            </div>
+        </div>
+
+        <section class="us-panel">
+            <h3>添加普通用户</h3>
+            <div class="us-user-form">
+                <div class="us-form-field">
+                    <label for="usNewUsername">用户名</label>
+                    <input id="usNewUsername" type="text" autocomplete="off" maxlength="64" placeholder="例如 zhangsan">
+                </div>
+                <div class="us-form-field">
+                    <label for="usNewPassword">初始密码（至少 8 位）</label>
+                    <input id="usNewPassword" type="password" autocomplete="new-password">
+                </div>
+                <button id="usAddUser" type="button" class="btn ob-btn primary">添加普通用户</button>
+            </div>
+            <div id="usUserMsg" class="us-pwd-err" role="alert"></div>
+            <div class="us-users-table-wrap">
+                <table class="table us-users-table">
+                    <thead><tr>
+                        <th>账号</th><th>角色</th><th>状态</th><th>创建时间</th>
+                        <th style="width:220px">操作</th>
+                    </tr></thead>
+                    <tbody id="usUserBody"><tr class="ob-loading-row"><td colspan="5"><span class="ob-loading" role="status"><span class="ob-loading-spinner" aria-hidden="true"></span><span>加载中…</span></span></td></tr></tbody>
+                </table>
+            </div>
+        </section>
+
+        <section class="us-panel us-rules">
+            <h3>用户管理规则</h3>
+            <ul>
+                <li>新密码需不少于 8 位，以 bcrypt 编码存储（兼容旧 md5 记录并在登录后自动升级），不保存/展示明文。</li>
+                <li>可对普通用户重置密码（手动输入新密码）与启用/禁用；禁用或重置密码后该用户现有会话立即失效。</li>
+                <li>管理员账号不可在此禁用；如需修改管理员口令请前往「个人设置」。</li>
+                <li>普通用户登录后仅可项目选入、切换部署环境、部署/触发与查看任务/日志，不能配置项目、步骤、环境、凭证或管理用户。</li>
+            </ul>
+        </section>
+    </main>
+</div>
+<script src="/vendor/bootstrap/5.3/bootstrap.bundle.min.js"></script>
+<script src="/js/common.js"></script>
+<script src="/js/users.js"></script>
+</body>
+</html>

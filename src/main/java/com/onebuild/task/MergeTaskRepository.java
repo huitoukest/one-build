@@ -1,13 +1,22 @@
 package com.onebuild.task;
 
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 import java.util.List;
 import java.util.Optional;
 
 public interface MergeTaskRepository extends JpaRepository<MergeTask, Long>,
         JpaSpecificationExecutor<MergeTask> {
+
+    /** 强制取消与编排器终态保存共用的行级写锁查询（原子防覆盖）。 */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select t from MergeTask t where t.id = :id")
+    Optional<MergeTask> findByIdForUpdate(@Param("id") Long id);
 
     List<MergeTask> findByStatusIn(List<String> statuses);
 

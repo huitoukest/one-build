@@ -87,6 +87,14 @@ class LegacySchemaBootTest {
         // 上下文启动成功即可注入；Spring SQL init 已在 bean 初始化阶段先执行 schema.sql
         assertEquals(1, jdbc.queryForObject(
                 "select count(*) from schema_version where version = 3", Integer.class));
+        assertEquals(1, jdbc.queryForObject(
+                "select count(*) from schema_version where version = 4", Integer.class));
+        assertTrue(tableExists("branch_cleanup_policy"));
+        assertTrue(columnExists("PROJECT", "OWNER_ID"));
+        assertTrue(columnExists("PROJECT_VERIFY_CONFIG", "OWNER_ID"));
+        assertEquals(1, jdbc.queryForObject(
+                "select count(*) from information_schema.indexes where index_name = 'IDX_CLEANUP_POLICY_PROJECT'",
+                Integer.class));
         assertTrue(columnExists("ENVIRONMENT", "DELETE_BATCH_ID"));
         assertTrue(columnExists("ENVIRONMENT", "DELETED_AT"));
         assertEquals(0, jdbc.queryForObject(
@@ -126,6 +134,8 @@ class LegacySchemaBootTest {
                 configId, 0L).size(), "双跑不得重复插入");
         assertEquals(1, jdbc.queryForObject(
                 "select count(*) from schema_version where version = 3", Integer.class));
+        assertEquals(1, jdbc.queryForObject(
+                "select count(*) from schema_version where version = 4", Integer.class));
     }
 
     private boolean columnExists(String table, String column) {

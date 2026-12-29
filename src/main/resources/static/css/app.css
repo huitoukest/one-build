@@ -35,7 +35,7 @@ header.top.navbar.fixed-top {
 }
 header.top .brand { font-weight: 700; font-size: var(--fs-tab); color: var(--ob-text); }
 
-/* 6 主 tab 顶栏（5 业务 tab + 右侧个人设置），2px #0D6EFD 激活下划线 */
+/* 7 主 tab 顶栏（6 业务 tab + 右侧个人设置），2px #0D6EFD 激活下划线 */
 .ob-topbar { background: #fff; color: var(--ob-text); }
 .ob-topbar .ob-brand { margin-right: 28px; white-space: nowrap; }
 .ob-topbar-nav { display: flex; align-items: stretch; height: 100%; gap: 24px; }
@@ -298,6 +298,8 @@ pre.log.log-modal-body { flex: 1 1 auto; min-height: 200px; max-height: 65vh; ov
 @media (max-width: 1100px) {
     .steps-layout { flex-direction: column; }
     .tree-aside { width: 100%; position: static; max-height: none; }
+    .ob-topbar-nav { gap: 16px; }
+    .ob-topbar .ob-brand { margin-right: 16px; }
 }
 @media (max-width: 900px) {
     .ob-project-grid { flex-direction: column; }

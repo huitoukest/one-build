@@ -38,6 +38,8 @@ public class Project {
     private Long deleteBatchId;
     private LocalDateTime lastActivityAt;
     private String lastCommitAuthor;
+    /** 资源归属预留（2.4 仅写入，不启用过滤）。 */
+    private Long ownerId;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 }

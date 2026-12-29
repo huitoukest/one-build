@@ -27,8 +27,8 @@ public class SecurityConfig {
 
     @Bean
     public PasswordEncoder passwordEncoder() {
-        // 当前简化用户管理需求明确使用 md5+salt（格式 md5$salt$hash）；兼容校验既有 bcrypt 行
-        return new com.onebuild.auth.Md5SaltPasswordEncoder();
+        // 新密码一律 bcrypt；校验兼容既有 md5$salt$hash（登录成功后惰性升级）
+        return new com.onebuild.auth.OneBuildPasswordEncoder();
     }
 
     @Bean
@@ -56,7 +56,13 @@ public class SecurityConfig {
                 .requestMatchers("/api/auth/login", "/api/auth/csrf", "/api/health",
                         "/", "/login.html", "/index.html", "/tasks.html", "/admin.html",
                         "/steps.html", "/environments.html", "/credentials.html", "/settings.html",
+                        "/audit.html", "/users.html",
                         "/css/**", "/js/**", "/vendor/**", "/favicon.ico", "/error").permitAll()
+                // 审计查询、清理策略/执行、强制取消仅管理员
+                .requestMatchers("/api/audit-logs", "/api/audit-logs/**").hasRole("ADMIN")
+                .requestMatchers("/api/projects/*/cleanup-policy", "/api/projects/*/cleanup/run")
+                .hasRole("ADMIN")
+                .requestMatchers("/api/tasks/*/force-cancel").hasRole("ADMIN")
                 // 用户管理 / 配置管理仅管理员；普通用户仅项目选入、部署、查看任务与日志
                 .requestMatchers("/api/users", "/api/users/**").hasRole("ADMIN")
                 .requestMatchers("/api/credentials", "/api/credentials/**").hasRole("ADMIN")

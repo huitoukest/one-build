@@ -2,8 +2,10 @@ package com.onebuild.trigger;
 
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
+import com.onebuild.audit.AuditService;
 import com.onebuild.common.ApiException;
 import com.onebuild.common.CurrentUser;
+import com.onebuild.common.OwnerService;
 import com.onebuild.common.PathGuard;
 import com.onebuild.config.AppProperties;
 import com.onebuild.environment.EnvAssembler;
@@ -22,6 +24,8 @@ import com.onebuild.task.MergeTaskRepository;
 import com.onebuild.task.ProjectLockRepository;
 import com.onebuild.task.TaskEnums;
 import com.onebuild.task.TaskStep;
+import com.onebuild.verify.VerificationConfig;
+import com.onebuild.verify.VerificationService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -53,6 +57,9 @@ public class TriggerService {
     private final StepExpressionEvaluator expressionEvaluator;
     private final EnvAssembler envAssembler;
     private final PersonalEnvService personalEnvService;
+    private final VerificationService verificationService;
+    private final AuditService auditService;
+    private final OwnerService ownerService;
     private final AppProperties props;
 
     public TriggerService(TriggerConfigRepository configRepository, TriggerStepRepository stepRepository,
@@ -61,7 +68,9 @@ public class TriggerService {
                           MergeTaskRepository mergeTaskRepository, ProjectLockRepository lockRepository,
                           GitService gitService, GitCommandRunner runner, ScriptExecutor scriptExecutor,
                           StepExpressionEvaluator expressionEvaluator,
-                          EnvAssembler envAssembler, PersonalEnvService personalEnvService, AppProperties props) {
+                          EnvAssembler envAssembler, PersonalEnvService personalEnvService,
+                          VerificationService verificationService, AuditService auditService,
+                          OwnerService ownerService, AppProperties props) {
         this.configRepository = configRepository;
         this.stepRepository = stepRepository;
         this.stepCatalogService = stepCatalogService;
@@ -75,13 +84,25 @@ public class TriggerService {
         this.expressionEvaluator = expressionEvaluator;
         this.envAssembler = envAssembler;
         this.personalEnvService = personalEnvService;
+        this.verificationService = verificationService;
+        this.auditService = auditService;
+        this.ownerService = ownerService;
         this.props = props;
     }
 
-    /** 统一步骤请求；stepCategory/sortValue 缺省兼容旧客户端。 */
+    /** 统一步骤请求；stepCategory/sortValue 缺省兼容旧客户端；mode/verify 用于部署后验证步骤。 */
     public record StepRequest(String name, Integer stepCategory, Integer sortValue, String stepType,
                               String command, String shell, String workdir, Map<String, String> env,
-                              Integer timeoutSeconds, Integer pollIntervalSeconds, Boolean enabled) {
+                              Integer timeoutSeconds, Integer pollIntervalSeconds, Boolean enabled,
+                              String mode, VerifyRequest verify) {
+    }
+
+    public record VerifyRequest(String url, String method, Integer expectedStatus, String expectedContent,
+                                Integer delaySeconds, Integer timeoutSeconds, Integer intervalSeconds,
+                                Integer requestTimeoutSeconds, List<HeaderRequest> headers) {
+    }
+
+    public record HeaderRequest(String key, String value, Boolean secret) {
     }
 
     public record CopyRequest(Long targetEnvironmentId) {
@@ -144,7 +165,10 @@ public class TriggerService {
         }
         config.setDeleteBatchId(ACTIVE_BATCH);
         config.setDeletedAt(null);
-        if (config.getId() == null) {
+        Long ownerId = ownerService.currentOwnerId();
+        boolean creating = config.getId() == null;
+        if (creating) {
+            config.setOwnerId(ownerId);
             config.setCreatedAt(LocalDateTime.now());
             config.setCreatedBy(operator);
         }
@@ -152,6 +176,8 @@ public class TriggerService {
         config.setUpdatedAt(LocalDateTime.now());
         config = configRepository.save(config);
         stepCatalogService.ensureBuiltins(config.getId());
+        auditService.record(creating ? "CREATE" : "UPDATE", "CONFIG", String.valueOf(config.getId()),
+                "保存触发配置：项目 " + projectId + "，环境 " + environmentId);
         return configView(config);
     }
 
@@ -183,6 +209,7 @@ public class TriggerService {
         target.setEnabled(true);
         target.setDisabledByProject(false);
         target.setOverallTimeoutSeconds(source.getOverallTimeoutSeconds());
+        target.setOwnerId(ownerService.currentOwnerId());
         target.setDeleteBatchId(ACTIVE_BATCH);
         target.setCreatedBy(operator);
         target.setUpdatedBy(operator);
@@ -207,12 +234,15 @@ public class TriggerService {
             copy.setPollIntervalSeconds(step.getPollIntervalSeconds());
             copy.setEnabled(step.getEnabled());
             copy.setDeleteBatchId(ACTIVE_BATCH);
+            copy.setOwnerId(ownerService.currentOwnerId());
             copy.setCreatedBy(operator);
             copy.setUpdatedBy(operator);
             copy.setCreatedAt(now);
             copy.setUpdatedAt(now);
             stepRepository.save(copy);
         }
+        auditService.record("CREATE", "CONFIG", String.valueOf(target.getId()),
+                "复制触发配置：来源 " + id + "，目标环境 " + targetEnvironmentId);
         return configView(target);
     }
 
@@ -273,6 +303,8 @@ public class TriggerService {
         }
         stepRepository.deleteAll(stepRepository.findByTriggerConfigIdOrderByStepIndexAsc(id));
         configRepository.deleteById(id);
+        auditService.record("DELETE", "CONFIG", String.valueOf(id),
+                "删除触发配置：项目 " + config.getProjectId() + "，环境 " + config.getEnvironmentId());
     }
 
     public List<Map<String, Object>> listSteps(Long configId) {
@@ -301,11 +333,15 @@ public class TriggerService {
         step.setTriggerConfigId(configId);
         step.setStepIndex(next);
         step.setDeleteBatchId(ACTIVE_BATCH);
+        step.setOwnerId(ownerService.currentOwnerId());
         step.setCreatedAt(LocalDateTime.now());
         step.setCreatedBy(CurrentUser.username());
         applyStep(step, request, category, sort, true);
         stepRepository.save(step);
         stepCatalogService.recomputeStepIndex(configId);
+        auditService.record("CREATE", "STEP", String.valueOf(step.getId()),
+                "新增步骤「" + step.getName() + "」：配置 " + configId + "，模式 "
+                        + (verificationService.isVerify(step.getConfigJson()) ? "VERIFY_HTTP" : "SCRIPT"));
         return stepView(reload(step.getId()), projectOf(configId));
     }
 
@@ -327,6 +363,9 @@ public class TriggerService {
             stepRepository.save(step);
             stepCatalogService.recomputeStepIndex(configId);
         }
+        auditService.record("UPDATE", "STEP", String.valueOf(step.getId()),
+                "更新步骤「" + step.getName() + "」：配置 " + configId + "，模式 "
+                        + (verificationService.isVerify(step.getConfigJson()) ? "VERIFY_HTTP" : "SCRIPT"));
         return stepView(reload(step.getId()), project);
     }
 
@@ -338,6 +377,8 @@ public class TriggerService {
         }
         stepRepository.delete(step);
         stepCatalogService.recomputeStepIndex(configId);
+        auditService.record("DELETE", "STEP", String.valueOf(step.getId()),
+                "删除步骤「" + step.getName() + "」：配置 " + configId);
     }
 
     /** 内置步骤仅接受 sortValue；其余任一非空且与现值不同 → 400。 */
@@ -351,12 +392,14 @@ public class TriggerService {
                 || request.env() != null && !request.env().isEmpty()
                 || request.timeoutSeconds() != null
                 || request.pollIntervalSeconds() != null
-                || request.enabled() != null) {
+                || request.enabled() != null
+                || request.mode() != null
+                || request.verify() != null) {
             throw ApiException.badRequest("BUILTIN_STEP_IMMUTABLE: 内置自动步骤仅允许调整排序值");
         }
     }
 
-    /** 分类型单步测试：类型 1 initDir；类型 3/4 按项目类型；内置 400。 */
+    /** 分类型单步测试：验证步骤单次 HTTP 探测；类型 1 initDir；类型 3/4 按项目类型；内置 400。 */
     public Map<String, Object> testStep(Long configId, Integer stepIndex) {
         TriggerStep step = getActiveStep(configId, stepIndex);
         if (step.getBuiltinKey() != null) {
@@ -370,6 +413,13 @@ public class TriggerService {
         }
         if (lockRepository.findById(project.getId()).isPresent()) {
             throw ApiException.conflict("PROJECT_BUSY", "项目忙碌，无法执行单步测试", null);
+        }
+        if (verificationService.isVerify(step.getConfigJson())) {
+            Map<String, Object> result = verificationService.test(step.getConfigJson());
+            auditService.record("TEST_STEP", "STEP", String.valueOf(step.getId()),
+                    "验证步骤单步测试：" + (Boolean.TRUE.equals(result.get("success")) ? "成功" : "失败")
+                            + " · " + result.get("message"));
+            return result;
         }
         int category = step.getStepCategory() == null ? TaskEnums.StepCategory.CUSTOM.code()
                 : step.getStepCategory();
@@ -432,6 +482,8 @@ public class TriggerService {
                     step.getWorkdir() == null ? "." : step.getWorkdir());
             ScriptExecutor.AttemptResult result = scriptExecutor.runOnce(workDir, -1L, transientStep,
                     step.getName(), command, shell, deadline, env);
+            auditService.record("TEST_STEP", "STEP", String.valueOf(step.getId()),
+                    "单步测试「" + step.getName() + "」：退出码 " + result.exitCode());
             Map<String, Object> response = new LinkedHashMap<>();
             response.put("success", result.exitCode() == 0);
             response.put("exitCode", result.exitCode());
@@ -493,6 +545,26 @@ public class TriggerService {
         } catch (Exception e) {
             throw ApiException.badRequest("工作目录非法: " + e.getMessage());
         }
+        String previousJson = step.getConfigJson();
+        String requestedMode = request.mode() == null ? null : request.mode().trim().toUpperCase();
+        if (requestedMode != null && !VerificationConfig.MODE_SCRIPT.equals(requestedMode)
+                && !VerificationConfig.MODE_VERIFY_HTTP.equals(requestedMode)) {
+            throw ApiException.badRequest("步骤模式仅支持 SCRIPT / VERIFY_HTTP");
+        }
+        String mode;
+        if (requestedMode != null) {
+            mode = requestedMode;
+        } else if (request.verify() != null) {
+            mode = VerificationConfig.MODE_VERIFY_HTTP;
+        } else if (!create && verificationService.isVerify(previousJson)) {
+            mode = VerificationConfig.MODE_VERIFY_HTTP;
+        } else {
+            mode = VerificationConfig.MODE_SCRIPT;
+        }
+        if (VerificationConfig.MODE_VERIFY_HTTP.equals(mode)
+                && category == TaskEnums.StepCategory.PRE.code()) {
+            throw ApiException.badRequest("仅自定义步骤或结束前步骤支持部署后验证模式");
+        }
         String name = create
                 ? (request.name() == null || request.name().isBlank() ? "step" : request.name())
                 : (request.name() == null ? step.getName() : request.name());
@@ -500,16 +572,43 @@ public class TriggerService {
         step.setStepCategory(category);
         step.setSortValue(sort);
         step.setStepType(TaskEnums.StepType.SCRIPT.name());
-        step.setConfigJson(JSONUtil.createObj()
-                .set("command", request.command() == null
-                        ? (create ? "" : parse(step.getConfigJson()).getStr("command", ""))
-                        : request.command())
-                .set("shell", request.shell() == null ? props.getStep().getShell() : request.shell())
-                .toString());
-        step.setWorkdir(workdir == null ? "." : workdir);
-        step.setEnvJson(JSONUtil.toJsonStr(env));
-        step.setTimeoutSeconds(timeout);
-        step.setPollIntervalSeconds(poll);
+        if (VerificationConfig.MODE_VERIFY_HTTP.equals(mode)) {
+            VerifyRequest verify = request.verify();
+            if (verify == null) {
+                throw ApiException.badRequest("部署后验证步骤缺少 verify 配置");
+            }
+            List<VerificationService.HeaderInput> headers = new ArrayList<>();
+            if (verify.headers() != null) {
+                for (HeaderRequest h : verify.headers()) {
+                    if (h != null) {
+                        headers.add(new VerificationService.HeaderInput(h.key(), h.value(), h.secret()));
+                    }
+                }
+            }
+            String stored = verificationService.store(previousJson, new VerificationService.Input(
+                    verify.url(), verify.method(), verify.expectedStatus(), verify.expectedContent(),
+                    verify.delaySeconds(), verify.timeoutSeconds(), verify.intervalSeconds(),
+                    verify.requestTimeoutSeconds(), headers));
+            step.setConfigJson(stored);
+            step.setWorkdir(".");
+            step.setEnvJson("{}");
+            step.setTimeoutSeconds(verify.timeoutSeconds() == null
+                    ? props.getVerify().getDefaultTimeoutSeconds() : verify.timeoutSeconds());
+            step.setPollIntervalSeconds(verify.intervalSeconds() == null
+                    ? props.getVerify().getDefaultIntervalSeconds() : verify.intervalSeconds());
+        } else {
+            step.setConfigJson(JSONUtil.createObj()
+                    .set("mode", VerificationConfig.MODE_SCRIPT)
+                    .set("command", request.command() == null
+                            ? (create ? "" : parse(step.getConfigJson()).getStr("command", ""))
+                            : request.command())
+                    .set("shell", request.shell() == null ? props.getStep().getShell() : request.shell())
+                    .toString());
+            step.setWorkdir(workdir == null ? "." : workdir);
+            step.setEnvJson(JSONUtil.toJsonStr(env));
+            step.setTimeoutSeconds(timeout);
+            step.setPollIntervalSeconds(poll);
+        }
         step.setEnabled(create
                 ? request.enabled() == null || request.enabled()
                 : request.enabled() == null ? step.getEnabled() : request.enabled());
@@ -551,6 +650,7 @@ public class TriggerService {
         map.put("environmentId", config.getEnvironmentId());
         map.put("enabled", config.getEnabled());
         map.put("overallTimeoutSeconds", config.getOverallTimeoutSeconds());
+        map.put("ownerId", config.getOwnerId());
         map.put("createdBy", config.getCreatedBy());
         map.put("updatedBy", config.getUpdatedBy());
         map.put("createdAt", config.getCreatedAt());
@@ -583,11 +683,15 @@ public class TriggerService {
         map.put("editable", true);
         map.put("deletable", !builtin);
         map.put("toggleable", !builtin);
+        map.put("ownerId", step.getOwnerId());
         map.put("createdBy", step.getCreatedBy());
         map.put("updatedBy", step.getUpdatedBy());
         map.put("createdAt", step.getCreatedAt());
         map.put("updatedAt", step.getUpdatedAt());
         JSONObject cfg = parse(step.getConfigJson());
+        boolean verify = verificationService.isVerify(step.getConfigJson());
+        map.put("mode", verify ? VerificationConfig.MODE_VERIFY_HTTP : VerificationConfig.MODE_SCRIPT);
+        map.put("verify", verify ? verificationService.view(step.getConfigJson()) : null);
         map.put("command", cfg.getStr("command", ""));
         map.put("shell", cfg.getStr("shell", "auto"));
         map.put("env", parseEnv(step.getEnvJson()));

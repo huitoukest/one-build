@@ -35,6 +35,49 @@
             + '内置 · ' + label + '</span>';
     }
 
+    function isVerifyStep(row) {
+        return !!row && (row.mode === 'VERIFY_HTTP' || !!(row.verify && row.verify.url));
+    }
+
+    function verifyTag(row) {
+        return isVerifyStep(row) ? '<span class="verify-tag">验证</span>' : '';
+    }
+
+    function verifySummary(row) {
+        const v = (row && row.verify) || {};
+        const parts = [v.url || ''];
+        if (v.expectedStatus !== null && v.expectedStatus !== undefined) {
+            parts.push('期望 ' + v.expectedStatus);
+        }
+        if (v.expectedContent) {
+            parts.push('包含「' + v.expectedContent + '」');
+        }
+        return parts.filter(Boolean).join(' · ');
+    }
+
+    function verifyHeaderLines(headers) {
+        return (headers || []).map(function (h) {
+            return '  ' + (h.key || '') + ': ' + (h.value || '') + (h.secret ? '（敏感）' : '');
+        }).join('\n');
+    }
+
+    function verifyDescription(row) {
+        const v = (row && row.verify) || {};
+        return [
+            '# ' + (row.name || '') + '（部署后验证）',
+            'URL：' + (v.url || '-'),
+            '请求方法：' + (v.method || 'GET'),
+            '期望状态码：' + (v.expectedStatus === null || v.expectedStatus === undefined ? 200 : v.expectedStatus),
+            '期望响应内容：' + (v.expectedContent || '（空，仅校验状态码）'),
+            '开始前延迟：' + (v.delaySeconds === null || v.delaySeconds === undefined ? 0 : v.delaySeconds) + 's',
+            '总超时：' + (v.timeoutSeconds === null || v.timeoutSeconds === undefined ? 60 : v.timeoutSeconds) + 's',
+            '重试间隔：' + (v.intervalSeconds === null || v.intervalSeconds === undefined ? 2 : v.intervalSeconds) + 's',
+            '单次请求超时：' + (v.requestTimeoutSeconds === null
+                || v.requestTimeoutSeconds === undefined ? 5 : v.requestTimeoutSeconds) + 's',
+            '自定义请求头：' + ((v.headers && v.headers.length) ? '\n' + verifyHeaderLines(v.headers) : '无')
+        ].join('\n');
+    }
+
     const state = {
         projects: [],
         environments: [],
@@ -509,22 +552,27 @@
                     ? (row.builtinKey === 'AUTO_PUSH_REMOTE' ? '由项目自动推送开关控制（关闭）' : '否（系统）')
                     : (row.builtinKey === 'AUTO_PUSH_REMOTE' ? '由项目自动推送开关控制（开启）' : '是（系统）'))
                 : (row.enabled === false ? '否' : '是');
-            const summary = builtin ? (row.description || '系统内置自动步骤') : (row.command || '');
+            const verify = isVerifyStep(row);
+            const summary = verify ? verifySummary(row)
+                : (builtin ? (row.description || '系统内置自动步骤') : (row.command || ''));
             const actions = builtin
                 ? '<button type="button" data-detail="' + esc(row._key) + '">详情</button>'
                 : '<button type="button" data-detail="' + esc(row._key) + '">详情</button>'
                     + '<button type="button" data-edit="' + esc(row._key) + '">编辑</button>'
                     + '<button type="button" data-cmd="' + esc(row._key) + '">查看命令</button>';
+            const timeout = verify
+                ? ((row.verify && row.verify.timeoutSeconds) || row.timeoutSeconds || 60)
+                : (row.timeoutSeconds || 0);
             return '<tr' + selected + '>'
-                + '<td class="col-category">' + categoryBadge(row) + builtinTag(row) + '</td>'
+                + '<td class="col-category">' + categoryBadge(row) + builtinTag(row) + verifyTag(row) + '</td>'
                 + '<td class="col-sort">' + (row.sortValue || 0) + '</td>'
                 + '<td class="col-index">' + index + '</td>'
                 + '<td class="step-name">' + esc(row.name || '') + envTag
                 + '<span class="env-tag">' + esc(execText) + '</span></td>'
-                + '<td class="col-type">' + esc(row.stepType || 'SCRIPT') + '</td>'
+                + '<td class="col-type">' + esc(verify ? 'VERIFY_HTTP' : (row.stepType || 'SCRIPT')) + '</td>'
                 + '<td><span class="mono command-cell" data-command="' + esc(row._key) + '">'
                 + esc(summary) + '</span></td>'
-                + '<td class="col-timeout">' + (row.timeoutSeconds || 0) + 's</td>'
+                + '<td class="col-timeout">' + esc(timeout) + 's</td>'
                 + '<td class="col-enabled">' + esc(enabledText) + '</td>'
                 + '<td class="col-actions"><div class="row-actions">' + actions + '</div></td></tr>';
         }).join('');
@@ -559,16 +607,18 @@
         $('detailTitle').textContent = '步骤详情 — ' + (project ? project.name : '')
             + ' / ' + (row.environmentName || '') + ' / ' + (row.name || '')
             + '（序号 ' + row.stepIndex + '，0 基）';
+        const verify = isVerifyStep(row);
         $('detailCommand').textContent = builtin
             ? ('# ' + (row.name || '') + '\n' + (row.description || '系统内置自动步骤')
                 + '\n内置键：' + row.builtinKey + '\n（系统内置步骤无自定义命令）')
-            : ('# ' + (row.name || '') + '\n' + (row.command || '')
-                + '\n工作目录：' + (row.workdir || '.'));
+            : (verify ? verifyDescription(row)
+                : ('# ' + (row.name || '') + '\n' + (row.command || '')
+                    + '\n工作目录：' + (row.workdir || '.')));
         const effective = row.effectiveEnabled === false ? '否' : '是';
         const enableText = builtin && row.builtinKey === 'AUTO_PUSH_REMOTE'
             ? '由项目自动推送开关控制：' + effective
             : (builtin ? effective + '（系统）' : (row.enabled === false ? '否' : '是'));
-        $('detailMeta').innerHTML = [
+        const metaRows = [
             ['类别', categoryLabel(row)],
             ['内置信息', builtin ? (row.builtinKey + ' · ' + (row.description || '系统内置')) : '用户步骤'],
             ['排序值（0–1000）', String(row.sortValue || 0)],
@@ -578,10 +628,29 @@
             ['更新人', row.updatedBy || '-'],
             ['更新时间', OB.fmtTime(row.updatedAt)],
             ['环境', row.environmentName || '-'],
+            ['步骤模式', verify ? '部署后验证（VERIFY_HTTP）' : '普通脚本（SCRIPT）'],
             ['动作类型', row.stepType || 'SCRIPT'],
-            ['超时', (row.timeoutSeconds || 0) + 's'],
+            ['超时', ((row.verify && row.verify.timeoutSeconds) || row.timeoutSeconds || 0) + 's'],
             ['启用（有效）', enableText]
-        ].map(function (kv) {
+        ];
+        if (verify) {
+            const v = row.verify || {};
+            metaRows.push(['验证 URL', v.url || '-']);
+            metaRows.push(['请求方法 / 期望状态码', (v.method || 'GET') + ' / '
+                + (v.expectedStatus === null || v.expectedStatus === undefined ? 200 : v.expectedStatus)]);
+            metaRows.push(['期望响应内容', v.expectedContent || '（空，仅校验状态码）']);
+            metaRows.push(['延迟 / 总超时 / 间隔 / 单次超时',
+                (v.delaySeconds === null || v.delaySeconds === undefined ? 0 : v.delaySeconds) + 's / '
+                + (v.timeoutSeconds === null || v.timeoutSeconds === undefined ? 60 : v.timeoutSeconds) + 's / '
+                + (v.intervalSeconds === null || v.intervalSeconds === undefined ? 2 : v.intervalSeconds) + 's / '
+                + (v.requestTimeoutSeconds === null || v.requestTimeoutSeconds === undefined
+                    ? 5 : v.requestTimeoutSeconds) + 's']);
+            metaRows.push(['自定义请求头', (v.headers && v.headers.length)
+                ? v.headers.map(function (h) {
+                    return (h.key || '') + '=' + (h.value || '') + (h.secret ? '（敏感）' : '');
+                }).join('；') : '无']);
+        }
+        $('detailMeta').innerHTML = metaRows.map(function (kv) {
             return '<div class="k">' + esc(kv[0]) + '</div><div>' + esc(kv[1]) + '</div>';
         }).join('');
         // 内置步骤仅允许调整排序值：禁用编辑/启停/删除/单步测试/上移下移
@@ -865,30 +934,39 @@
                 + '<div class="step-modal-error" data-role="error"></div>';
         } else {
             const category = editing ? (row.stepCategory || 3) : 3;
+            const verify = editing && isVerifyStep(row);
+            const v = (row && row.verify) || {};
+            const initialMode = verify ? 'VERIFY_HTTP' : 'SCRIPT';
             const workdirLabel = category === 1 ? '工作目录（相对初始化目录）' : '工作目录（相对工作空间根）';
             body = '<div class="step-form-grid">'
                 + '<label><span class="form-label required">步骤名</span>'
-                + '<input data-field="name" class="form-control" value="' + esc(row ? row.name : '') + '" placeholder="如：编译 / 执行"></label>'
+                + '<input data-field="name" class="form-control" value="' + esc(row ? row.name : '') + '" placeholder="如：编译 / 部署后验证"></label>'
                 + '<label><span class="form-label">类别</span><select data-field="category" class="form-select">'
                 + [['1', '预处理（原 INIT）'], ['3', '自定义步骤'], ['4', '结束前步骤']].map(function (item) {
                     const sel = String(category) === item[0] ? ' selected' : '';
                     return '<option value="' + item[0] + '"' + sel + '>' + item[1] + '</option>';
                 }).join('') + '</select></label>'
-                + '<label><span class="form-label">动作类型</span><select data-field="type" class="form-select">'
-                + '<option value="SCRIPT" selected>SCRIPT</option>'
-                + '<option value="HTTP" disabled>HTTP（Sprint3，未开放）</option>'
-                + '<option value="JENKINS" disabled>JENKINS（Sprint3，未开放）</option></select></label>'
                 + '<label><span class="form-label">排序值（0–1000，整数）</span>'
                 + '<input data-field="sort" class="form-control" type="number" min="0" max="1000" step="1" value="'
                 + sortValue + '"></label>'
+                + '<label><span class="form-label">动作类型</span>'
+                + '<input class="form-control" value="SCRIPT（普通脚本 / 部署后验证）" disabled></label>'
+                + '<label class="step-form-full"><span class="form-label">步骤模式（仅类别 3/4 可选部署后验证）</span>'
+                + '<div class="st-mode-switch">'
+                + '<button type="button" data-mode-btn="SCRIPT" class="st-mode-btn'
+                + (initialMode === 'SCRIPT' ? ' active' : '') + '">普通脚本步骤（SCRIPT）</button>'
+                + '<button type="button" data-mode-btn="VERIFY_HTTP" class="st-mode-btn'
+                + (initialMode === 'VERIFY_HTTP' ? ' active' : '') + '">部署后验证步骤（HTTP VERIFY）</button>'
+                + '<span class="step-modal-hint" data-role="mode-hint"></span>'
+                + '</div></label>'
+                + '</div>'
+                + '<div class="step-form-grid" data-role="script-fields">'
                 + '<label><span class="form-label">单步超时(秒，默认 600)</span>'
                 + '<input data-field="timeout" class="form-control" type="number" min="1" value="'
                 + (row ? (row.timeoutSeconds || 600) : 600) + '"></label>'
                 + '<label class="step-form-full"><span class="form-label required">命令</span>'
                 + '<textarea data-field="command" class="step-command-input form-control" placeholder="mvn -q -DskipTests package">'
-                + esc(row ? row.command : '') + '</textarea></label>'
-                + '<label class="step-form-full"><span class="form-label">启用</span>'
-                + '<input data-field="enabled" type="checkbox"' + (row && row.enabled === false ? '' : ' checked') + '></label>'
+                + esc(verify ? '' : (row ? row.command : '')) + '</textarea></label>'
                 + '<details class="step-form-full"><summary>高级（' + workdirLabel + ' / Shell / 轮询 / 步骤变量）</summary>'
                 + '<div class="step-form-grid" style="margin-top:10px">'
                 + '<label><span class="form-label">' + workdirLabel + '</span>'
@@ -898,9 +976,9 @@
                     const sel = (row && row.shell === sh) || (!row && sh === 'auto') ? ' selected' : '';
                     return '<option value="' + sh + '"' + sel + '>' + sh + '</option>';
                 }).join('') + '</select></label>'
-                + '<label><span class="form-label">轮询间隔(秒，SCRIPT 不适用 / HTTP-JENKINS 预留)</span>'
+                + '<label><span class="form-label">轮询间隔(秒，SCRIPT 不适用)</span>'
                 + '<input data-field="poll" class="form-control" type="number" min="0" value="'
-                + (row ? (row.pollIntervalSeconds || 0) : 2) + '"></label>'
+                + (row ? (row.pollIntervalSeconds || 0) : 0) + '"></label>'
                 + '<label class="step-form-full"><span class="form-label">步骤变量（每行 KEY=VALUE，值支持 SpEL）</span>'
                 + '<textarea data-field="env" class="form-control" placeholder="API_BASE=http://example.com">'
                 + esc(envText(row ? row.env : null)) + '</textarea></label>'
@@ -910,11 +988,49 @@
                 + '<div class="step-modal-hint">远程根为 &lt;workspaceRoot&gt;/&lt;项目ID&gt;_&lt;清洗后名称&gt;（默认 /home/one-build，根可配）；'
                 + 'FILE_PATH 为源路径（不 fetch、触发前 reset --hard / clean -fd，清理不删源路径）。点击行右侧「复制路径」复制相对路径。</div></div>'
                 + '</div>'
+                + '<div class="step-form-grid" data-role="verify-fields">'
+                + '<label class="step-form-full"><span class="form-label required">验证地址 URL（http/https）</span>'
+                + '<input data-field="verifyUrl" class="form-control" value="' + esc(v.url || '') + '"'
+                + ' placeholder="http(s)://host/health"></label>'
+                + '<label><span class="form-label">请求方法</span>'
+                + '<select data-field="verifyMethod" class="form-select" disabled><option value="GET" selected>GET</option></select></label>'
+                + '<label><span class="form-label">单次请求超时(秒)</span>'
+                + '<input data-field="verifyRequestTimeout" class="form-control" type="number" min="1" max="600" value="'
+                + (v.requestTimeoutSeconds === null || v.requestTimeoutSeconds === undefined ? 5 : v.requestTimeoutSeconds) + '"></label>'
+                + '<label><span class="form-label">期望状态码</span>'
+                + '<input data-field="verifyStatus" class="form-control" type="number" min="100" max="599" value="'
+                + (v.expectedStatus === null || v.expectedStatus === undefined ? 200 : v.expectedStatus) + '"></label>'
+                + '<label><span class="form-label">期望响应内容（可空，固定字符串包含匹配）</span>'
+                + '<input data-field="verifyContent" class="form-control" value="' + esc(v.expectedContent || '') + '" placeholder="如：OK"></label>'
+                + '<label><span class="form-label">开始前延迟(秒)</span>'
+                + '<input data-field="verifyDelay" class="form-control" type="number" min="0" max="3600" value="'
+                + (v.delaySeconds === null || v.delaySeconds === undefined ? 0 : v.delaySeconds) + '"></label>'
+                + '<label><span class="form-label">总超时(秒，默认 60)</span>'
+                + '<input data-field="verifyTimeout" class="form-control" type="number" min="1" max="3600" value="'
+                + (v.timeoutSeconds === null || v.timeoutSeconds === undefined ? 60 : v.timeoutSeconds) + '"></label>'
+                + '<label><span class="form-label">重试间隔(秒，默认 2)</span>'
+                + '<input data-field="verifyInterval" class="form-control" type="number" min="0" max="3600" value="'
+                + (v.intervalSeconds === null || v.intervalSeconds === undefined ? 2 : v.intervalSeconds) + '"></label>'
+                + '<div class="step-form-full st-headers-block">'
+                + '<div class="st-headers-head"><span class="form-label">自定义请求头 Key / Value（可增删；敏感值保存后回显脱敏）</span>'
+                + '<button type="button" data-add-header class="btn ob-btn">＋ 添加请求头</button></div>'
+                + '<div class="st-header-cols"><span>Key</span><span>Value</span><span>敏感</span><span>操作</span></div>'
+                + '<div data-role="headers"></div>'
+                + '</div>'
+                + '</div>'
+                + '<div class="st-modal-foot">'
+                + '<label class="st-enabled-field"><input data-field="enabled" type="checkbox"'
+                + (row && row.enabled === false ? '' : ' checked') + '> 启用</label>'
+                + '<div class="st-modal-test"><button type="button" data-role="test-step" class="btn ob-btn">'
+                + (initialMode === 'VERIFY_HTTP' ? '测试验证' : '单步测试') + '</button>'
+                + '<span class="hint" data-role="test-result"></span></div>'
+                + '</div>'
                 + '<div class="step-modal-rules">'
-                + '类别阶段优先 1→2→3→4；排序值 0–1000（缺省 0，同值按创建顺序）；用户 SCRIPT 退出码 0 成功、非 0 立即失败不轮询不重试。'
-                + '步骤变量优先级：个人（该环境）> 环境默认 > 操作系统默认；内置步骤仅可调排序值，AUTO3 由项目 autoPush 开关控制。'
+                + '验证步骤计入统一步骤序号，按「开始前延迟 → 总超时内按间隔循环 GET」执行；'
+                + '请求头敏感值加密保存并回显脱敏，编辑留空表示不修改。'
                 + '</div>'
                 + '<div class="step-modal-error" data-role="error"></div>';
+            body += headerRowsHtml();
         }
         const actions = [
             {
@@ -927,10 +1043,172 @@
             title: (editing ? '编辑步骤 · ' : '新增步骤 · ') + projectName() + ' / ' + envName(),
             size: 'lg', body: body, actions: actions
         });
+        if (!builtin) {
+            bindStepModal(modal, stepIndex, state.rows.find(function (r) { return r.stepIndex === stepIndex; }) || null);
+        }
         bindTreeCopy(modal.element);
         // 从列表直接点“新增步骤”时 state.tree 可能尚未加载，打开后主动拉取并回填
         loadTree('').then(function () { fillModalTree(modal); });
         return modal;
+    }
+
+    function headerRowHtml(header) {
+        const h = header || {};
+        const secret = !!h.secret;
+        const masked = secret && h.value === '••••';
+        return '<div class="st-header-row" data-header-row>'
+            + '<input data-header="key" class="form-control" value="' + esc(h.key || '') + '" placeholder="X-Env">'
+            + '<input data-header="value" class="form-control" value="' + esc(masked ? '' : (h.value || '')) + '"'
+            + (masked ? ' placeholder="••••（敏感值，留空不改）"' : ' placeholder="Value"')
+            + (masked ? ' data-secret-existing="1"' : '') + '>'
+            + '<label class="st-header-secret"><input data-header="secret" type="checkbox"'
+            + (secret ? ' checked' : '') + '>敏感</label>'
+            + '<button type="button" data-remove-header class="btn ob-btn">删除</button>'
+            + '</div>';
+    }
+
+    /** 请求头行模板放在弹窗 body 尾部，绑定时按已有 headers 克隆填充。 */
+    function headerRowsHtml() {
+        return '<div data-role="header-tpl" style="display:none">' + headerRowHtml({}) + '</div>';
+    }
+
+    function collectHeaders(root) {
+        const rows = Array.from(root.querySelectorAll('[data-header-row]'));
+        return rows.map(function (row) {
+            return {
+                key: (row.querySelector('[data-header="key"]').value || '').trim(),
+                value: (row.querySelector('[data-header="value"]').value || '').trim(),
+                secret: !!row.querySelector('[data-header="secret"]').checked
+            };
+        }).filter(function (h) { return h.key || h.value; });
+    }
+
+    function bindStepModal(modal, stepIndex, row) {
+        const root = modal.element;
+        const headersBox = root.querySelector('[data-role="headers"]');
+        const tpl = root.querySelector('[data-role="header-tpl"]');
+        const scriptFields = root.querySelector('[data-role="script-fields"]');
+        const verifyFields = root.querySelector('[data-role="verify-fields"]');
+        const categorySelect = root.querySelector('[data-field="category"]');
+        const modeHint = root.querySelector('[data-role="mode-hint"]');
+        const testBtn = root.querySelector('[data-role="test-step"]');
+        const testResult = root.querySelector('[data-role="test-result"]');
+        const modeButtons = Array.from(root.querySelectorAll('[data-mode-btn]'));
+        const verifyBtn = root.querySelector('[data-mode-btn="VERIFY_HTTP"]');
+
+        function addHeader(header) {
+            if (!tpl || !headersBox) {
+                return;
+            }
+            const node = tpl.firstElementChild.cloneNode(true);
+            if (header) {
+                const secret = !!header.secret;
+                const masked = secret && header.value === '••••';
+                node.querySelector('[data-header="key"]').value = header.key || '';
+                node.querySelector('[data-header="value"]').value = masked ? '' : (header.value || '');
+                if (masked) {
+                    node.querySelector('[data-header="value"]').placeholder = '••••（敏感值，留空不改）';
+                    node.querySelector('[data-header="value"]').setAttribute('data-secret-existing', '1');
+                }
+                node.querySelector('[data-header="secret"]').checked = secret;
+            }
+            headersBox.appendChild(node);
+        }
+
+        const existingHeaders = (row && row.verify && row.verify.headers) || [];
+        existingHeaders.forEach(addHeader);
+        if (!existingHeaders.length) {
+            addHeader({});
+        }
+        if (tpl) {
+            tpl.remove();
+        }
+
+        function applyMode(mode) {
+            const category = Number(categorySelect ? categorySelect.value : 3);
+            const verifyDisabled = category === 1;
+            if (verifyDisabled && mode === 'VERIFY_HTTP') {
+                mode = 'SCRIPT';
+            }
+            modeButtons.forEach(function (btn) {
+                btn.classList.toggle('active', btn.getAttribute('data-mode-btn') === mode);
+            });
+            if (verifyBtn) {
+                verifyBtn.disabled = verifyDisabled;
+                verifyBtn.title = verifyDisabled ? '预处理步骤仅支持普通脚本模式' : '';
+            }
+            if (scriptFields) { scriptFields.style.display = mode === 'SCRIPT' ? '' : 'none'; }
+            if (verifyFields) { verifyFields.style.display = mode === 'VERIFY_HTTP' ? '' : 'none'; }
+            if (modeHint) {
+                modeHint.textContent = verifyDisabled
+                    ? '预处理步骤保持普通脚本模式'
+                    : (mode === 'VERIFY_HTTP'
+                        ? '验证步骤作为普通计划步骤执行，计入 stepTotal/stepCurrent'
+                        : '脚本退出码 0 成功，非 0 立即失败');
+            }
+            if (testBtn) {
+                testBtn.textContent = mode === 'VERIFY_HTTP' ? '测试验证' : '单步测试';
+            }
+        }
+
+        modeButtons.forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                applyMode(btn.getAttribute('data-mode-btn'));
+            });
+        });
+        if (categorySelect) {
+            categorySelect.addEventListener('change', function () {
+                const active = root.querySelector('[data-mode-btn].active');
+                applyMode(active ? active.getAttribute('data-mode-btn') : 'SCRIPT');
+            });
+        }
+        if (headersBox) {
+            headersBox.addEventListener('click', function (event) {
+                const remove = event.target.closest('[data-remove-header]');
+                if (remove) {
+                    const rowEl = remove.closest('[data-header-row]');
+                    if (rowEl) {
+                        rowEl.remove();
+                    }
+                }
+            });
+        }
+        const addBtn = root.querySelector('[data-add-header]');
+        if (addBtn) {
+            addBtn.addEventListener('click', function () { addHeader({}); });
+        }
+        if (testBtn) {
+            testBtn.addEventListener('click', async function () {
+                if (testResult) { testResult.textContent = '测试中…'; }
+                if (stepIndex === null || !state.configId) {
+                    if (testResult) { testResult.textContent = '请先保存步骤后再测试'; }
+                    return;
+                }
+                try {
+                    const result = await OB.api('/api/trigger-configs/' + state.configId
+                        + '/steps/' + stepIndex + '/test', { method: 'POST' });
+                    if (result.statusCode !== undefined) {
+                        if (testResult) {
+                            testResult.textContent = '结果：' + (result.success ? '成功' : '失败')
+                                + ' · HTTP 状态码=' + (result.statusCode === null
+                                    || result.statusCode === undefined ? '-' : result.statusCode)
+                                + ' · 耗时=' + (result.elapsedMs === null
+                                    || result.elapsedMs === undefined ? '-' : result.elapsedMs) + 'ms'
+                                + (result.message ? ' · ' + result.message : '')
+                                + (result.excerpt ? ' · 摘要=' + String(result.excerpt).slice(0, 120) : '');
+                        }
+                    } else if (testResult) {
+                        testResult.textContent = '结果：' + (result.success ? '成功' : '失败')
+                            + ' · 退出码=' + result.exitCode
+                            + ' · 摘要=' + (result.excerpt || '').slice(0, 120);
+                    }
+                } catch (e) {
+                    if (testResult) { testResult.textContent = e.message; }
+                }
+            });
+        }
+        const active = root.querySelector('[data-mode-btn].active');
+        applyMode(active ? active.getAttribute('data-mode-btn') : 'SCRIPT');
     }
 
     function projectName() {
@@ -1002,22 +1280,70 @@
             payload = { sortValue: sortNumber };
         } else {
             const enabledEl = modal.element.querySelector('[data-field="enabled"]');
+            const activeModeBtn = modal.element.querySelector('[data-mode-btn].active');
+            const mode = activeModeBtn ? activeModeBtn.getAttribute('data-mode-btn') : 'SCRIPT';
+            const category = Number(value('category')) || 3;
             payload = {
                 name: value('name').trim() || 'step',
-                stepCategory: Number(value('category')) || 3,
+                stepCategory: category,
                 sortValue: sortNumber,
-                stepType: 'SCRIPT',
-                command: value('command'),
-                shell: value('shell') || 'auto',
-                workdir: value('workdir').trim() || '.',
-                env: parseEnv(value('env')),
-                timeoutSeconds: Number(value('timeout')) || 600,
-                pollIntervalSeconds: Number(value('poll')) || 0
+                stepType: 'SCRIPT'
             };
             if (stepIndex === null || !enabledEl || enabledEl.checked) {
                 payload.enabled = true;
             } else {
                 payload.enabled = false;
+            }
+            if (mode === 'VERIFY_HTTP') {
+                const url = value('verifyUrl').trim();
+                const headersBox = modal.element.querySelector('[data-role="headers"]');
+                const expectedStatus = Number(value('verifyStatus'));
+                const delaySeconds = Number(value('verifyDelay'));
+                const timeoutSeconds = Number(value('verifyTimeout'));
+                const intervalSeconds = Number(value('verifyInterval'));
+                const requestTimeoutSeconds = Number(value('verifyRequestTimeout'));
+                let validation = '';
+                if (category === 1) {
+                    validation = '仅类别 3/4 可选部署后验证模式';
+                } else if (!/^https?:\/\//i.test(url) || url.length > 2048) {
+                    validation = '验证地址必须为 http 或 https 地址且不超过 2048 字符';
+                } else if (!Number.isInteger(expectedStatus) || expectedStatus < 100 || expectedStatus > 599) {
+                    validation = '期望状态码必须为 100-599';
+                } else if (!Number.isInteger(delaySeconds) || delaySeconds < 0 || delaySeconds > 3600) {
+                    validation = '开始前延迟必须为 0-3600 秒';
+                } else if (!Number.isInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > 3600) {
+                    validation = '总超时必须为 1-3600 秒';
+                } else if (!Number.isInteger(intervalSeconds) || intervalSeconds < 0 || intervalSeconds > 3600) {
+                    validation = '重试间隔必须为 0-3600 秒';
+                } else if (!Number.isInteger(requestTimeoutSeconds)
+                    || requestTimeoutSeconds < 1 || requestTimeoutSeconds > 600) {
+                    validation = '单次请求超时必须为 1-600 秒';
+                }
+                if (validation) {
+                    if (errorBox) { errorBox.textContent = validation; }
+                    OB.toast(validation, true);
+                    return;
+                }
+                payload.mode = 'VERIFY_HTTP';
+                payload.verify = {
+                    url: url,
+                    method: 'GET',
+                    expectedStatus: expectedStatus,
+                    expectedContent: value('verifyContent'),
+                    delaySeconds: delaySeconds,
+                    timeoutSeconds: timeoutSeconds,
+                    intervalSeconds: intervalSeconds,
+                    requestTimeoutSeconds: requestTimeoutSeconds,
+                    headers: headersBox ? collectHeaders(headersBox) : []
+                };
+            } else {
+                payload.mode = 'SCRIPT';
+                payload.command = value('command');
+                payload.shell = value('shell') || 'auto';
+                payload.workdir = value('workdir').trim() || '.';
+                payload.env = parseEnv(value('env'));
+                payload.timeoutSeconds = Number(value('timeout')) || 600;
+                payload.pollIntervalSeconds = Number(value('poll')) || 0;
             }
         }
         try {
@@ -1145,8 +1471,18 @@
             // 类别 1 在初始化目录、3/4 按项目类型执行；内置类型 2 后端返回 400
             const result = await OB.api('/api/trigger-configs/' + row.configId + '/steps/'
                 + row.stepIndex + '/test', { method: 'POST' });
-            msg.textContent = '结果：' + (result.success ? '成功' : '失败')
-                + ' · 退出码=' + result.exitCode + ' · 摘要=' + (result.excerpt || '').slice(0, 200);
+            if (isVerifyStep(row) || result.statusCode !== undefined) {
+                msg.textContent = '结果：' + (result.success ? '成功' : '失败')
+                    + ' · HTTP 状态码=' + (result.statusCode === null || result.statusCode === undefined
+                        ? '-' : result.statusCode)
+                    + ' · 耗时=' + (result.elapsedMs === null || result.elapsedMs === undefined
+                        ? '-' : result.elapsedMs) + 'ms'
+                    + ' · 摘要=' + (result.excerpt || '').slice(0, 200)
+                    + (result.message ? ' · ' + result.message : '');
+            } else {
+                msg.textContent = '结果：' + (result.success ? '成功' : '失败')
+                    + ' · 退出码=' + result.exitCode + ' · 摘要=' + (result.excerpt || '').slice(0, 200);
+            }
         } catch (e) {
             msg.textContent = e.message;
         }

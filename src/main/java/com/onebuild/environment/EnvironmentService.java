@@ -1,7 +1,9 @@
 package com.onebuild.environment;
 
 import cn.hutool.json.JSONUtil;
+import com.onebuild.audit.AuditService;
 import com.onebuild.common.ApiException;
+import com.onebuild.common.OwnerService;
 import com.onebuild.trigger.TriggerConfigRepository;
 import org.springframework.stereotype.Service;
 
@@ -21,11 +23,16 @@ public class EnvironmentService {
 
     private final EnvironmentRepository repository;
     private final TriggerConfigRepository configRepository;
+    private final AuditService auditService;
+    private final OwnerService ownerService;
 
     public EnvironmentService(EnvironmentRepository repository,
-                              TriggerConfigRepository configRepository) {
+                              TriggerConfigRepository configRepository,
+                              AuditService auditService, OwnerService ownerService) {
         this.repository = repository;
         this.configRepository = configRepository;
+        this.auditService = auditService;
+        this.ownerService = ownerService;
     }
 
     public List<Environment> list() {
@@ -57,9 +64,13 @@ public class EnvironmentService {
         environment.setTargetUser(targetUser);
         environment.setTargetCredentialId(targetCredentialId);
         environment.setKnownHostsPolicy(knownHostsPolicy);
+        environment.setOwnerId(ownerService.currentOwnerId());
         environment.setCreatedAt(LocalDateTime.now());
         environment.setUpdatedAt(LocalDateTime.now());
-        return repository.save(environment);
+        Environment saved = repository.save(environment);
+        auditService.record("CREATE", "ENVIRONMENT", String.valueOf(saved.getId()),
+                "新增环境 " + saved.getName() + "（" + saved.getEnvKey() + "）");
+        return saved;
     }
 
     public Environment update(Long id, String name, String envKey, String description,
@@ -95,7 +106,10 @@ public class EnvironmentService {
         environment.setTargetCredentialId(targetCredentialId);
         environment.setKnownHostsPolicy(knownHostsPolicy);
         environment.setUpdatedAt(LocalDateTime.now());
-        return repository.save(environment);
+        Environment saved = repository.save(environment);
+        auditService.record("UPDATE", "ENVIRONMENT", String.valueOf(saved.getId()),
+                "修改环境 " + saved.getName());
+        return saved;
     }
 
     public void delete(Long id) {
@@ -109,6 +123,8 @@ public class EnvironmentService {
         environment.setDeleteBatchId(-id);
         environment.setUpdatedAt(LocalDateTime.now());
         repository.save(environment);
+        auditService.record("DELETE", "ENVIRONMENT", String.valueOf(id),
+                "删除环境 " + environment.getName());
     }
 
     public Environment get(Long id) {

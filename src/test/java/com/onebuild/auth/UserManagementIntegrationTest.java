@@ -44,7 +44,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * 简单用户管理验收：管理员创建/重置/禁用、md5+salt 存储、普通用户登录改密与最小权限。
+ * 简单用户管理验收：管理员创建/重置/禁用、bcrypt 存储与旧 md5 惰性升级、普通用户登录改密与最小权限。
  */
 @SpringBootTest(properties = {
         "logging.file.name=target/test-home-users/logs/one-build.log",
@@ -95,7 +95,7 @@ class UserManagementIntegrationTest {
     private TriggerStepRepository stepRepository;
 
     @Test
-    void adminCreatesUserWithMd5SaltAndUserCanLoginAndChangeOwnPassword() throws Exception {
+    void adminCreatesUserWithBcryptAndUserCanLoginAndChangeOwnPassword() throws Exception {
         MockHttpSession adminSession = loginAdmin();
         String username = "alice-" + System.nanoTime();
         String initialPassword = "alicePass123";
@@ -113,8 +113,8 @@ class UserManagementIntegrationTest {
 
         AppUser saved = userRepository.findById(userId).orElseThrow();
         String hash = saved.getPasswordHash();
-        assertTrue(hash.startsWith("md5$"), hash);
-        assertTrue(hash.matches("md5\\$[0-9a-f]{32}\\$[0-9a-f]{32}"), hash);
+        assertTrue(hash.startsWith("$2"), hash);
+        assertEquals(60, hash.length(), hash);
         assertFalse(hash.contains(initialPassword), "数据库不得存储明文");
         assertTrue(passwordEncoder.matches(initialPassword, hash));
 
@@ -132,7 +132,7 @@ class UserManagementIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(0));
         AppUser changed = userRepository.findById(userId).orElseThrow();
-        assertTrue(changed.getPasswordHash().startsWith("md5$"));
+        assertTrue(changed.getPasswordHash().startsWith("$2"));
         assertTrue(passwordEncoder.matches("aliceNewPass456", changed.getPasswordHash()));
         assertEquals(1, changed.getSessionVersion());
         login(username, "aliceNewPass456", new MockHttpSession(), "ROLE_USER");
@@ -158,7 +158,7 @@ class UserManagementIntegrationTest {
                 .andExpect(jsonPath("$.code").value(0))
                 .andExpect(jsonPath("$.data.passwordHash").doesNotExist());
         AppUser afterReset = userRepository.findById(userId).orElseThrow();
-        assertTrue(afterReset.getPasswordHash().startsWith("md5$"));
+        assertTrue(afterReset.getPasswordHash().startsWith("$2"));
         assertFalse(oldHash.equals(afterReset.getPasswordHash()));
         assertTrue(passwordEncoder.matches("bobReset789", afterReset.getPasswordHash()));
         assertEquals(1, afterReset.getSessionVersion());
@@ -210,11 +210,11 @@ class UserManagementIntegrationTest {
     }
 
     @Test
-    void legacyBcryptPasswordIsUpgradedToMd5SaltOnLogin() throws Exception {
+    void legacyMd5PasswordIsUpgradedToBcryptOnLogin() throws Exception {
         String username = "legacy-" + System.nanoTime();
         AppUser user = new AppUser();
         user.setUsername(username);
-        user.setPasswordHash(new BCryptPasswordEncoder().encode("legacyPass123"));
+        user.setPasswordHash(new Md5SaltPasswordEncoder().encode("legacyPass123"));
         user.setRole("USER");
         user.setEnabled(true);
         user.setSessionVersion(0);
@@ -224,9 +224,26 @@ class UserManagementIntegrationTest {
 
         login(username, "legacyPass123", new MockHttpSession(), "ROLE_USER");
         AppUser converted = userRepository.findByUsername(username).orElseThrow();
-        assertTrue(converted.getPasswordHash().startsWith("md5$"),
-                "旧 bcrypt 行应在成功登录后升级为 md5+salt: " + converted.getPasswordHash());
+        assertTrue(converted.getPasswordHash().startsWith("$2"),
+                "旧 md5 行应在成功登录后升级为 bcrypt: " + converted.getPasswordHash());
+        assertEquals(0, converted.getSessionVersion(), "惰性升级不改变 session_version");
         assertTrue(passwordEncoder.matches("legacyPass123", converted.getPasswordHash()));
+
+        // 旧 bcrypt 行可校验且保持不降级
+        String bcryptUser = "bcrypt-" + System.nanoTime();
+        AppUser existing = new AppUser();
+        existing.setUsername(bcryptUser);
+        String bcryptHash = new BCryptPasswordEncoder().encode("bcryptPass123");
+        existing.setPasswordHash(bcryptHash);
+        existing.setRole("USER");
+        existing.setEnabled(true);
+        existing.setSessionVersion(0);
+        existing.setCreatedAt(LocalDateTime.now());
+        existing.setUpdatedAt(LocalDateTime.now());
+        userRepository.saveAndFlush(existing);
+
+        login(bcryptUser, "bcryptPass123", new MockHttpSession(), "ROLE_USER");
+        assertEquals(bcryptHash, userRepository.findByUsername(bcryptUser).orElseThrow().getPasswordHash());
     }
 
     @Test
@@ -390,6 +407,17 @@ class UserManagementIntegrationTest {
         mockMvc.perform(post("/api/merge-tasks").with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"projectId\":999999,\"sourceBranches\":[\"a1\"]}"))
+                .andExpect(status().isForbidden());
+        // 2.4 管理员专属接口全部拒绝普通用户
+        mockMvc.perform(get("/api/audit-logs")).andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/projects/999999/cleanup-policy"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/projects/999999/cleanup/run").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/tasks/999999/force-cancel").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"test\"}"))
                 .andExpect(status().isForbidden());
     }
 

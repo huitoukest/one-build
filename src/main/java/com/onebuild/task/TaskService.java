@@ -1,7 +1,9 @@
 package com.onebuild.task;
 
+import com.onebuild.audit.AuditService;
 import com.onebuild.common.ApiException;
 import com.onebuild.common.CurrentUser;
+import com.onebuild.common.OwnerService;
 import com.onebuild.common.PageResult;
 import com.onebuild.config.AppProperties;
 import com.onebuild.environment.Environment;
@@ -14,6 +16,7 @@ import com.onebuild.trigger.TriggerConfig;
 import com.onebuild.trigger.TriggerConfigRepository;
 import com.onebuild.trigger.TriggerStep;
 import com.onebuild.trigger.TriggerStepRepository;
+import com.onebuild.verify.VerificationConfig;
 import jakarta.persistence.criteria.Predicate;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
@@ -57,6 +60,9 @@ public class TaskService {
     private final ProjectLockService projectLockService;
     private final TaskOrchestrator orchestrator;
     private final TaskRuntime runtime;
+    private final AuditService auditService;
+    private final OwnerService ownerService;
+    private final TaskStateGuard stateGuard;
     private final AppProperties props;
 
     public TaskService(ProjectRepository projectRepository, EnvironmentRepository environmentRepository,
@@ -65,7 +71,9 @@ public class TaskService {
                        MergeTaskRepository taskRepository, TaskStepRepository taskStepRepository,
                        ProjectLockRepository lockRepository, TaskLogRepository logRepository,
                        BranchNamingService branchNamingService, ProjectLockService projectLockService,
-                       TaskOrchestrator orchestrator, TaskRuntime runtime, AppProperties props) {
+                       TaskOrchestrator orchestrator, TaskRuntime runtime,
+                       AuditService auditService, OwnerService ownerService,
+                       TaskStateGuard stateGuard, AppProperties props) {
         this.projectRepository = projectRepository;
         this.environmentRepository = environmentRepository;
         this.configRepository = configRepository;
@@ -79,6 +87,9 @@ public class TaskService {
         this.projectLockService = projectLockService;
         this.orchestrator = orchestrator;
         this.runtime = runtime;
+        this.auditService = auditService;
+        this.ownerService = ownerService;
+        this.stateGuard = stateGuard;
         this.props = props;
     }
 
@@ -96,10 +107,13 @@ public class TaskService {
         task.setStepTotal(0);
         task.setStepCurrent(0);
         task.setCreatedAt(LocalDateTime.now());
-        task.setCreatedBy(0L);
+        Long ownerId = ownerService.currentOwnerId();
+        task.setCreatedBy(ownerId == null ? 0L : ownerId);
         task.setCreatedByName(CurrentUser.username());
-        persistWithLock(task);
+        persistWithLock(task, ownerId);
         orchestrator.runMergeAsync(task.getId());
+        auditService.record("CREATE", "TASK", String.valueOf(task.getId()),
+                "新建合并任务：项目 " + projectId + "，来源 " + String.join(",", normalized));
         return view(task);
     }
 
@@ -147,10 +161,14 @@ public class TaskService {
         task.setOverallTimeoutSeconds(config.getOverallTimeoutSeconds() == null
                 ? props.getTrigger().getDefaultOverallTimeoutSeconds() : config.getOverallTimeoutSeconds());
         task.setCreatedAt(LocalDateTime.now());
-        task.setCreatedBy(0L);
+        Long ownerId = ownerService.currentOwnerId();
+        task.setCreatedBy(ownerId == null ? 0L : ownerId);
         task.setCreatedByName(CurrentUser.username());
-        persistWithLock(task);
+        persistWithLock(task, ownerId);
         orchestrator.runTriggerAsync(task.getId());
+        auditService.record("CREATE", "TASK", String.valueOf(task.getId()),
+                "新建部署任务：项目 " + projectId + "，环境 " + environmentId + "，来源 "
+                        + String.join(",", normalized));
         return view(task);
     }
 
@@ -164,6 +182,23 @@ public class TaskService {
         }
         runtime.markCancel(taskId);
         runtime.kill(taskId);
+    }
+
+    /** 管理员强制取消任意非终态任务：行锁内原子置终态、立即释放项目锁并写审计。 */
+    public void forceCancel(Long taskId, String reason) {
+        String trimmed = reason == null ? "" : reason.trim();
+        if (trimmed.isEmpty() || trimmed.length() > 500) {
+            throw ApiException.badRequest("强制取消原因必填且不超过 500 字符");
+        }
+        String message = truncate("强制取消: " + trimmed, 2048);
+        TaskStateGuard.ForceCancelResult outcome = stateGuard.forceCancel(
+                taskId, message, LocalDateTime.now());
+        runtime.markCancel(taskId);
+        runtime.kill(taskId);
+        projectLockService.release(outcome.projectId(), taskId);
+        auditService.record("FORCE_CANCEL", "TASK", String.valueOf(taskId),
+                "强制取消任务；项目 " + outcome.projectId() + "；原状态 " + outcome.previousStatus()
+                        + "；原因：" + trimmed);
     }
 
     public PageResult<Map<String, Object>> list(Long projectId, Long environmentId, String type,
@@ -278,9 +313,14 @@ public class TaskService {
     }
 
     private void persistWithLock(MergeTask task) {
+        persistWithLock(task, 0L);
+    }
+
+    private void persistWithLock(MergeTask task, Long operatorId) {
+        long lockOperator = operatorId == null ? 0L : operatorId;
         for (int attempt = 1; attempt <= 2; attempt++) {
             try {
-                projectLockService.createWithLock(task, 0L);
+                projectLockService.createWithLock(task, lockOperator);
                 return;
             } catch (DataIntegrityViolationException e) {
                 ProjectLock lock = lockRepository.findById(task.getProjectId()).orElse(null);
@@ -329,7 +369,18 @@ public class TaskService {
         map.put("finishedAt", task.getFinishedAt());
         map.put("autoCommitSha", task.getAutoCommitSha());
         map.put("createdByName", task.getCreatedByName());
+        map.put("forceCancelled", Boolean.TRUE.equals(task.getForceCancelled()));
+        map.put("verifyAttempts", task.getVerifyAttempts());
+        map.put("lastVerifyStatus", task.getLastVerifyStatus());
+        map.put("lastVerifyMessage", task.getLastVerifyMessage());
         return map;
+    }
+
+    private String truncate(String value, int max) {
+        if (value == null) {
+            return null;
+        }
+        return value.length() > max ? value.substring(0, max) : value;
     }
 
     private Map<String, Object> stepView(TaskStep step) {
@@ -345,6 +396,10 @@ public class TaskService {
         map.put("attempts", step.getAttempts());
         map.put("resultCode", step.getResultCode());
         map.put("exitCode", step.getExitCode());
+        map.put("lastStatusCode", step.getLastStatusCode());
+        boolean verifyStep = VerificationConfig.MODE_VERIFY_HTTP.equals(step.getStepType());
+        map.put("mode", verifyStep ? VerificationConfig.MODE_VERIFY_HTTP : VerificationConfig.MODE_SCRIPT);
+        map.put("verify", verifyStep);
         map.put("lastBodyExcerpt", step.getLastBodyExcerpt());
         map.put("startedAt", step.getStartedAt());
         map.put("finishedAt", step.getFinishedAt());

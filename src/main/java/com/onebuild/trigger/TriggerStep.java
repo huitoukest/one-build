@@ -45,6 +45,8 @@ public class TriggerStep {
     private Integer timeoutSeconds;
     private Integer pollIntervalSeconds;
     private Boolean enabled;
+    /** 资源归属预留（2.4 仅写入，不启用过滤）。 */
+    private Long ownerId;
     private Long deleteBatchId;
     private LocalDateTime deletedAt;
     private String createdBy;

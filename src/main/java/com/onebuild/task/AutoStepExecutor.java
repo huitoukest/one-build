@@ -32,11 +32,13 @@ public class AutoStepExecutor {
     private final AppProperties props;
     private final MergeTaskRepository taskRepository;
     private final com.onebuild.git.AutoBranchRepository autoBranchRepository;
+    private final TaskStateGuard stateGuard;
 
     public AutoStepExecutor(WorkspaceService workspaceService, MergeService mergeService,
                             TaskStepRepository taskStepRepository, TaskLogWriter logWriter,
                             AppProperties props, MergeTaskRepository taskRepository,
-                            com.onebuild.git.AutoBranchRepository autoBranchRepository) {
+                            com.onebuild.git.AutoBranchRepository autoBranchRepository,
+                            TaskStateGuard stateGuard) {
         this.workspaceService = workspaceService;
         this.mergeService = mergeService;
         this.taskStepRepository = taskStepRepository;
@@ -44,6 +46,7 @@ public class AutoStepExecutor {
         this.props = props;
         this.taskRepository = taskRepository;
         this.autoBranchRepository = autoBranchRepository;
+        this.stateGuard = stateGuard;
     }
 
     /** AUTO 步骤执行结果；status ∈ SUCCESS/FAILED/CONFLICT/TIMEOUT/CANCELLED。 */
@@ -278,7 +281,7 @@ public class AutoStepExecutor {
     }
 
     private void saveTask(MergeTask task) {
-        taskRepository.save(task);
+        stateGuard.saveUnlessForced(task);
     }
 
     private String firstNonBlankLine(String text) {

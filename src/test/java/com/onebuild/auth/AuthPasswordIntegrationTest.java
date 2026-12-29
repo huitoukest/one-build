@@ -150,6 +150,28 @@ class AuthPasswordIntegrationTest {
                 .andExpect(jsonPath("$.data.sessionTimeoutMinutes").value(480));
     }
 
+    @Test
+    void legacyMd5PasswordIsUpgradedToBcryptOnSuccessfulLogin() throws Exception {
+        String username = "legacy-" + System.nanoTime();
+        AppUser user = new AppUser();
+        user.setUsername(username);
+        user.setPasswordHash(new Md5SaltPasswordEncoder().encode("legacyPass123"));
+        user.setRole("USER");
+        user.setEnabled(true);
+        user.setSessionVersion(2);
+        user.setCreatedAt(LocalDateTime.now());
+        user.setUpdatedAt(LocalDateTime.now());
+        userRepository.saveAndFlush(user);
+
+        MockHttpSession session = new MockHttpSession();
+        login(username, "legacyPass123", session);
+        assertEquals(2, session.getAttribute(SessionVersionFilter.SESSION_VERSION_ATTRIBUTE));
+        AppUser upgraded = userRepository.findByUsername(username).orElseThrow();
+        assertTrue(upgraded.getPasswordHash().startsWith("$2"));
+        assertEquals(2, upgraded.getSessionVersion());
+        assertTrue(passwordEncoder.matches("legacyPass123", upgraded.getPasswordHash()));
+    }
+
     private void login(String username, String password, MockHttpSession session) throws Exception {
         String body = "{\"username\":\"" + username + "\",\"password\":\"" + password + "\"}";
         mockMvc.perform(post("/api/auth/login").with(csrf()).session(session)

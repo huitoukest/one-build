@@ -113,6 +113,16 @@ class SchemaMigrationTest {
                 configId, 0L).size());
         assertEquals(1, jdbc.queryForObject(
                 "select count(*) from schema_version where version = 3", Integer.class));
+        assertEquals(1, jdbc.queryForObject(
+                "select count(*) from schema_version where version = 4", Integer.class));
+        assertEquals(1, jdbc.queryForObject(
+                "select count(*) from information_schema.tables "
+                        + "where table_schema = 'PUBLIC' and table_name = 'BRANCH_CLEANUP_POLICY'",
+                Integer.class));
+        assertEquals(1, jdbc.queryForObject(
+                "select count(*) from information_schema.columns "
+                        + "where table_schema = 'PUBLIC' and table_name = 'PROJECT' and column_name = 'OWNER_ID'",
+                Integer.class));
     }
 
     /**
@@ -158,6 +168,8 @@ class SchemaMigrationTest {
         initializer.run(null);
         assertEquals(1, jdbc.queryForObject(
                 "select count(*) from schema_version where version = 3", Integer.class));
+        assertEquals(1, jdbc.queryForObject(
+                "select count(*) from schema_version where version = 4", Integer.class));
         assertFalse(tableExists("trigger_init_hook"));
         List<TriggerStep> steps = stepRepository.findByTriggerConfigIdAndDeleteBatchIdOrderByStepIndexAsc(
                 configId, 0L);
