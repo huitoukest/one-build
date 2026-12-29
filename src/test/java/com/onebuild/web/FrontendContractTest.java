@@ -19,7 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * 前端静态契约测试（M7 终版）。
  *
- * - 8 业务页 + 登录/兼容页本地 Bootstrap、无 CDN；8 tab / 无侧栏 / 激活态 / admin.html 重定向。
+ * - 9 业务页 + 登录/兼容页本地 Bootstrap、无 CDN；9 tab / 无侧栏 / 激活态 / admin.html 重定向。
  * - 时间格式 YYYY-MM-DD HH:MM:SS、耗时、分页、弹窗等共享组件。
  * - 页面级关键区块（项目/任务/步骤/环境/凭证/设置）存在性。
  * - R1 关键逻辑字符串守卫（admin.js 已迁移→指向 environments.js/steps.js）；admin.js 删除后无引用。
@@ -33,18 +33,20 @@ class FrontendContractTest {
     private static final String BOOTSTRAP_JS = "/vendor/bootstrap/5.3/bootstrap.bundle.min.js";
     private static final String NEW_DOC_WORDING = "允许本地内置 Bootstrap 5.3";
 
-    /** 8 个业务页及其 body[data-page] / 导航 key（Sprint 2.4：审计日志与用户管理顶层 tab）。 */
+    /** 9 个业务页及其 body[data-page] / 导航 key（Sprint 2.5：触发顶层 tab）。 */
     private static final List<String> SHELL_PAGES = List.of(
             "index.html", "tasks.html", "steps.html", "environments.html", "credentials.html",
-            "audit.html", "users.html", "settings.html");
+            "triggers.html", "audit.html", "users.html", "settings.html");
     private static final List<String> PAGE_KEYS = List.of(
-            "projects", "tasks", "steps", "environments", "credentials", "audit", "users", "settings");
+            "projects", "tasks", "steps", "environments", "credentials", "triggers",
+            "audit", "users", "settings");
     private static final List<String> NAV_KEYS = List.of(
-            "projects", "tasks", "steps", "environments", "credentials", "audit", "users", "settings");
+            "projects", "tasks", "steps", "environments", "credentials", "triggers",
+            "audit", "users", "settings");
     /** 各页业务脚本（admin.js 已删除，不在此列）。 */
     private static final List<String> PAGE_SCRIPTS = List.of(
             "projects.js", "tasks.js", "steps.js", "environments.js", "credentials.js",
-            "audit.js", "users.js", "settings.js");
+            "triggers.js", "audit.js", "users.js", "settings.js");
 
     /** 读取项目根相对路径的文本文件。 */
     private static String read(String relativePath) throws IOException {
@@ -105,7 +107,7 @@ class FrontendContractTest {
                 "LICENSE 应存在");
     }
 
-    /** 6 业务页 + 登录页引用本地 Bootstrap；自有静态资源（含 admin.html 兼容页）无外部 CDN。 */
+    /** 9 业务页 + 登录页引用本地 Bootstrap；自有静态资源（含 admin.html 兼容页）无外部 CDN。 */
     @Test
     void pagesReferenceLocalBootstrapWithoutCdn() throws IOException {
         List<String> localBootstrapPages = new java.util.ArrayList<>(SHELL_PAGES);
@@ -135,9 +137,9 @@ class FrontendContractTest {
         }
     }
 
-    /** 8 业务页统一 8 tab、无侧栏、body[data-page]、面包屑/退出；激活态由 common.js + app.css 提供。 */
+    /** 9 业务页统一 9 tab、无侧栏、body[data-page]、面包屑/退出；激活态由 common.js + app.css 提供。 */
     @Test
-    void shellHasEightTabsAndNoSidebar() throws IOException {
+    void shellHasNineTabsAndNoSidebar() throws IOException {
         for (int i = 0; i < SHELL_PAGES.size(); i++) {
             String name = SHELL_PAGES.get(i);
             String html = page(name);
@@ -145,8 +147,13 @@ class FrontendContractTest {
             contains(html, "ob-topbar", name);
             contains(html, "id=\"breadcrumb\"", name);
             contains(html, "id=\"logoutLink\"", name);
+            int lastNavPos = -1;
             for (String nav : NAV_KEYS) {
-                contains(html, "data-nav=\"" + nav + "\"", name);
+                String marker = "data-nav=\"" + nav + "\"";
+                contains(html, marker, name);
+                int pos = html.indexOf(marker);
+                assertTrue(pos > lastNavPos, name + " 导航顺序应为项目/任务/步骤/环境/凭证/触发/审计日志/用户管理/个人设置");
+                lastNavPos = pos;
             }
             absent(html, "id=\"appSidebar\"", name);
             absent(html, "id=\"sidebarToggle\"", name);
@@ -318,6 +325,8 @@ class FrontendContractTest {
             contains(html, "data-nav=\"steps\" data-admin-only", name + " 步骤导航仅管理员");
             contains(html, "data-nav=\"environments\" data-admin-only", name + " 环境导航仅管理员");
             contains(html, "data-nav=\"credentials\" data-admin-only", name + " 凭证导航仅管理员");
+            contains(html, "data-nav=\"triggers\" data-admin-only", name + " 触发导航仅管理员");
+            contains(html, "href=\"triggers.html#/triggers\"", name + " 触发导航入口");
             contains(html, "data-nav=\"audit\" data-admin-only", name + " 审计日志导航仅管理员");
             contains(html, "data-nav=\"users\" data-admin-only", name + " 用户管理导航仅管理员");
         }
@@ -643,6 +652,219 @@ class FrontendContractTest {
                 "app.css 日志弹窗滚动");
         // 全局 border-box：padding 不撑破 90vw/90vh
         contains(style, "* { box-sizing: border-box; }", "app.css border-box");
+    }
+
+    /** Sprint 2.5 前端静态契约：9 tab 触发页、规则/历史/令牌/Webhook/开放 API 与任务触发来源。 */
+    @Test
+    void sprint25TriggersFrontendContract() throws IOException {
+        String triggersHtml = page("triggers.html");
+        contains(triggersHtml, "data-page=\"triggers\"", "triggers.html 页面 key");
+        contains(triggersHtml, "data-nav=\"triggers\" data-admin-only", "triggers.html 触发顶层 tab 仅管理员");
+        contains(triggersHtml, "/css/triggers.css", "triggers.html 私有样式");
+        contains(triggersHtml, "/js/triggers.js", "triggers.html 业务脚本");
+        contains(triggersHtml, "<h2>触发规则</h2>", "triggers.html 页面标题");
+        hasIds(triggersHtml, "triggers.html",
+                "trgRuleNew", "trgEnvFilter", "trgProjectFilter", "trgEventFilter", "trgEnabledFilter",
+                "trgKeyword", "trgRulesBody", "trgRulesPager",
+                "trgHistoryStats", "trgHistoryBody", "trgHistoryPager",
+                "trgTokenNew", "tkTokenValue", "trgTokensBody", "trgTokensPager",
+                "trgWebhookUrl", "trgWebhookCopy", "trgPlatformTabs", "trgPlatformBody",
+                "trgOpenApiUrl", "trgOpenApiCopy");
+        for (String key : List.of("triggers", "trigger-history", "trigger-tokens",
+                "trigger-webhook", "trigger-openapi")) {
+            contains(triggersHtml, "data-subtab=\"" + key + "\"", "triggers.html 子 tab " + key);
+        }
+        contains(triggersHtml, "Authorization: Bearer &lt;token&gt;", "triggers.html Bearer 头部说明");
+        contains(triggersHtml, "auto_merge/", "triggers.html 忽略自动合并分支说明");
+        contains(triggersHtml, "\"ruleId\": \"1842000000000000012\"", "triggers.html 雪花 ruleId 示例");
+        contains(triggersHtml, "令牌值（精确等值，如 env_…）", "triggers.html 令牌值精确查询输入");
+
+        String common = js("common.js");
+        contains(common, "page === 'triggers'", "common.js 触发页管理员守卫");
+        contains(common, "triggers: '触发'", "common.js 面包屑映射");
+        for (String label : List.of("'triggers.html': '触发'", "'trigger-rules': '触发规则'",
+                "'trigger-history': '触发历史'", "'trigger-tokens': '令牌管理'",
+                "'trigger-webhook': 'Webhook 接入'", "'trigger-openapi': '开放 API'")) {
+            contains(common, label, "common.js 触发相关标签 " + label);
+        }
+
+        String auditHtml = page("audit.html");
+        String audit = js("audit.js");
+        contains(auditHtml, "value=\"TRIGGER_RULE\"", "audit.html 规则审计对象类型");
+        contains(auditHtml, "value=\"TOKEN\"", "audit.html 令牌审计对象类型");
+        contains(auditHtml, "value=\"TOGGLE\"", "audit.html 启停审计动作");
+        contains(audit, "'TRIGGER_RULE', 'TOKEN'", "audit.js 规则与令牌对象类型");
+        contains(audit, "'TOGGLE'", "audit.js 启停审计动作");
+
+        String triggers = js("triggers.js");
+        contains(triggers, "OB.ensureRoute('triggers')", "triggers.js 默认子路由");
+        contains(triggers, "OB.api('/api/environments')", "triggers.js 环境下拉");
+        contains(triggers, "/api/projects?page=0&size=500", "triggers.js 项目下拉");
+        contains(triggers, "/branches?page=0&size=200", "triggers.js 分支建议");
+        contains(triggers, "/api/trigger-rules", "triggers.js 规则接口");
+        contains(triggers, "/api/trigger-rules/cron-preview", "triggers.js Cron 预览接口");
+        contains(triggers, "'/api/trigger-rules/' + encodeURIComponent(rule.id) + '/enabled'", "triggers.js 规则启停接口");
+        contains(triggers, "'/api/trigger-rules/' + encodeURIComponent(rule.id) + '/run'", "triggers.js 立即执行接口");
+        contains(triggers, "String(rule.id || '')", "triggers.js 规则 ID 按字符串处理");
+        contains(triggers, "0 0 9 * * 1-5", "triggers.js Cron 预置");
+        contains(triggers, "下次执行", "triggers.js Cron 下次时间预览");
+        contains(triggers, "/api/trigger-histories", "triggers.js 触发历史接口");
+        contains(triggers, "TASK_CREATED", "triggers.js 历史结果映射");
+        contains(triggers, "BUSY_SKIPPED", "triggers.js 忙碌跳过结果");
+        contains(triggers, "SIGNATURE_FAILED", "triggers.js 验签失败结果");
+        contains(triggers, "tasks.html#/task/", "triggers.js 历史跳转任务");
+
+        contains(triggers, "el('trgTokenNew')", "triggers.js 新增令牌按钮绑定与 HTML ID 一致");
+        contains(triggers, "'/api/trigger-tokens/search', {\n                method: 'POST'",
+                "triggers.js 令牌搜索必须使用 POST body");
+        contains(triggers, "token: t.token", "triggers.js 令牌精确搜索提交 body.token");
+        absent(triggers, "/trigger-tokens?token=", "triggers.js 令牌值不得出现在 URL 查询串");
+        absent(triggers, "/api/trigger-tokens?token", "triggers.js 令牌值不得出现在 URL 查询串");
+        contains(triggers, "'/api/trigger-tokens/' + encodeURIComponent(id) + '/plaintext'",
+                "triggers.js 多次查看令牌明文");
+        contains(triggers, "'/api/trigger-tokens/' + encodeURIComponent(item.id) + '/revoke'",
+                "triggers.js 吊销令牌");
+        contains(triggers, "***************", "triggers.js 默认掩码为前缀 + 15 个 *");
+        contains(triggers, "Authorization: Bearer <token>", "triggers.js 开放 API Bearer 说明");
+        contains(triggers, "/api/webhooks/github", "triggers.js GitHub Webhook 端点");
+        contains(triggers, "X-Hub-Signature-256", "triggers.js GitHub 验签");
+        contains(triggers, "X-Gitlab-Token", "triggers.js GitLab 验签");
+        contains(triggers, "X-Gitee-Token", "triggers.js Gitee 验签");
+        contains(triggers, "X-Gitee-Timestamp", "triggers.js Gitee 签名模式");
+        contains(triggers, "deliveryId", "triggers.js deliveryId 去重");
+        contains(triggers, "/api/open/trigger", "triggers.js 开放 API 端点");
+
+        String tasks = js("tasks.js");
+        contains(tasks, "triggerSourceText", "tasks.js 触发来源摘要");
+        contains(tasks, "task.triggerSource", "tasks.js 任务触发来源字段");
+        contains(tasks, "TRIGGER_SOURCE_LABELS", "tasks.js 触发来源映射");
+        contains(tasks, "'触发来源'", "tasks.js 任务详情触发来源行");
+        contains(tasks, "task.triggerCommitSha", "tasks.js 触发 commit 展示");
+        contains(tasks, "esc(String(row[1]))", "tasks.js 详情摘要统一转义");
+
+        assertTrue(Files.isRegularFile(Path.of(STATIC_DIR, "css", "triggers.css")),
+                "css/triggers.css 应存在");
+        contains(read(Path.of(STATIC_DIR, "css", "triggers.css").toString()),
+                ".trg-panel", "triggers.css 面板样式");
+        absent(triggersHtml + triggers + auditHtml + audit,
+                "原型说明（非界面元素）", "触发/审计前端不应渲染原型说明块");
+    }
+
+    /**
+     * Sprint 2.5 用户体验优化静态契约：
+     * 过期时间文本输入（无 datetime-local 溢出）、项目令牌限定环境多选、PUSH 分支过滤可选、
+     * 「复制为 curl」弹窗、表单/单选/复选对齐与 ID 引用一致性。
+     */
+    @Test
+    void sprint25UxPolishFrontendContract() throws IOException {
+        String triggersHtml = page("triggers.html");
+        String triggers = js("triggers.js");
+        String triggersCss = read(Path.of(STATIC_DIR, "css", "triggers.css").toString());
+
+        // 1) 日期溢出修复：文本输入 + 明确格式校验 + 「永不过期」快捷按钮，不再使用原生 datetime-local。
+        absent(triggers, "datetime-local", "triggers.js 不再使用原生 datetime-local");
+        contains(triggers, "id=\"tkFExpiresAt\" type=\"text\"", "triggers.js 过期时间文本输入");
+        contains(triggers, "placeholder=\"yyyy-MM-dd HH:mm:ss\"", "triggers.js 过期时间格式提示");
+        contains(triggers, "id=\"tkFExpiresNever\"", "triggers.js 永不过期快捷按钮");
+        contains(triggers, "过期时间格式应为 yyyy-MM-dd HH:mm:ss", "triggers.js 过期时间格式校验");
+        contains(triggers, "过期时间必须晚于当前时间", "triggers.js 过期时间需晚于当前时间校验");
+        contains(triggers, "normalizeExpiresAt", "triggers.js 过期时间规范化");
+
+        // 2) 项目令牌限定环境（多选）：仅 PROJECT 显示并提交 environmentIds。
+        contains(triggers, "id=\"tkFEnvScopeWrap\"", "triggers.js 限定环境区域");
+        contains(triggers, "限定环境（可选，不选表示该项目所有环境可用）", "triggers.js 限定环境说明");
+        contains(triggers, "id=\"tkFEnvList\"", "triggers.js 环境多选列表");
+        contains(triggers, "data-env-pick", "triggers.js 环境多选复选框");
+        contains(triggers, "id=\"tkFEnvClear\"", "triggers.js 清空已选环境");
+        contains(triggers, "environmentIds", "triggers.js 提交 environmentIds");
+        contains(triggers, "scopeType === 'PROJECT'", "triggers.js 仅项目令牌限定环境");
+        contains(triggers, "state.environments", "triggers.js 环境选项来自 state.environments");
+        contains(triggers, "scopeLabel", "triggers.js 令牌列表沿用后端 scopeLabel");
+        contains(triggersCss, ".trg-env-option", "triggers.css 环境多选样式");
+
+        // 3) PUSH 分支过滤可选：已填来源分支时可留空；来源分支为空时前端提示错误。
+        contains(triggers, "未填写来源分支集合时必须填写分支过滤。", "triggers.js PUSH 来源分支为空必填提示");
+        contains(triggers, "已填写来源分支集合，可留空；留空时按来源分支集合匹配。",
+                "triggers.js PUSH 来源分支非空可选提示");
+        absent(triggers, "可选；留空时仅匹配来源分支集合", "triggers.js 不再显示语义矛盾的 PUSH 提示");
+        contains(triggers, "syncPushBranchHint", "triggers.js PUSH 分支过滤动态提示");
+        contains(triggers, "!body.branchFilter && !sourceBranches.length", "triggers.js 来源分支为空时才要求分支过滤");
+        contains(triggers, "PUSH 事件未填写来源分支集合时必须填写分支过滤", "triggers.js PUSH 前端校验提示");
+        absent(triggers, "PUSH 事件必须填写分支过滤", "triggers.js 不再固定要求 PUSH 分支过滤");
+
+        // 4) 「复制为 curl」弹窗：6 平台按钮、预取 snippets、点击即复制、不展示明文。
+        contains(triggers, "data-copy-as=\"' + esc(id) + '\"", "triggers.js 令牌行复制为按钮");
+        contains(triggers, ">复制为</button>", "triggers.js 复制为按钮文案");
+        for (String key : List.of("github", "gitlab", "gitee", "gitea", "generic", "openapi")) {
+            contains(triggers, "data-snippet=\"" + key + "\"", "triggers.js 复制为弹窗按钮 " + key);
+        }
+        for (String desc : List.of("X-Hub-Signature-256 + push 示例", "X-Gitlab-Token + push 示例",
+                "X-Gitee-Token + push 示例", "X-Gitea-Signature + push 示例",
+                "Bearer + 归一化 JSON", "Bearer + ruleId 示例")) {
+            contains(triggers, desc, "triggers.js 复制为平台简要说明 " + desc);
+        }
+        contains(triggers, "复制为 curl", "triggers.js 复制为弹窗标题");
+        contains(triggers, "'/snippets?origin=' + encodeURIComponent(location.origin)",
+                "triggers.js snippets 接口 origin 参数");
+        contains(triggers, "encodeURIComponent(item.id)", "triggers.js snippets 仅按令牌 ID 请求");
+        contains(triggers, "OB.copyText(text)", "triggers.js 点击即复制预取命令");
+        contains(triggers, "已复制 ' + (SNIPPET_LABELS[key] || key) + ' curl 命令",
+                "triggers.js 复制为成功提示");
+        contains(triggers, "仅写入剪贴板，不在页面展示", "triggers.js 复制为不展示明文");
+        absent(triggers, "/snippets?token", "triggers.js snippets URL 不携带令牌值");
+        contains(triggersCss, ".trg-snippet-grid", "triggers.css 复制为按钮网格");
+        contains(triggersCss, ".trg-snippet-btn:disabled", "triggers.css 复制为按钮禁用态");
+        contains(triggersCss, ".trg-snippet-status", "triggers.css 复制为加载/失败提示");
+
+        // 5) 全局 UI 细节：label 与必填 * 同行、单选/复选对齐、操作列换行不溢出。
+        contains(triggersCss, ".trg-field > label", "triggers.css label 行内布局");
+        contains(triggersCss, "align-items: center", "triggers.css label/单选垂直居中");
+        contains(triggersCss, ".trg-req", "triggers.css 必填星号样式");
+        contains(triggersCss, ".trg-radio input", "triggers.css 单选控件尺寸");
+        contains(triggersCss, ".trg-check input", "triggers.css 复选控件尺寸");
+        contains(triggersCss, ".trg-actions", "triggers.css 操作列换行布局");
+        contains(triggersCss, "padding: 2px 7px", "triggers.css 操作按钮紧凑内边距");
+        contains(triggersCss, "max-width: 100%; overflow-x: auto", "triggers.css 表格容器内滚动");
+        contains(triggersHtml, "width:236px", "triggers.html 规则表操作列宽度");
+        contains(triggersHtml, "width:260px", "triggers.html 令牌表操作列宽度");
+        contains(triggersCss, ".trg-field .hint", "triggers.css hint 紧邻控件");
+
+        // 6) 关键 DOM ID 与 triggers.js el('...') 引用一致（避免 tkTokenNew 类笔误）。
+        Matcher idMatcher = Pattern.compile("\\bel\\('([^']+)'\\)").matcher(triggers);
+        Set<String> referencedIds = new HashSet<>();
+        while (idMatcher.find()) {
+            referencedIds.add(idMatcher.group(1));
+        }
+        assertFalse(referencedIds.isEmpty(), "triggers.js 应至少引用一个静态 DOM ID");
+        for (String id : referencedIds) {
+            contains(triggersHtml, "id=\"" + id + "\"", "triggers.html 应包含 triggers.js 引用的 ID " + id);
+        }
+
+        // 7) 保持 9 页/9 tab、本地 Bootstrap、无 CDN、无旧令牌文案与原型说明块守卫。
+        assertTrue(SHELL_PAGES.size() == 9, "应保持 9 个业务页");
+        assertTrue(read("src/main/resources/static/triggers.html").contains("data-page=\"triggers\""),
+                "triggers.html 应保持 data-page=triggers");
+        for (String key : List.of("projects", "tasks", "steps", "environments", "credentials", "triggers",
+                "audit", "users", "settings")) {
+            contains(triggersHtml, "data-nav=\"" + key + "\"", "triggers.html 应保持 9 主 tab " + key);
+        }
+        Path staticRoot = Path.of(STATIC_DIR);
+        try (Stream<Path> paths = Files.walk(staticRoot)) {
+            List<Path> legacyRefs = paths.filter(Files::isRegularFile)
+                    .filter(path -> !path.toString().replace('\\', '/').contains("/vendor/"))
+                    .filter(path -> {
+                        try {
+                            String text = Files.readString(path);
+                            return text.contains("X-OneBuild-Token")
+                                    || text.contains("ob_tk_")
+                                    || text.contains("glb");
+                        } catch (IOException e) {
+                            throw new UncheckedIOException(e);
+                        }
+                    }).toList();
+            assertTrue(legacyRefs.isEmpty(), "静态资源不应残留旧令牌文案: " + legacyRefs);
+        }
+        absent(triggersHtml + triggers + triggersCss, "原型说明（非界面元素）", "触发前端不应渲染原型说明块");
     }
 
     /** 文档约束已同步：文本包含断言，不硬编码行号。 */

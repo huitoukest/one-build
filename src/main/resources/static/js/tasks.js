@@ -5,6 +5,12 @@
     const RUNNING_STATUSES = ['PENDING', 'INITIALIZING', 'MERGING', 'PUSHING', 'MERGED',
         'PREPARING', 'EXECUTING', 'VERIFYING'];
     const FAILED_STATUSES = ['FAILED', 'TIMEOUT', 'CONFLICT', 'INTERRUPTED'];
+    const TRIGGER_SOURCE_LABELS = {
+        MANUAL: '手动',
+        WEBHOOK: 'Webhook',
+        CRON: '定时（Cron）',
+        OPEN_API: '开放 API'
+    };
 
     const state = {
         page: 0,
@@ -277,6 +283,28 @@
         }
     }
 
+    /** 任务详情触发来源摘要（普通字符串，由 renderDetail 统一 esc 转义）。 */
+    function triggerSourceText(task) {
+        const source = String(task.triggerSource || '').toUpperCase();
+        if (!source) {
+            return '';
+        }
+        const label = TRIGGER_SOURCE_LABELS[source] || source;
+        const parts = [label + '（' + source + '）'];
+        if (task.triggerRuleName || task.triggerRuleId !== null && task.triggerRuleId !== undefined) {
+            parts.push('规则 ' + (task.triggerRuleName || '#' + task.triggerRuleId));
+        }
+        if (task.triggerEventType) {
+            parts.push('事件 ' + task.triggerEventType);
+        }
+        if (task.triggerBranch) { parts.push('分支 ' + task.triggerBranch); }
+        if (task.triggerTag) { parts.push('Tag ' + task.triggerTag); }
+        if (task.triggerCommitSha) { parts.push('commit ' + task.triggerCommitSha); }
+        if (task.triggerMrId) { parts.push('MR ' + task.triggerMrId); }
+        if (task.triggerActor) { parts.push('触发者 ' + task.triggerActor); }
+        return parts.join(' · ');
+    }
+
     function renderDetail(task, steps) {
         el('tkDetailTitle').textContent = '任务运行详情 #' + task.id;
         el('tkDetailBadge').innerHTML = OB.badge(resultGroup(task.status))
@@ -292,10 +320,16 @@
             ['类型', task.taskType || '-'],
             ['环境', task.environmentName || '—'],
             ['目标分支', task.autoBranch || '-'],
-            ['来源分支', task.sourceBranches || '-'],
+            ['来源分支', task.sourceBranches || '-']
+        ];
+        const triggerText = triggerSourceText(task);
+        if (triggerText) {
+            rows.push(['触发来源', triggerText]);
+        }
+        rows.push(
             ['步骤进度', done + '/' + total + '（失败步骤 ' + failed
                 + ' · 失败阶段 ' + (task.failedStage || '-') + '）']
-        ];
+        );
         if (task.forceCancelled) {
             rows.push(['强制取消', '是']);
         }

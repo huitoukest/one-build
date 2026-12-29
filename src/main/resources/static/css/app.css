@@ -249,7 +249,7 @@ pre.log.log-modal-body { flex: 1 1 auto; min-height: 200px; max-height: 65vh; ov
     color: var(--ob-text); line-height: 1.6; margin-bottom: 16px; white-space: pre-wrap;
     flex: 1 1 auto; min-height: 0; overflow: auto;
 }
-.modal-actions { display: flex; gap: 10px; justify-content: flex-end; flex: 0 0 auto; }
+.modal-actions { display: flex; gap: 10px; justify-content: flex-end; flex: 0 0 auto; flex-wrap: wrap; }
 .log-card { max-width: 1320px; max-width: min(1320px, 90vw); }
 .log-modal-body { min-height: 200px; }
 .log-level { color: #FFD166; font-weight: 700; }
@@ -269,7 +269,7 @@ pre.log.log-modal-body { flex: 1 1 auto; min-height: 200px; max-height: 65vh; ov
 .step-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .command-cell { cursor: pointer; max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-block; vertical-align: top; }
 .section-hint { margin: 6px 0 12px; }
-.required::after { content: " *"; color: #DC3545; }
+.required::after { content: " *"; color: #DC3545; white-space: nowrap; }
 .steps-layout { display: flex; gap: 16px; align-items: flex-start; }
 .tree-aside { width: 360px; flex: none; position: sticky; top: 72px; max-height: calc(100vh - 88px); overflow: auto; }
 .ob-content-card .tree-aside {

@@ -1,0 +1,339 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>触发规则 - one-build</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="/vendor/bootstrap/5.3/bootstrap.min.css">
+    <link rel="stylesheet" href="/css/app.css">
+    <link rel="stylesheet" href="/css/triggers.css">
+</head>
+<body data-page="triggers">
+<header class="top navbar fixed-top ob-topbar">
+    <a class="brand navbar-brand ob-brand" href="index.html#/projects">one-build</a>
+    <nav class="ob-topbar-nav" aria-label="主导航">
+        <a data-nav="projects" class="ob-tab" href="index.html#/projects">项目</a>
+        <a data-nav="tasks" class="ob-tab" href="tasks.html#/tasks">任务</a>
+        <a data-nav="steps" data-admin-only class="ob-tab" href="steps.html#/steps">步骤</a>
+        <a data-nav="environments" data-admin-only class="ob-tab" href="environments.html#/environments">环境</a>
+        <a data-nav="credentials" data-admin-only class="ob-tab" href="credentials.html#/credentials">凭证</a>
+        <a data-nav="triggers" data-admin-only class="ob-tab" href="triggers.html#/triggers">触发</a>
+        <a data-nav="audit" data-admin-only class="ob-tab" href="audit.html#/audit-logs">审计日志</a>
+        <a data-nav="users" data-admin-only class="ob-tab" href="users.html#/users">用户管理</a>
+    </nav>
+    <div class="ob-topbar-right">
+        <a data-nav="settings" class="ob-tab" href="settings.html#/settings">个人设置</a>
+        <span class="ob-user" id="obUserName"></span>
+        <a href="#" id="logoutLink" class="ob-logout">退出</a>
+    </div>
+</header>
+<div class="ob-main">
+    <nav id="breadcrumb" class="ob-breadcrumb" aria-label="breadcrumb">首页 / 触发</nav>
+    <main class="ob-content">
+        <div class="trg-title-bar ob-title-bar">
+            <div>
+                <h2>触发规则</h2>
+                <div class="hint">仅管理员可见；环境必选，项目与来源分支集合至少一项；统一收口为唯一触发条件。</div>
+            </div>
+        </div>
+
+        <nav class="ob-tabs trg-subtabs" aria-label="触发子导航">
+            <button type="button" data-subtab="triggers" class="trg-subtab active">触发规则</button>
+            <button type="button" data-subtab="trigger-history" class="trg-subtab">触发历史</button>
+            <button type="button" data-subtab="trigger-tokens" class="trg-subtab">令牌管理</button>
+            <button type="button" data-subtab="trigger-webhook" class="trg-subtab">Webhook 接入</button>
+            <button type="button" data-subtab="trigger-openapi" class="trg-subtab">开放 API</button>
+        </nav>
+
+        <!-- 触发规则 -->
+        <section class="trg-section" id="trgSectionRules" data-section="triggers">
+            <div class="trg-panel">
+                <div class="trg-title-row">
+                    <h3>规则列表</h3>
+                    <button id="trgRuleNew" type="button" class="btn ob-btn primary">＋ 新增规则</button>
+                </div>
+                <div class="trg-filter">
+                    <label class="trg-field"><span class="form-label">环境</span>
+                        <select id="trgEnvFilter" class="form-select"><option value="">全部环境</option></select>
+                    </label>
+                    <label class="trg-field"><span class="form-label">项目</span>
+                        <select id="trgProjectFilter" class="form-select"><option value="">全部项目</option></select>
+                    </label>
+                    <label class="trg-field"><span class="form-label">事件类型</span>
+                        <select id="trgEventFilter" class="form-select">
+                            <option value="">全部事件</option>
+                            <option value="PUSH">PUSH</option>
+                            <option value="TAG">TAG</option>
+                            <option value="MR_MERGED">MR_MERGED</option>
+                            <option value="CRON">CRON</option>
+                        </select>
+                    </label>
+                    <label class="trg-field"><span class="form-label">状态</span>
+                        <select id="trgEnabledFilter" class="form-select">
+                            <option value="">全部状态</option>
+                            <option value="true">启用</option>
+                            <option value="false">停用</option>
+                        </select>
+                    </label>
+                    <label class="trg-field trg-field-grow"><span class="form-label">关键字</span>
+                        <input id="trgKeyword" class="form-control" type="text" autocomplete="off"
+                               placeholder="规则名 / 过滤表达式 / 来源分支">
+                    </label>
+                    <div class="trg-filter-actions">
+                        <button id="trgSearch" type="button" class="btn ob-btn primary">查询</button>
+                        <button id="trgReset" type="button" class="btn ob-btn">重置</button>
+                    </div>
+                </div>
+                <div class="trg-table-wrap">
+                    <table class="table trg-table">
+                        <thead><tr>
+                            <th style="width:150px">规则名 / ID</th>
+                            <th style="width:88px">环境</th>
+                            <th style="width:96px">项目</th>
+                            <th style="width:130px">来源分支集合</th>
+                            <th style="width:86px">事件类型</th>
+                            <th>过滤参数 / 表达式</th>
+                            <th style="width:76px">状态</th>
+                            <th style="width:136px">最近触发</th>
+                            <th style="width:236px">操作</th>
+                        </tr></thead>
+                        <tbody id="trgRulesBody"><tr class="ob-loading-row"><td colspan="9"><span class="ob-loading" role="status"><span class="ob-loading-spinner" aria-hidden="true"></span><span>加载中…</span></span></td></tr></tbody>
+                    </table>
+                </div>
+                <div id="trgRulesPager" class="ob-pager trg-pager"></div>
+            </div>
+        </section>
+
+        <!-- 触发历史 -->
+        <section class="trg-section" id="trgSectionHistory" data-section="trigger-history" style="display:none">
+            <div class="trg-panel">
+                <h3>触发历史</h3>
+                <div id="trgHistoryStats" class="trg-stats hint">结果统计加载中…</div>
+                <div class="trg-filter">
+                    <label class="trg-field"><span class="form-label">来源</span>
+                        <select id="hiSource" class="form-select">
+                            <option value="">全部来源</option>
+                            <option value="WEBHOOK">WEBHOOK</option>
+                            <option value="CRON">CRON</option>
+                            <option value="OPEN_API">OPEN_API</option>
+                            <option value="MANUAL">MANUAL</option>
+                        </select>
+                    </label>
+                    <label class="trg-field"><span class="form-label">事件类型</span>
+                        <select id="hiEventType" class="form-select">
+                            <option value="">全部事件</option>
+                            <option value="PUSH">PUSH</option>
+                            <option value="TAG">TAG</option>
+                            <option value="MR_MERGED">MR_MERGED</option>
+                            <option value="CRON">CRON</option>
+                        </select>
+                    </label>
+                    <label class="trg-field"><span class="form-label">处理结果</span>
+                        <select id="hiResult" class="form-select">
+                            <option value="">全部结果</option>
+                            <option value="TASK_CREATED">TASK_CREATED</option>
+                            <option value="BUSY_SKIPPED">BUSY_SKIPPED</option>
+                            <option value="UNMATCHED">UNMATCHED</option>
+                            <option value="SIGNATURE_FAILED">SIGNATURE_FAILED</option>
+                            <option value="AUTH_FAILED">AUTH_FAILED</option>
+                            <option value="DEDUP_SKIPPED">DEDUP_SKIPPED</option>
+                            <option value="ERROR">ERROR</option>
+                        </select>
+                    </label>
+                    <label class="trg-field trg-field-grow"><span class="form-label">关键字</span>
+                        <input id="hiKeyword" class="form-control" type="text" autocomplete="off"
+                               placeholder="规则名 / 摘要 / 触发者 / deliveryId">
+                    </label>
+                    <label class="trg-field"><span class="form-label">开始时间</span>
+                        <input id="hiFrom" class="form-control" type="text" autocomplete="off"
+                               placeholder="yyyy-MM-dd HH:mm:ss">
+                    </label>
+                    <label class="trg-field"><span class="form-label">结束时间</span>
+                        <input id="hiTo" class="form-control" type="text" autocomplete="off"
+                               placeholder="yyyy-MM-dd HH:mm:ss">
+                    </label>
+                    <div class="trg-filter-actions">
+                        <button id="hiSearch" type="button" class="btn ob-btn primary">查询</button>
+                        <button id="hiReset" type="button" class="btn ob-btn">重置</button>
+                    </div>
+                </div>
+                <div class="trg-table-wrap">
+                    <table class="table trg-table">
+                        <thead><tr>
+                            <th style="width:140px">时间</th>
+                            <th style="width:160px">规则名 / ID</th>
+                            <th style="width:84px">事件类型</th>
+                            <th>事件摘要</th>
+                            <th style="width:126px">处理结果</th>
+                            <th style="width:104px">任务ID</th>
+                            <th style="width:90px">操作</th>
+                        </tr></thead>
+                        <tbody id="trgHistoryBody"><tr class="ob-loading-row"><td colspan="7"><span class="ob-loading" role="status"><span class="ob-loading-spinner" aria-hidden="true"></span><span>加载中…</span></span></td></tr></tbody>
+                    </table>
+                </div>
+                <div id="trgHistoryPager" class="ob-pager trg-pager"></div>
+            </div>
+        </section>
+
+        <!-- 令牌管理 -->
+        <section class="trg-section" id="trgSectionTokens" data-section="trigger-tokens" style="display:none">
+            <div class="trg-panel">
+                <div class="trg-title-row">
+                    <h3>令牌管理</h3>
+                    <button id="trgTokenNew" type="button" class="btn ob-btn primary">＋ 新增令牌</button>
+                </div>
+                <div class="trg-filter">
+                    <label class="trg-field"><span class="form-label">作用域</span>
+                        <select id="tkScopeFilter" class="form-select">
+                            <option value="">全部作用域</option>
+                            <option value="GLOBAL">GLOBAL（全局）</option>
+                            <option value="PROJECT">PROJECT（项目）</option>
+                            <option value="ENVIRONMENT">ENVIRONMENT（环境）</option>
+                        </select>
+                    </label>
+                    <label class="trg-field"><span class="form-label">状态</span>
+                        <select id="tkStatusFilter" class="form-select">
+                            <option value="">全部状态</option>
+                            <option value="ACTIVE">ACTIVE（启用）</option>
+                            <option value="EXPIRED">EXPIRED（已过期）</option>
+                            <option value="REVOKED">REVOKED（已吊销）</option>
+                        </select>
+                    </label>
+                    <label class="trg-field"><span class="form-label">关键字</span>
+                        <input id="tkKeyword" class="form-control" type="text" autocomplete="off"
+                               placeholder="名称 / 绑定对象">
+                    </label>
+                    <label class="trg-field trg-field-grow"><span class="form-label">令牌值（精确等值）</span>
+                        <input id="tkTokenValue" class="form-control mono" type="text" autocomplete="off"
+                               placeholder="令牌值（精确等值，如 env_…）">
+                    </label>
+                    <div class="trg-filter-actions">
+                        <button id="tkSearch" type="button" class="btn ob-btn primary">查询</button>
+                        <button id="tkReset" type="button" class="btn ob-btn">重置</button>
+                    </div>
+                </div>
+                <div class="trg-table-wrap">
+                    <table class="table trg-table">
+                        <thead><tr>
+                            <th style="width:136px">名称</th>
+                            <th style="width:80px">作用域</th>
+                            <th>绑定对象</th>
+                            <th style="width:156px">令牌（脱敏）</th>
+                            <th style="width:128px">过期时间</th>
+                            <th style="width:74px">状态</th>
+                            <th style="width:116px">创建人 / 时间</th>
+                            <th style="width:260px">操作</th>
+                        </tr></thead>
+                        <tbody id="trgTokensBody"><tr class="ob-loading-row"><td colspan="8"><span class="ob-loading" role="status"><span class="ob-loading-spinner" aria-hidden="true"></span><span>加载中…</span></span></td></tr></tbody>
+                    </table>
+                </div>
+                <div id="trgTokensPager" class="ob-pager trg-pager"></div>
+                <div class="trg-rules-note hint">
+                    令牌为入站触发凭据，与「凭证」页的出站 Git 凭证相互独立；列表仅展示前缀 + 15 个 * 的掩码，查看明文需管理员权限，令牌值精确查询通过 POST body 传递，不写入 URL。项目令牌可限定环境；「复制为」可生成各平台 curl 示例，令牌明文仅写入剪贴板。
+                </div>
+            </div>
+        </section>
+
+        <!-- Webhook 接入（静态说明） -->
+        <section class="trg-section" id="trgSectionWebhook" data-section="trigger-webhook" style="display:none">
+            <div class="trg-panel trg-doc">
+                <h3>Webhook 接入</h3>
+                <p class="hint">统一接入端点，URL 不携带令牌参数；令牌仅通过平台 Secret 或请求头传递。</p>
+                <div class="trg-endpoint">
+                    <span class="trg-endpoint-label">Payload URL</span>
+                    <code id="trgWebhookUrl" class="trg-code">&lt;origin&gt;/api/webhooks/github</code>
+                    <button id="trgWebhookCopy" type="button" class="btn ob-btn">复制</button>
+                </div>
+                <div class="ob-tabs trg-platform-tabs" id="trgPlatformTabs">
+                    <button type="button" data-platform="github" class="active">GitHub</button>
+                    <button type="button" data-platform="gitlab">GitLab</button>
+                    <button type="button" data-platform="gitee">Gitee</button>
+                    <button type="button" data-platform="generic">通用 HTTP</button>
+                </div>
+                <div id="trgPlatformBody" class="trg-platform-body"></div>
+                <div class="trg-doc-grid">
+                    <div>
+                        <h4>支持事件与去重</h4>
+                        <ul>
+                            <li>支持 push、tag、MR/PR merged；按规则唯一条件与过滤参数收口。</li>
+                            <li>忽略 <code>auto_merge/</code> 等工具自动生成分支，避免循环触发。</li>
+                            <li>按 deliveryId 去重，重复投递记录 DEDUP_SKIPPED，不重复创建任务。</li>
+                        </ul>
+                    </div>
+                    <div>
+                        <h4>响应与触发历史</h4>
+                        <ul>
+                            <li>验签失败返回 401/403 并记 SIGNATURE_FAILED，不创建任务、不重试。</li>
+                            <li>鉴权失败记 AUTH_FAILED；未命中规则记 UNMATCHED；项目忙碌记 BUSY_SKIPPED（409）。</li>
+                            <li>成功后快速响应并异步创建任务，历史记 TASK_CREATED；异常记 ERROR。</li>
+                            <li>所有日志、错误、审计与历史均不记录令牌明文。</li>
+                        </ul>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- 开放 API（静态说明） -->
+        <section class="trg-section" id="trgSectionOpenApi" data-section="trigger-openapi" style="display:none">
+            <div class="trg-panel trg-doc">
+                <h3>开放触发 API</h3>
+                <p class="hint">按雪花 ruleId 命中唯一启用规则；不直传来源分支绕过规则。</p>
+                <div class="trg-endpoint">
+                    <span class="trg-endpoint-label">POST</span>
+                    <code id="trgOpenApiUrl" class="trg-code">&lt;origin&gt;/api/open/trigger</code>
+                    <button id="trgOpenApiCopy" type="button" class="btn ob-btn">复制</button>
+                </div>
+                <h4>请求头</h4>
+                <div class="trg-endpoint">
+                    <code class="trg-code">Authorization: Bearer &lt;token&gt;</code>
+                    <button id="trgBearerCopy" type="button" class="btn ob-btn">复制请求头模板</button>
+                </div>
+                <p class="hint">仅接受经典 Bearer 模式；令牌前缀 glo_ / pro_ / env_ 决定作用域，按 环境 &gt; 项目 &gt; 全局 的最具体有效层级校验。</p>
+                <div class="trg-doc-grid">
+                    <div>
+                        <h4>请求体示例</h4>
+                        <pre id="trgOpenApiRequest" class="trg-code-block">{
+  "ruleId": "1842000000000000012",
+  "branch": "feature/login",
+  "commit": "a1b2c3d",
+  "actor": "ci-bot",
+  "params": { "changeId": "CHG-2026-001" }
+}</pre>
+                    </div>
+                    <div>
+                        <h4>202 响应示例</h4>
+                        <pre id="trgOpenApiResponse" class="trg-code-block">{
+  "code": 0,
+  "data": {
+    "historyId": "1842000000000000013",
+    "status": "TASK_CREATED",
+    "taskId": "1842000000000000014",
+    "ruleId": "1842000000000000012",
+    "source": "OPEN_API"
+  }
+}</pre>
+                    </div>
+                </div>
+                <h4>状态码说明</h4>
+                <table class="table trg-table trg-status-table">
+                    <thead><tr><th style="width:90px">状态码</th><th>含义</th></tr></thead>
+                    <tbody>
+                        <tr><td class="mono">202</td><td>已接受并创建触发任务（TASK_CREATED），返回 historyId / taskId / ruleId / source。</td></tr>
+                        <tr><td class="mono">400</td><td>请求参数错误，或 ruleId 不是合法雪花字符串。</td></tr>
+                        <tr><td class="mono">401</td><td>缺少或非法的 Authorization: Bearer 令牌，或令牌不存在。</td></tr>
+                        <tr><td class="mono">403</td><td>令牌已过期/吊销，或作用域、生效层级与规则目标不符。</td></tr>
+                        <tr><td class="mono">404</td><td>规则不存在。</td></tr>
+                        <tr><td class="mono">409</td><td>项目忙碌（BUSY_SKIPPED），不排队，记触发历史。</td></tr>
+                    </tbody>
+                </table>
+                <p class="hint">雪花 ID 以字符串传递，避免 JS 超过 2^53 精度丢失；ruleId 可在「触发规则」列表复制。</p>
+            </div>
+        </section>
+    </main>
+</div>
+<script src="/vendor/bootstrap/5.3/bootstrap.bundle.min.js"></script>
+<script src="/js/common.js"></script>
+<script src="/js/triggers.js"></script>
+</body>
+</html>

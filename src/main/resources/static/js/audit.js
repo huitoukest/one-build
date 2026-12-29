@@ -12,7 +12,8 @@
     const VALID_ACTIONS = ['CREATE', 'UPDATE', 'DELETE', 'TEST_STEP',
         'FORCE_CANCEL', 'CLEANUP', 'TOGGLE', 'RESET_PASSWORD', 'LOGIN'];
     const VALID_TARGET_TYPES = ['PROJECT', 'ENVIRONMENT', 'CREDENTIAL', 'CONFIG', 'STEP',
-        'TASK', 'USER', 'BRANCH', 'CLEANUP_POLICY', 'VERIFY_CONFIG'];
+        'TASK', 'USER', 'BRANCH', 'CLEANUP_POLICY', 'VERIFY_CONFIG',
+        'TRIGGER_RULE', 'TOKEN'];
 
     const state = {
         page: 0,

@@ -438,7 +438,7 @@ window.OB = (function () {
     function isAdminPage() {
         const page = document.body ? document.body.getAttribute('data-page') : '';
         return page === 'steps' || page === 'environments' || page === 'credentials'
-            || page === 'audit' || page === 'users';
+            || page === 'triggers' || page === 'audit' || page === 'users';
     }
 
     /** 管理员专属节点带 data-admin-only，普通用户隐藏。 */
@@ -488,6 +488,12 @@ window.OB = (function () {
         steps: '步骤',
         environments: '环境',
         credentials: '凭证',
+        triggers: '触发',
+        'trigger-rules': '触发规则',
+        'trigger-history': '触发历史',
+        'trigger-tokens': '令牌管理',
+        'trigger-webhook': 'Webhook 接入',
+        'trigger-openapi': '开放 API',
         audit: '审计日志',
         'audit-logs': '审计日志',
         users: '用户管理',
@@ -501,6 +507,7 @@ window.OB = (function () {
         'steps.html': '步骤',
         'environments.html': '环境',
         'credentials.html': '凭证',
+        'triggers.html': '触发',
         'audit.html': '审计日志',
         'users.html': '用户管理',
         'settings.html': '个人设置'
