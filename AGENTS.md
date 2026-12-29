@@ -49,6 +49,7 @@ git merge-base --is-ancestor origin/master HEAD
 - 修改功能时同步更新面向使用者的说明与 `doc/` 下对应需求/Sprint/开发规范文档；迭代范围变化同步 `doc/`。
 - 需求与 Sprint 计划的单一事实源是 `doc/需求文档.md` 与 `doc/sprint1.md` ~ `doc/sprint4.md`；README 只写对外概览与文档指针。
 - 不修改全局 Git 配置；本仓库身份用 repo-local 配置。
+- **Pencil 原型规则**：每个迭代使用独立原型文件——复制上一迭代 `.epgz` 并重命名为 `doc/pencil/on-build-sprint{迭代号}.epgz` 后在该文件上修改（不直接修改旧迭代文件）；每个大版本最多保留最近 5 个 Pencil 原型文件（超出时删除最旧的）。
 - 新增依赖、修改公共配置、删除/移动外部资产前先确认。
 - 测试：`mvn test`；前端 E2E 使用本地 `test-support`，不把测试夹具复制进仓库。
 - 默认管理员口令 `admin123` 与开发主密钥仅用于本地开发；部署前必须通过配置/环境变量修改。
@@ -56,7 +57,7 @@ git merge-base --is-ancestor origin/master HEAD
 ## 文档
 
 - `README.md`：对外项目说明与导航——项目定位/契合场景、能力概览与计划、快速开始、使用手册与后端/前端说明文档链接、安全使用提示、许可；禁止写入开发过程进度、实现细节、开发规范、测试基线/验证记录、迁移运维细节。
-- `doc/需求文档.md`：需求基线（当前 v1.8）。
+- `doc/需求文档.md`：需求基线（当前 v1.16）。
 - `doc/sprint1.md` ~ `doc/sprint4.md`：迭代计划、进度与验收映射。
 - `doc/开发规范.md`：开发与设计口径、测试规范、安全实现、迁移与运维约定。
 - `doc/use/`：功能使用手册及后端启动配置、前端配置等使用类文档。
