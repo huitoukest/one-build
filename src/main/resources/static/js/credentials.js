@@ -23,6 +23,15 @@
         });
     }
 
+    function ownerLabel(item) {
+        const owner = item || {};
+        if (owner.ownerName) {
+            return String(owner.ownerName);
+        }
+        const id = Number(owner.ownerId);
+        return id === 0 || !Number.isFinite(id) ? '超管/系统' : ('#' + owner.ownerId);
+    }
+
     function refsHtml(projects) {
         const list = projects || [];
         if (!list.length) {
@@ -42,13 +51,17 @@
         }
         const slice = items.slice((state.page - 1) * PAGE_SIZE, state.page * PAGE_SIZE);
         if (!slice.length) {
-            body.innerHTML = '<tr><td colspan="5" class="hint">暂无凭证，点击「＋新增凭证」创建。</td></tr>';
+            body.innerHTML = '<tr><td colspan="6" class="hint">暂无凭证，点击「＋新增凭证」创建。</td></tr>';
         } else {
             body.innerHTML = slice.map(function (item) {
                 const id = esc(item.id);
                 return '<tr>'
                     + '<td class="cr-type">' + esc(item.authType) + '</td>'
                     + '<td>' + esc(item.name) + '</td>'
+                    + '<td class="cr-owner">' + esc(ownerLabel(item))
+                    + (OB.isSuperAdmin()
+                        ? ' <button type="button" data-act="transfer" data-id="' + id + '">移交</button>' : '')
+                    + '</td>'
                     + '<td class="cr-secret">' + esc(item.maskedValue || (item.hasSecret ? '********' : '—')) + '</td>'
                     + '<td>' + refsHtml(item.referenceProjects) + '</td>'
                     + '<td><div class="cr-actions">'
@@ -70,11 +83,11 @@
     }
 
     async function loadCredentials() {
-        el('crBody').innerHTML = OB.tableLoading(5, '正在加载凭证列表…');
+        el('crBody').innerHTML = OB.tableLoading(6, '正在加载凭证列表…');
         try {
             state.credentials = await OB.api('/api/credentials') || [];
         } catch (e) {
-            el('crBody').innerHTML = '<tr><td colspan="5" class="hint error">'
+            el('crBody').innerHTML = '<tr><td colspan="6" class="hint error">'
                 + esc(e.message || '凭证列表加载失败') + '</td></tr>';
             OB.toast(e.message || '凭证列表加载失败', true);
             return;
@@ -247,6 +260,8 @@
                 testCredential(item);
             } else if (act === 'del') {
                 deleteCredential(item);
+            } else if (act === 'transfer') {
+                OB.openOwnershipTransfer('CREDENTIAL', item.id, item.ownerName, loadCredentials, item.ownerId);
             }
         });
     }

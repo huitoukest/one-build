@@ -1,9 +1,13 @@
 package com.onebuild.triggerrule;
 
 import com.onebuild.common.ApiException;
+import com.onebuild.common.CurrentUser;
 import com.onebuild.common.Masking;
+import com.onebuild.common.OwnerService;
 import com.onebuild.common.PageResult;
 import com.onebuild.common.SnowflakeIdGenerator;
+import com.onebuild.project.Project;
+import com.onebuild.project.ProjectRepository;
 import jakarta.persistence.criteria.Predicate;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -19,6 +23,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /** 触发历史写入与查询。 */
 @Service
@@ -29,10 +35,18 @@ public class TriggerHistoryService {
 
     private final TriggerHistoryRepository repository;
     private final SnowflakeIdGenerator idGenerator;
+    private final OwnerService ownerService;
+    private final ProjectRepository projectRepository;
+    private final TriggerRuleRepository ruleRepository;
 
-    public TriggerHistoryService(TriggerHistoryRepository repository, SnowflakeIdGenerator idGenerator) {
+    public TriggerHistoryService(TriggerHistoryRepository repository, SnowflakeIdGenerator idGenerator,
+                                 OwnerService ownerService, ProjectRepository projectRepository,
+                                 TriggerRuleRepository ruleRepository) {
         this.repository = repository;
         this.idGenerator = idGenerator;
+        this.ownerService = ownerService;
+        this.projectRepository = projectRepository;
+        this.ruleRepository = ruleRepository;
     }
 
     public TriggerHistory record(TriggerRule rule, Long projectId, Long environmentId, String source,
@@ -64,8 +78,35 @@ public class TriggerHistoryService {
         int safeSize = size < 1 ? 20 : Math.min(size, MAX_SIZE);
         LocalDateTime fromTime = parseTime(from, false);
         LocalDateTime toTime = parseTime(to, true);
+        Set<Long> visibleProjectIds = null;
+        Set<Long> visibleRuleIds = null;
+        if (CurrentUser.isAdmin() && !CurrentUser.isSuperAdmin()) {
+            Long ownerId = ownerService.currentUserId();
+            if (ownerId == null) {
+                return new PageResult<>(0L, safePage, safeSize, List.of());
+            }
+            visibleProjectIds = projectRepository.findByDeletedAtIsNullAndOwnerId(ownerId).stream()
+                    .map(Project::getId).collect(Collectors.toSet());
+            visibleRuleIds = ruleRepository.findAllByOrderByIdDesc().stream()
+                    .filter(r -> ownerService.canManageOwned(r.getOwnerId()))
+                    .map(TriggerRule::getId).collect(Collectors.toSet());
+        }
+        Set<Long> projectIds = visibleProjectIds;
+        Set<Long> ruleIds = visibleRuleIds;
         Specification<TriggerHistory> spec = (root, query, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
+            if (projectIds != null || ruleIds != null) {
+                List<Predicate> scope = new ArrayList<>();
+                if (projectIds != null && !projectIds.isEmpty()) {
+                    scope.add(root.get("projectId").in(projectIds));
+                }
+                if (ruleIds != null && !ruleIds.isEmpty()) {
+                    // 未绑定项目/未解析项目的规则历史按规则归属可见；绑定项目的历史按项目归属过滤
+                    scope.add(cb.and(cb.isNull(root.get("projectId")),
+                            root.get("ruleId").in(ruleIds)));
+                }
+                predicates.add(scope.isEmpty() ? cb.disjunction() : cb.or(scope.toArray(new Predicate[0])));
+            }
             if (ruleId != null) {
                 predicates.add(cb.equal(root.get("ruleId"), ruleId));
             }

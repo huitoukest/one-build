@@ -17,8 +17,11 @@
             return String(role).replace(/^ROLE_/, '');
         });
         return names.map(function (name) {
+            if (name === 'SUPER_ADMIN') {
+                return 'SUPER_ADMIN（超级管理员）';
+            }
             if (name === 'ADMIN') {
-                return 'ADMIN（管理员）';
+                return 'ADMIN（普通管理员）';
             }
             return name === 'USER' ? 'USER（普通用户）' : name;
         }).join('、');
@@ -27,6 +30,13 @@
     function fillAccount(user) {
         el('stUsername').textContent = user.username || user.name || '—';
         el('stRole').textContent = roleLabel(user.roles);
+        const superAdmin = OB.isSuperAdmin();
+        const pwdSection = el('stPwdSection');
+        const pwdHint = el('stSuperAdminPwdHint');
+        if (pwdSection && pwdHint) {
+            pwdSection.style.display = superAdmin ? 'none' : '';
+            pwdHint.style.display = superAdmin ? '' : 'none';
+        }
         const minutes = Number(user.sessionTimeoutMinutes);
         const hours = (isFinite(minutes) && minutes > 0 ? minutes : DEFAULT_SESSION_MINUTES) / 60;
         const hoursText = Number.isInteger(hours) ? String(hours) : hours.toFixed(2);
@@ -38,6 +48,10 @@
     }
 
     async function changePassword() {
+        if (OB.isSuperAdmin()) {
+            setError('超级管理员密码仅来自配置文件启动配置，不可在此修改');
+            return;
+        }
         const oldPassword = el('stOld').value;
         const newPassword = el('stNew').value;
         const confirm = el('stConfirm').value;

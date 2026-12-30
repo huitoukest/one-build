@@ -148,7 +148,7 @@ class Sprint26SvnFlowIntegrationTest {
     // ------------------------------------------------------------ 项目/路径/凭证规则
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void createsSvnProjectValidatesAndBrowsesPaths() throws Exception {
         String name = "svn-api-" + System.nanoTime();
         Map<String, Object> body = new LinkedHashMap<>();
@@ -363,7 +363,7 @@ class Sprint26SvnFlowIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void svnRuleDuplicateFilterAndRunNow() throws Exception {
         Fixture f = fixtureAndConfig();
         Map<String, Object> baseRule = createRule(f, "svn-dup-" + seq, List.of("/branches/a1"), null);
@@ -457,7 +457,7 @@ class Sprint26SvnFlowIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void svnCredentialTestReturnsSanitizedResultAndNeverLeaksSecret() throws Exception {
         Fixture f = fixtureAndConfig();
         String secret = "hidden-svn-password-98765";
@@ -490,7 +490,7 @@ class Sprint26SvnFlowIntegrationTest {
     // ------------------------------------------------------------ 合并冲突/重试触发任务
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void triggerTaskConflictThenManualResolveRetrySucceeds() throws Exception {
         Fixture f = fixtureAndConfig();
         fixture.modifyInBranch("/branches/a1", "a.txt", "line1-a1-conflict\n", "a1 conflict");
@@ -539,7 +539,7 @@ class Sprint26SvnFlowIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void pureMergeTaskSucceedsWithoutWorkspaceAndVariablesInjected() throws Exception {
         Fixture f = fixtureAndConfig();
         MvcResult res = mockMvc.perform(post("/api/merge-tasks").with(csrf())

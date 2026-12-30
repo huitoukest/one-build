@@ -6,6 +6,7 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import jakarta.persistence.Transient;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
@@ -39,8 +40,11 @@ public class Environment {
     private String targetUser;
     private Long targetCredentialId;
     private String knownHostsPolicy;
-    /** 资源归属预留（2.4 仅写入，不启用过滤）。 */
-    private Long ownerId;
+    /** 资源归属（2.7 启用过滤；0=超管/系统占位值）。 */
+    private Long ownerId = 0L;
+    /** 归属展示名（非持久化，仅响应）。 */
+    @Transient
+    private String ownerName;
     private LocalDateTime deletedAt;
     private Long deleteBatchId;
     private LocalDateTime createdAt;

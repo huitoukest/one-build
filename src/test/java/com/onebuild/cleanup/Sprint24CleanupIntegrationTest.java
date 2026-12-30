@@ -62,7 +62,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "one-build.workspace.root=target/test-home-sprint24-cleanup/workspace-root",
         "test.context=sprint24-cleanup"})
 @AutoConfigureMockMvc
-@WithMockUser(username = "admin", roles = "ADMIN")
+@WithMockUser(username = "admin", roles = "SUPER_ADMIN")
 class Sprint24CleanupIntegrationTest {
 
     private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");

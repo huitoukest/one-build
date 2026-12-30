@@ -1,6 +1,8 @@
 package com.onebuild.project;
 
 import com.onebuild.common.ApiException;
+import com.onebuild.common.CurrentUser;
+import com.onebuild.common.OwnerService;
 import com.onebuild.common.PathGuard;
 import com.onebuild.git.GitService;
 import org.springframework.stereotype.Service;
@@ -28,10 +30,13 @@ public class WorkspaceTreeService {
 
     private final ProjectRepository projectRepository;
     private final GitService gitService;
+    private final OwnerService ownerService;
 
-    public WorkspaceTreeService(ProjectRepository projectRepository, GitService gitService) {
+    public WorkspaceTreeService(ProjectRepository projectRepository, GitService gitService,
+                                OwnerService ownerService) {
         this.projectRepository = projectRepository;
         this.gitService = gitService;
+        this.ownerService = ownerService;
     }
 
     /**
@@ -46,6 +51,10 @@ public class WorkspaceTreeService {
                 .orElseThrow(() -> ApiException.notFound("项目不存在"));
         if (project.getDeletedAt() != null) {
             throw ApiException.notFound("项目已在回收站");
+        }
+        if (CurrentUser.isAdmin() && !CurrentUser.isSuperAdmin()
+                && !ownerService.canManageOwned(project.getOwnerId())) {
+            throw ApiException.forbidden("无权限访问该项目");
         }
         Path root = gitService.workspacePath(project).toAbsolutePath().normalize();
         Map<String, Object> result = new LinkedHashMap<>();

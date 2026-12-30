@@ -120,7 +120,7 @@ class UnifiedStepPipelineIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void allFourCategoriesRunInUnifiedOrder() throws Exception {
         Project project = project("pipe-order-" + System.nanoTime());
         TriggerConfig config = config(project);
@@ -146,7 +146,7 @@ class UnifiedStepPipelineIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void postStepsSkippedWhenCustomStepFails() throws Exception {
         Project project = project("pipe-skip-" + System.nanoTime());
         TriggerConfig config = config(project);
@@ -166,7 +166,7 @@ class UnifiedStepPipelineIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void mergeTaskRunsAutoPipelineAndEndsMerged() throws Exception {
         Project project = project("pipe-merge-" + System.nanoTime());
         MvcResult created = mockMvc.perform(post("/api/merge-tasks").with(csrf())
@@ -183,7 +183,7 @@ class UnifiedStepPipelineIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void triggerAuto2ConflictEndsConflictAndSkipsDownstream() throws Exception {
         // 防“两支相同”回归：CONFLICT 与 FAILED 必须是不同终态
         assertNotEquals(TaskEnums.StepStatus.FAILED.name(), TaskEnums.TaskStatus.CONFLICT.name(),
@@ -239,7 +239,7 @@ class UnifiedStepPipelineIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void mergeTaskAuto2ConflictEndsConflict() throws Exception {
         Project project = project("pipe-merge-conflict-" + System.nanoTime());
         MvcResult created = mockMvc.perform(post("/api/merge-tasks").with(csrf())

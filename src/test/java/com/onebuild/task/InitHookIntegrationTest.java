@@ -126,7 +126,7 @@ class InitHookIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void unifiedStepCrudValidationBuiltinProtectionAndRemovedInitApi() throws Exception {
         Project project = newProject("pre-api-" + System.nanoTime());
         Environment env = newEnvironment("pre-api-env-" + System.nanoTime());
@@ -205,7 +205,7 @@ class InitHookIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void multiplePreStepsRunBeforeAutoAndCustomStepsWithInitDir() throws Exception {
         Project project = newProject("pre-order-" + System.nanoTime());
         Environment env = newEnvironment("pre-order-env-" + System.nanoTime());
@@ -237,7 +237,7 @@ class InitHookIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void preStepFailureAbortsBeforeMergeWithUnifiedFailedStepIndex() throws Exception {
         Project project = newProject("pre-fail-" + System.nanoTime());
         Environment env = newEnvironment("pre-fail-env-" + System.nanoTime());
@@ -259,7 +259,7 @@ class InitHookIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void scriptNonZeroFailsImmediatelyWithoutPolling() throws Exception {
         Project project = newProject("pre-poll-" + System.nanoTime());
         Environment env = newEnvironment("pre-poll-env-" + System.nanoTime());
@@ -276,7 +276,7 @@ class InitHookIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void preStepTimeoutAndOverallTimeout() throws Exception {
         Project project = newProject("pre-timeout-" + System.nanoTime());
         Environment env = newEnvironment("pre-timeout-env-" + System.nanoTime());
@@ -298,7 +298,7 @@ class InitHookIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void cancelDuringPreStepReleasesLockAndAllowsRetry() throws Exception {
         Project project = newProject("pre-cancel-" + System.nanoTime());
         Environment env = newEnvironment("pre-cancel-env-" + System.nanoTime());
@@ -325,7 +325,7 @@ class InitHookIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void disabledPreStepNotPlannedAndLogsMasked() throws Exception {
         Project project = newProject("pre-disabled-" + System.nanoTime());
         Environment env = newEnvironment("pre-disabled-env-" + System.nanoTime());

@@ -91,7 +91,7 @@ class ProjectDeploymentIntegrationTest {
     private ProjectEnvironmentSelectionRepository selectionRepository;
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void contextFallsBackToFirstSelectableWithoutWritingState() throws Exception {
         Project project = newProject("ctx");
         Environment env = configuredEnvironment(project, "ctx-env", "ctx-key");
@@ -111,7 +111,7 @@ class ProjectDeploymentIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void currentEnvAndSelectionAreSharedDedupedSortedAndTrimmed() throws Exception {
         Project project = newProject("shared");
         Environment env = configuredEnvironment(project, "shared-env", "shared-key");
@@ -153,7 +153,7 @@ class ProjectDeploymentIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void selectionAndCurrentEnvironmentAreIsolatedPerEnvironment() throws Exception {
         Project project = newProject("isolated");
         Environment envA = configuredEnvironment(project, "iso-env-a", "iso-key-a");
@@ -186,7 +186,7 @@ class ProjectDeploymentIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void lastSuccessIsQueriedPerEnvironmentAndIgnoresOtherStatuses() throws Exception {
         Project project = newProject("lastsuccess");
         Environment envA = configuredEnvironment(project, "ls-env-a", "ls-key-a");
@@ -240,7 +240,7 @@ class ProjectDeploymentIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void rejectsMoreThanTwentyBranchesAndInvalidEnvironment() throws Exception {
         Project project = newProject("invalid");
         Environment env = configuredEnvironment(project, "inv-env", "inv-key");
@@ -283,7 +283,7 @@ class ProjectDeploymentIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void operatorsPreferSelectionUpdaterAndFallBackToTaskCreator() throws Exception {
         Project project = newProject("operators");
         Environment env = configuredEnvironment(project, "op-env", "op-key");
@@ -291,7 +291,7 @@ class ProjectDeploymentIntegrationTest {
 
         // 选入人优先于任务创建人（由独立用户执行选入）
         mockMvc.perform(put("/api/projects/" + project.getId() + "/selection")
-                        .with(user("selector-user").roles("ADMIN")).with(csrf())
+                        .with(user("selector-user").roles("SUPER_ADMIN")).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(selectionBody(env.getId(), "a1")))
                 .andExpect(status().isOk());

@@ -114,7 +114,7 @@ class TaskForceCancelIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void forceCancelReleasesLockWritesAuditAndRejectsTerminal() throws Exception {
         Project project = project("force-" + System.nanoTime());
         MergeTask task = new MergeTask();
@@ -167,7 +167,7 @@ class TaskForceCancelIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void staleOrchestratorSaveCannotOverwriteForceCancelledTerminal() {
         Project project = project("force-guard-" + System.nanoTime());
         MergeTask task = new MergeTask();

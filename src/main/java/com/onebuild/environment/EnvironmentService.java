@@ -3,7 +3,10 @@ package com.onebuild.environment;
 import cn.hutool.json.JSONUtil;
 import com.onebuild.audit.AuditService;
 import com.onebuild.common.ApiException;
+import com.onebuild.common.CurrentUser;
 import com.onebuild.common.OwnerService;
+import com.onebuild.credential.Credential;
+import com.onebuild.credential.CredentialRepository;
 import com.onebuild.trigger.TriggerConfigRepository;
 import org.springframework.stereotype.Service;
 
@@ -25,18 +28,32 @@ public class EnvironmentService {
     private final TriggerConfigRepository configRepository;
     private final AuditService auditService;
     private final OwnerService ownerService;
+    private final CredentialRepository credentialRepository;
 
     public EnvironmentService(EnvironmentRepository repository,
                               TriggerConfigRepository configRepository,
-                              AuditService auditService, OwnerService ownerService) {
+                              AuditService auditService, OwnerService ownerService,
+                              CredentialRepository credentialRepository) {
         this.repository = repository;
         this.configRepository = configRepository;
         this.auditService = auditService;
         this.ownerService = ownerService;
+        this.credentialRepository = credentialRepository;
     }
 
     public List<Environment> list() {
-        return repository.findByDeletedAtIsNullOrderBySortNoAscIdAsc();
+        List<Environment> environments = repository.findByDeletedAtIsNullOrderBySortNoAscIdAsc();
+        if (CurrentUser.isAdmin() && !CurrentUser.isSuperAdmin()) {
+            Long ownerId = ownerService.currentUserId();
+            if (ownerId == null) {
+                return List.of();
+            }
+            environments = environments.stream()
+                    .filter(e -> ownerId.equals(ownerId(e)))
+                    .toList();
+        }
+        environments.forEach(this::fillOwnerName);
+        return environments;
     }
 
     public Environment create(String name, String envKey, String description,
@@ -61,6 +78,7 @@ public class EnvironmentService {
         environment.setDeleteBatchId(0L);
         environment.setTargetHost(targetHost);
         environment.setTargetPort(targetPort);
+        validateTargetCredential(targetCredentialId);
         environment.setTargetUser(targetUser);
         environment.setTargetCredentialId(targetCredentialId);
         environment.setKnownHostsPolicy(knownHostsPolicy);
@@ -70,6 +88,7 @@ public class EnvironmentService {
         Environment saved = repository.save(environment);
         auditService.record("CREATE", "ENVIRONMENT", String.valueOf(saved.getId()),
                 "新增环境 " + saved.getName() + "（" + saved.getEnvKey() + "）");
+        fillOwnerName(saved);
         return saved;
     }
 
@@ -100,6 +119,7 @@ public class EnvironmentService {
         if (enabled != null) {
             environment.setEnabled(enabled);
         }
+        validateTargetCredential(targetCredentialId);
         environment.setTargetHost(targetHost);
         environment.setTargetPort(targetPort);
         environment.setTargetUser(targetUser);
@@ -109,6 +129,7 @@ public class EnvironmentService {
         Environment saved = repository.save(environment);
         auditService.record("UPDATE", "ENVIRONMENT", String.valueOf(saved.getId()),
                 "修改环境 " + saved.getName());
+        fillOwnerName(saved);
         return saved;
     }
 
@@ -128,8 +149,33 @@ public class EnvironmentService {
     }
 
     public Environment get(Long id) {
-        return repository.findByIdAndDeletedAtIsNull(id)
+        Environment environment = repository.findByIdAndDeletedAtIsNull(id)
                 .orElseThrow(() -> ApiException.notFound("环境不存在"));
+        if (CurrentUser.isAdmin() && !CurrentUser.isSuperAdmin()
+                && !ownerService.canManageOwned(environment.getOwnerId())) {
+            throw ApiException.forbidden("无权限访问该环境");
+        }
+        return environment;
+    }
+
+    private void validateTargetCredential(Long targetCredentialId) {
+        if (targetCredentialId == null) {
+            return;
+        }
+        Credential credential = credentialRepository.findById(targetCredentialId)
+                .orElseThrow(() -> ApiException.badRequest("凭证不存在"));
+        if (CurrentUser.isAdmin() && !CurrentUser.isSuperAdmin()
+                && !ownerService.canManageOwned(credential.getOwnerId())) {
+            throw ApiException.forbidden("普通管理员仅可引用归属本人的凭证");
+        }
+    }
+
+    private static Long ownerId(Environment environment) {
+        return environment.getOwnerId() == null ? OwnerService.SYSTEM_OWNER_ID : environment.getOwnerId();
+    }
+
+    private void fillOwnerName(Environment environment) {
+        environment.setOwnerName(ownerService.ownerName(environment.getOwnerId()));
     }
 
     private void validateName(String name) {

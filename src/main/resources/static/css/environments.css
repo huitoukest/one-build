@@ -7,10 +7,12 @@
     padding: 16px; margin-bottom: 16px; box-shadow: 0 1px 3px rgba(33, 37, 41, .05); min-width: 0;
 }
 .ev-panel h3 { font-size: var(--fs-section); margin: 0 0 12px; }
-.ev-table-wrap { width: 100%; overflow-x: auto; }
-.ev-table { width: 100%; border-collapse: collapse; }
+.ev-table-wrap { width: 100%; max-width: 100%; overflow-x: auto; }
+.ev-table { width: 100%; min-width: 860px; border-collapse: collapse; }
 .ev-table th { color: var(--ob-muted); font-weight: 600; background: var(--ob-bg); font-size: var(--fs-sm); }
 .ev-table th, .ev-table td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--ob-border); vertical-align: middle; }
+.ev-table td.ev-owner { white-space: nowrap; }
+.ev-table td.ev-owner button { font-size: var(--fs-sm); padding: 2px 7px; margin-left: 4px; }
 .ev-table td.ev-key { font-family: Consolas, "Courier New", monospace; font-size: var(--fs-sm); }
 .ev-table td.ev-vars { color: var(--ob-muted); font-size: var(--fs-sm); word-break: break-all; max-width: 420px; }
 .ev-table td.ev-desc { max-width: 300px; word-break: break-all; }
@@ -47,6 +49,12 @@
 .ev-env-rows input { width: 100%; }
 .ev-row-tools { margin: 10px 0; }
 .ev-pick-select { width: 100%; }
+
+/* 共享移交归属弹窗表单（common.js OB.openOwnershipTransfer）在本页的样式 */
+.ob-modal-card .us-form-field { margin-bottom: 12px; }
+.ob-modal-card .us-form-field label { display: block; margin-bottom: 4px; font-weight: 600; }
+.ob-modal-card .us-form-field select { width: 100%; }
+.ob-modal-card .us-pwd-err { color: #B3261E; font-size: var(--fs-sm); min-height: 22px; margin-bottom: 8px; }
 
 @media (max-width: 760px) {
     .ev-personal-head { flex-direction: column; align-items: flex-start; }

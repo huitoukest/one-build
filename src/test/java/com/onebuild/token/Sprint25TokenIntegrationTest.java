@@ -101,7 +101,7 @@ class Sprint25TokenIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void createListMaskPlaintextRepeatedlyAndExactSearch() throws Exception {
         Map<String, Object> created = createToken("ci-global", "GLOBAL", null, null);
         String id = String.valueOf(created.get("id"));
@@ -170,7 +170,7 @@ class Sprint25TokenIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void scopeBindingValidationPrefixAndSnowflakeIds() throws Exception {
         Project project = newProject("tk-scope");
         Environment environment = newEnvironment("tk-scope-env");
@@ -192,7 +192,7 @@ class Sprint25TokenIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void priorityEnvironmentOverProjectOverGlobalWithRotationAndExpiry() throws Exception {
         Project project = newProject("tk-prio");
         Project otherProject = newProject("tk-prio-other");
@@ -258,7 +258,7 @@ class Sprint25TokenIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void projectTokenCanRestrictEnvironments() throws Exception {
         Project project = newProject("tk-env-scope");
         Project project2 = newProject("tk-env-scope-2");
@@ -315,7 +315,7 @@ class Sprint25TokenIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void tokenSnippetsCopyAsCurlForAllPlatforms() throws Exception {
         Project project = newProject("tk-snippet");
         Environment env = newEnvironment("tk-snippet-env");
@@ -384,7 +384,7 @@ class Sprint25TokenIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void bearerAuthenticationErrorMatrix() throws Exception {
         Map<String, Object> created = createToken("auth-matrix", "GLOBAL", null, null);
         String raw = String.valueOf(created.get("token"));
@@ -435,7 +435,7 @@ class Sprint25TokenIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void adminWriteWithoutCsrfRejected() throws Exception {
         mockMvc.perform(post("/api/trigger-tokens")
                         .contentType(MediaType.APPLICATION_JSON)

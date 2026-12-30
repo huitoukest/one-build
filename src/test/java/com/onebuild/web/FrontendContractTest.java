@@ -934,17 +934,118 @@ class FrontendContractTest {
         contains(triggers, "--max-time 10", "triggers.js SVN hook 短超时模板");
 
         String requirements = read("doc/需求文档.md");
-        contains(requirements, "> 版本：v1.17", "doc/需求文档.md 版本 v1.17");
+        contains(requirements, "> 版本：v1.18", "doc/需求文档.md 版本 v1.18");
         for (String needle : List.of("SVN_COMMIT", "/api/webhooks/svn", "/branches/auto_merge/",
-                "--password-from-stdin", "svn status --xml", "svn revert -R", "SVN_POLL", "Schema v6")) {
-            contains(requirements, needle, "doc/需求文档.md SVN 口径: " + needle);
+                "--password-from-stdin", "svn status --xml", "svn revert -R", "SVN_POLL", "Schema v6",
+                "SUPER_ADMIN", "app_user.owner_id", "Schema v7", "Sprint 2.8")) {
+            contains(requirements, needle, "doc/需求文档.md 口径: " + needle);
         }
         String sprint26 = read("doc/sprint2.6.md");
         contains(sprint26, "需求已对齐", "doc/sprint2.6.md 需求对齐");
         contains(sprint26, "SVN_COMMIT", "doc/sprint2.6.md SVN 触发事件");
         contains(sprint26, "/api/webhooks/svn", "doc/sprint2.6.md hook 端点");
+        String sprint27 = read("doc/sprint2.7.md");
+        contains(sprint27, "需求已对齐", "doc/sprint2.7.md 需求对齐");
+        contains(sprint27, "SUPER_ADMIN", "doc/sprint2.7.md 唯一超管");
+        contains(sprint27, "owner_id", "doc/sprint2.7.md 归属隔离");
+        String sprint28 = read("doc/sprint2.8.md");
+        contains(sprint28, "keep-on-failure-days", "doc/sprint2.8.md 收口硬化");
         String devSpec = read("doc/开发规范.md");
         contains(devSpec, "Sprint 2.6 SVN 固定口径", "doc/开发规范.md SVN 固定口径");
         contains(devSpec, "--password-from-stdin", "doc/开发规范.md SVN 安全注入");
+        contains(devSpec, "Sprint 2.7 权限与归属固定口径", "doc/开发规范.md 2.7 固定口径");
+        contains(devSpec, "app_user.owner_id", "doc/开发规范.md 2.7 用户归属");
+    }
+
+    /** Sprint 2.7 三级角色、唯一超管、用户/资源归属与移交前端契约。 */
+    @Test
+    void sprint27PermissionFrontendContract() throws IOException {
+        String common = js("common.js");
+        contains(common, "function isSuperAdminUser", "common.js 超管判定");
+        contains(common, "data-super-admin-only", "common.js 超管专属可见性");
+        contains(common, "function openOwnershipTransfer", "common.js 移交归属弹窗");
+        contains(common, "/api/ownership/transfer", "common.js 移交接口");
+        contains(common, "isSuperAdmin: function", "common.js isSuperAdmin");
+
+        String usersHtml = page("users.html");
+        contains(usersHtml, "id=\"usNewRole\"", "users.html 角色选择");
+        contains(usersHtml, "data-super-admin-only", "users.html 超管专属控件");
+        contains(usersHtml, "归属", "users.html 归属列");
+        String users = js("users.js");
+        contains(users, "data-role", "users.js 调整角色");
+        contains(users, "data-owner", "users.js 分配归属");
+        contains(users, "/role", "users.js 角色接口");
+        contains(users, "/owner", "users.js 归属接口");
+        contains(users, "SUPER_ADMIN", "users.js 超管只读展示");
+
+        String settingsHtml = page("settings.html");
+        contains(settingsHtml, "id=\"stSuperAdminPwdHint\"", "settings.html 超管改密提示");
+        contains(js("settings.js"), "OB.isSuperAdmin()", "settings.js 超管隐藏改密");
+
+        String index = page("index.html");
+        contains(index, "id=\"pjOwner\"", "index.html 项目归属展示");
+        contains(index, "id=\"pjTransfer\"", "index.html 项目移交按钮");
+        contains(js("projects.js"), "openOwnershipTransfer('PROJECT'", "projects.js 项目移交");
+
+        String envs = js("environments.js");
+        contains(envs, "openOwnershipTransfer('ENVIRONMENT'", "environments.js 环境移交");
+        String creds = js("credentials.js");
+        contains(creds, "openOwnershipTransfer('CREDENTIAL'", "credentials.js 凭证移交");
+        String triggers = js("triggers.js");
+        contains(triggers, "openOwnershipTransfer('TRIGGER_RULE'", "triggers.js 规则移交");
+        contains(triggers, "openOwnershipTransfer('TRIGGER_TOKEN'", "triggers.js 令牌移交");
+    }
+
+    /** Sprint 2.7 严格按钮/操作权限守卫契约：角色可见性、超管专属控件与越权入口隐藏。 */
+    @Test
+    void sprint27PermissionBoundaryFrontendContract() throws IOException {
+        String common = js("common.js");
+        contains(common, "role === 'SUPER_ADMIN'", "common.js 超管角色判定");
+        contains(common, "role === 'ADMIN'", "common.js 普通管理员角色判定");
+        contains(common, "querySelectorAll('[data-super-admin-only]')", "common.js 超管专属可见性 selector");
+        contains(common, "node.style.display = superAdmin ? '' : 'none'", "common.js 超管专属显隐");
+        contains(common, "if (!OB.isSuperAdmin()) {\n            toast('仅超级管理员可移交归属', true);",
+                "common.js 移交弹窗超管守卫");
+        contains(common, "method: 'PUT'", "common.js 移交使用 PUT");
+        contains(common, "/api/ownership/transfer", "common.js 移交接口");
+
+        // 超管专属按钮/字段必须受 OB.isSuperAdmin() 或 data-super-admin-only 保护
+        String users = js("users.js");
+        contains(users, "if (OB.isSuperAdmin()) {", "users.js 超管专属操作分支");
+        contains(users, "roleField.style.display = 'none'", "users.js 普通管理员隐藏角色字段");
+        contains(users, "ownerField.style.display = 'none'", "users.js 普通管理员隐藏归属字段");
+        contains(users, "data-role=", "users.js 调整角色按钮锚点");
+        contains(users, "data-owner=", "users.js 归属按钮锚点");
+        String usersHtml = page("users.html");
+        contains(usersHtml, "data-super-admin-only id=\"usNewRoleField\"", "users.html 角色字段超管专属");
+        contains(usersHtml, "data-super-admin-only id=\"usNewOwnerField\"", "users.html 归属字段超管专属");
+        contains(usersHtml, "超级管理员唯一且由 application.yml 启动配置决定", "users.html 超管配置口令规则提示");
+        contains(users, "超管账号由启动配置管理", "users.js 超管只读提示");
+
+        String settingsHtml = page("settings.html");
+        contains(settingsHtml, "id=\"stPwdSection\"", "settings.html 改密区块存在");
+        contains(settingsHtml, "id=\"stSuperAdminPwdHint\"", "settings.html 超管改密提示");
+        String settings = js("settings.js");
+        contains(settings, "const superAdmin = OB.isSuperAdmin();", "settings.js 超管判定");
+        contains(settings, "pwdSection.style.display = superAdmin ? 'none' : ''", "settings.js 超管隐藏改密");
+        contains(settings, "if (OB.isSuperAdmin()) {", "settings.js 改密提交守卫");
+
+        String projects = js("projects.js");
+        contains(projects, "transferBtn.style.display = OB.isSuperAdmin() ? '' : 'none'",
+                "projects.js 移交按钮仅超管显示");
+        contains(projects, "if (!project || !OB.isSuperAdmin()) {", "projects.js 移交点击守卫");
+        String envs = js("environments.js");
+        contains(envs, "OB.isSuperAdmin()", "environments.js 移交按钮仅超管显示");
+        contains(envs, "data-act=\"transfer\"", "environments.js 移交按钮锚点");
+        String creds = js("credentials.js");
+        contains(creds, "OB.isSuperAdmin()", "credentials.js 移交按钮仅超管显示");
+        contains(creds, "data-act=\"transfer\"", "credentials.js 移交按钮锚点");
+        String triggers = js("triggers.js");
+        contains(triggers, "OB.isSuperAdmin()", "triggers.js 移交按钮仅超管显示");
+        contains(triggers, "data-transfer=", "triggers.js 规则移交按钮锚点");
+        contains(triggers, "data-transfer-token=", "triggers.js 令牌移交按钮锚点");
+        // 普通管理员不应看到角色/归属/移交专属按钮的文案或入口
+        contains(users, "canManageRow(user)", "users.js 行级可管理判断");
+        contains(users, "超管账号由启动配置管理", "users.js 超管账号不可操作提示");
     }
 }

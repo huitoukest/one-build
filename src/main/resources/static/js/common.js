@@ -428,10 +428,83 @@ window.OB = (function () {
         return new URLSearchParams(queryPart).get(name);
     }
 
-    function isAdminUser(user) {
+    /** 超管移交资源归属弹窗（PROJECT/ENVIRONMENT/CREDENTIAL/TRIGGER_RULE/TRIGGER_TOKEN）。 */
+    async function openOwnershipTransfer(resourceType, resourceId, currentOwnerName, onDone, currentOwnerId) {
+        if (!OB.isSuperAdmin()) {
+            toast('仅超级管理员可移交归属', true);
+            return;
+        }
+        let users = [];
+        try {
+            users = await api('/api/users') || [];
+        } catch (e) {
+            toast(e.message || '加载管理员列表失败', true);
+            return;
+        }
+        const admins = users.filter(function (user) {
+            return String(user.role || '').toUpperCase() === 'ADMIN' && user.enabled;
+        });
+        const current = currentOwnerId === undefined || currentOwnerId === null ? null : String(currentOwnerId);
+        const options = ['<option value="0"' + (current === '0' ? ' selected' : '') + '>超管/系统</option>']
+            .concat(admins.map(function (admin) {
+                const selected = String(admin.id) === current ? ' selected' : '';
+                return '<option value="' + admin.id + '"' + selected + '>'
+                    + escapeHtml(admin.username) + '（ADMIN）</option>';
+            })).join('');
+        const box = modal({
+            title: '移交归属 - ' + (currentOwnerName || '当前资源'),
+            body: '<div class="us-form-field"><label for="obOwnerSelect">目标归属</label>'
+                + '<select id="obOwnerSelect">' + options + '</select></div>'
+                + '<div id="obOwnerErr" class="us-pwd-err" role="alert"></div>'
+                + '<div class="hint">项目移交将级联其触发配置/步骤/清理策略及绑定规则；凭证/环境存在跨归属引用时会被拒绝。</div>',
+            actions: [
+                { label: '取消', onClick: function () { box.close(); } },
+                {
+                    label: '确认移交', kind: 'primary', onClick: async function () {
+                        const select = box.element.querySelector('#obOwnerSelect');
+                        const err = box.element.querySelector('#obOwnerErr');
+                        try {
+                            const result = await api('/api/ownership/transfer', {
+                                method: 'PUT',
+                                body: JSON.stringify({
+                                    resourceType: resourceType,
+                                    resourceId: resourceId,
+                                    ownerId: Number(select ? select.value : 0)
+                                })
+                            });
+                            box.close();
+                            toast('归属已移交至 ' + (result && result.ownerName ? result.ownerName : '目标'));
+                            if (typeof onDone === 'function') {
+                                onDone(result);
+                            }
+                        } catch (e) {
+                            if (err) {
+                                err.textContent = e.message || '移交失败';
+                            }
+                        }
+                    }
+                }
+            ]
+        });
+    }
+
+    function roleNames(user) {
         const roles = (user && user.roles) || [];
+        return roles.map(function (role) {
+            return String(role).replace(/^ROLE_/, '').toUpperCase();
+        });
+    }
+
+    function isAdminUser(user) {
+        const roles = roleNames(user);
         return roles.some(function (role) {
-            return String(role).replace(/^ROLE_/, '') === 'ADMIN';
+            return role === 'SUPER_ADMIN' || role === 'ADMIN';
+        });
+    }
+
+    function isSuperAdminUser(user) {
+        return roleNames(user).some(function (role) {
+            return role === 'SUPER_ADMIN';
         });
     }
 
@@ -441,11 +514,15 @@ window.OB = (function () {
             || page === 'triggers' || page === 'audit' || page === 'users';
     }
 
-    /** 管理员专属节点带 data-admin-only，普通用户隐藏。 */
+    /** 管理员专属节点带 data-admin-only，普通用户隐藏；超管专属节点带 data-super-admin-only，仅超管可见。 */
     function applyRoleVisibility(user) {
         const admin = isAdminUser(user);
+        const superAdmin = isSuperAdminUser(user);
         Array.prototype.forEach.call(document.querySelectorAll('[data-admin-only]'), function (node) {
             node.style.display = admin ? '' : 'none';
+        });
+        Array.prototype.forEach.call(document.querySelectorAll('[data-super-admin-only]'), function (node) {
+            node.style.display = superAdmin ? '' : 'none';
         });
     }
 
@@ -603,7 +680,9 @@ window.OB = (function () {
         go: go,
         query: query,
         requireLogin: requireLogin,
+        openOwnershipTransfer: openOwnershipTransfer,
         isAdmin: function () { return isAdminUser(cachedUser); },
+        isSuperAdmin: function () { return isSuperAdminUser(cachedUser); },
         get user() { return cachedUser; },
         logout: logout,
         returnTo: returnTo,

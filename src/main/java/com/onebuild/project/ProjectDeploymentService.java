@@ -2,6 +2,7 @@ package com.onebuild.project;
 
 import com.onebuild.common.ApiException;
 import com.onebuild.common.CurrentUser;
+import com.onebuild.common.OwnerService;
 import com.onebuild.config.AppProperties;
 import com.onebuild.environment.Environment;
 import com.onebuild.environment.EnvironmentRepository;
@@ -42,6 +43,7 @@ public class ProjectDeploymentService {
     private final ProjectDeploymentStateRepository stateRepository;
     private final ProjectEnvironmentSelectionRepository selectionRepository;
     private final AppProperties props;
+    private final OwnerService ownerService;
 
     public ProjectDeploymentService(ProjectRepository projectRepository,
                                      EnvironmentRepository environmentRepository,
@@ -50,7 +52,8 @@ public class ProjectDeploymentService {
                                      MergeTaskRepository taskRepository,
                                      ProjectDeploymentStateRepository stateRepository,
                                      ProjectEnvironmentSelectionRepository selectionRepository,
-                                     AppProperties props) {
+                                     AppProperties props,
+                                     OwnerService ownerService) {
         this.projectRepository = projectRepository;
         this.environmentRepository = environmentRepository;
         this.configRepository = configRepository;
@@ -59,6 +62,7 @@ public class ProjectDeploymentService {
         this.stateRepository = stateRepository;
         this.selectionRepository = selectionRepository;
         this.props = props;
+        this.ownerService = ownerService;
     }
 
     /**
@@ -386,6 +390,7 @@ public class ProjectDeploymentService {
         if (project.getDeletedAt() != null) {
             throw ApiException.badRequest("项目已在回收站");
         }
+        requireAdminAccess(project);
     }
 
     private Project requireActive(Long projectId) {
@@ -397,6 +402,14 @@ public class ProjectDeploymentService {
         if (!Boolean.TRUE.equals(project.getEnabled())) {
             throw ApiException.badRequest("项目已禁用");
         }
+        requireAdminAccess(project);
         return project;
+    }
+
+    private void requireAdminAccess(Project project) {
+        if (CurrentUser.isAdmin() && !CurrentUser.isSuperAdmin()
+                && !ownerService.canManageOwned(project.getOwnerId())) {
+            throw ApiException.forbidden("无权限访问该项目");
+        }
     }
 }

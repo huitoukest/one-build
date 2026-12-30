@@ -2,7 +2,9 @@ package com.onebuild.cleanup;
 
 import com.onebuild.cleanup.BranchCleanupPolicyService.EffectivePolicy;
 import com.onebuild.common.ApiException;
+import com.onebuild.common.CurrentUser;
 import com.onebuild.common.Masking;
+import com.onebuild.common.OwnerService;
 import com.onebuild.config.AppProperties;
 import com.onebuild.git.AutoBranch;
 import com.onebuild.git.AutoBranchRepository;
@@ -56,6 +58,7 @@ public class BranchCleanupService {
     private final TaskLogWriter logWriter;
     private final ApplicationContext context;
     private final RepoProviderRegistry repoProviders;
+    private final OwnerService ownerService;
 
     public BranchCleanupService(ProjectRepository projectRepository, GitService gitService,
                                 AutoBranchRepository autoBranchRepository,
@@ -65,7 +68,7 @@ public class BranchCleanupService {
                                 BranchCacheService branchCache,
                                 AppProperties props) {
         this(projectRepository, gitService, autoBranchRepository, policyService, taskRepository,
-                lockRepository, branchCache, props, null, null, null);
+                lockRepository, branchCache, props, null, null, null, null);
     }
 
     public BranchCleanupService(ProjectRepository projectRepository, GitService gitService,
@@ -78,7 +81,22 @@ public class BranchCleanupService {
                                 TaskLogWriter logWriter,
                                 ApplicationContext context) {
         this(projectRepository, gitService, autoBranchRepository, policyService, taskRepository,
-                lockRepository, branchCache, props, logWriter, context, null);
+                lockRepository, branchCache, props, logWriter, context, null, null);
+    }
+
+    /** 兼容既有集成测试构造（无 OwnerService，归属校验跳过）。 */
+    public BranchCleanupService(ProjectRepository projectRepository, GitService gitService,
+                                AutoBranchRepository autoBranchRepository,
+                                BranchCleanupPolicyService policyService,
+                                MergeTaskRepository taskRepository,
+                                ProjectLockRepository lockRepository,
+                                BranchCacheService branchCache,
+                                AppProperties props,
+                                TaskLogWriter logWriter,
+                                ApplicationContext context,
+                                RepoProviderRegistry repoProviders) {
+        this(projectRepository, gitService, autoBranchRepository, policyService, taskRepository,
+                lockRepository, branchCache, props, logWriter, context, repoProviders, null);
     }
 
     @Autowired
@@ -91,7 +109,8 @@ public class BranchCleanupService {
                                 AppProperties props,
                                 TaskLogWriter logWriter,
                                 ApplicationContext context,
-                                RepoProviderRegistry repoProviders) {
+                                RepoProviderRegistry repoProviders,
+                                OwnerService ownerService) {
         this.projectRepository = projectRepository;
         this.gitService = gitService;
         this.autoBranchRepository = autoBranchRepository;
@@ -103,6 +122,7 @@ public class BranchCleanupService {
         this.logWriter = logWriter;
         this.context = context;
         this.repoProviders = repoProviders;
+        this.ownerService = ownerService;
     }
 
     private RepoProvider provider(Project project) {
@@ -505,6 +525,10 @@ public class BranchCleanupService {
                 .orElseThrow(() -> ApiException.notFound("项目不存在"));
         if (project.getDeletedAt() != null) {
             throw ApiException.notFound("项目不存在或已删除");
+        }
+        if (ownerService != null && CurrentUser.isAdmin() && !CurrentUser.isSuperAdmin()
+                && !ownerService.canManageOwned(project.getOwnerId())) {
+            throw ApiException.forbidden("无权限操作该项目清理");
         }
         return project;
     }

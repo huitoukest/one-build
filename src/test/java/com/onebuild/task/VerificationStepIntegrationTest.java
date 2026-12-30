@@ -261,7 +261,7 @@ class VerificationStepIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void addVerifyStepValidatesEncryptsMasksAndSingleTestSendsHeaders() throws Exception {
         startServer(Integer.MAX_VALUE, 200, "OK");
         Project project = project("verify-api-" + System.nanoTime());
@@ -320,7 +320,7 @@ class VerificationStepIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void verifyStepRetriesThenSucceedsAndCountsAsUnifiedStep() throws Exception {
         startServer(2, 200, "READY_OK");
         Project project = project("verify-success-" + System.nanoTime());
@@ -350,7 +350,7 @@ class VerificationStepIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void verifyStepNonMatchingFailsAndSkipsRemaining() throws Exception {
         startServer(Integer.MAX_VALUE, 200, "NOT_READY");
         Project project = project("verify-fail-" + System.nanoTime());
@@ -378,7 +378,7 @@ class VerificationStepIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void verifyStepNoResponseTimesOut() throws Exception {
         int unusedPort;
         try (ServerSocket socket = new ServerSocket(0)) {
@@ -402,7 +402,7 @@ class VerificationStepIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void verifySecretHeaderEchoedInResponseIsScrubbedFromLogsAndTestResult() throws Exception {
         startServer(0, 200, "NO_MATCH s3cr3t");
         Project project = project("verify-scrub-" + System.nanoTime());

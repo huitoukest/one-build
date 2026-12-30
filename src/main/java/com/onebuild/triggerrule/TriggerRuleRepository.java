@@ -15,4 +15,8 @@ public interface TriggerRuleRepository extends JpaRepository<TriggerRule, Long> 
     List<TriggerRule> findByEnabledTrueOrderByIdAsc();
 
     List<TriggerRule> findAllByOrderByIdDesc();
+
+    List<TriggerRule> findByProjectId(Long projectId);
+
+    List<TriggerRule> findByEnvironmentId(Long environmentId);
 }

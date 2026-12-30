@@ -128,7 +128,7 @@ class AutoPushIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void apiAutoPushDefaultsSwitchAndBusy() throws Exception {
         String body = "{\"name\":\"%s\",\"repoUrl\":\"%s\",\"repoType\":\"FILE_PATH\",\"baseBranch\":\"master\"%s}";
         MvcResult created = mockMvc.perform(post("/api/projects").with(csrf())
@@ -174,7 +174,7 @@ class AutoPushIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void autoPushDisabledKeepsTargetInLocalBareCacheOnly() throws Exception {
         Project project = remoteProject("ap-off-run-" + System.nanoTime(), false);
         TriggerConfig config = config(project);
@@ -191,7 +191,7 @@ class AutoPushIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void autoPushEnabledPushesRemoteAndClearsLocalCache() throws Exception {
         Project project = remoteProject("ap-on-run-" + System.nanoTime(), false);
         TriggerConfig config = config(project);
@@ -211,7 +211,7 @@ class AutoPushIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void filePathAutoPushDisabledStillWritesLocalTargetAndSkipsAuto3() throws Exception {
         Project project = new Project();
         project.setName("ap-file-" + System.nanoTime());
@@ -235,7 +235,7 @@ class AutoPushIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void unchangedTargetSkipsRemotePushButChangedSourcePushesAgain() throws Exception {
         Project project = remoteProject("ap-skip-" + System.nanoTime(), true);
         TriggerConfig config = config(project);

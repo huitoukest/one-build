@@ -153,6 +153,9 @@ public class TriggerRuleService {
         int safeSize = size < 1 ? 20 : Math.min(size, MAX_PAGE_SIZE);
         String kw = keyword == null ? "" : keyword.trim().toLowerCase(Locale.ROOT);
         List<TriggerRule> rules = repository.findAllByOrderByIdDesc();
+        if (CurrentUser.isAdmin() && !CurrentUser.isSuperAdmin()) {
+            rules = rules.stream().filter(r -> ownerService.canManageOwned(r.getOwnerId())).toList();
+        }
         List<TriggerRule> filtered = new ArrayList<>();
         for (TriggerRule rule : rules) {
             if (environmentId != null && !environmentId.equals(rule.getEnvironmentId())) continue;
@@ -246,7 +249,13 @@ public class TriggerRuleService {
         if (id == null) {
             throw ApiException.notFound("触发规则不存在");
         }
-        return repository.findById(id).orElseThrow(() -> ApiException.notFound("触发规则不存在"));
+        TriggerRule rule = repository.findById(id)
+                .orElseThrow(() -> ApiException.notFound("触发规则不存在"));
+        if (CurrentUser.isAdmin() && !CurrentUser.isSuperAdmin()
+                && !ownerService.canManageOwned(rule.getOwnerId())) {
+            throw ApiException.forbidden("无权限访问该触发规则");
+        }
+        return rule;
     }
 
     private Map<String, Object> historyView(TriggerHistory h) {
@@ -291,11 +300,19 @@ public class TriggerRuleService {
         }
         Environment environment = environmentRepository.findByIdAndDeletedAtIsNull(input.environmentId())
                 .orElseThrow(() -> ApiException.badRequest("环境不存在"));
+        if (CurrentUser.isAdmin() && !CurrentUser.isSuperAdmin()
+                && !ownerService.canManageOwned(environment.getOwnerId())) {
+            throw ApiException.forbidden("普通管理员仅可绑定归属本人的环境");
+        }
         Project project = null;
         if (input.projectId() != null) {
             project = projectRepository.findById(input.projectId())
                     .filter(p -> p.getDeletedAt() == null)
                     .orElseThrow(() -> ApiException.badRequest("项目不存在"));
+            if (CurrentUser.isAdmin() && !CurrentUser.isSuperAdmin()
+                    && !ownerService.canManageOwned(project.getOwnerId())) {
+                throw ApiException.forbidden("无权限使用该项目");
+            }
         }
         TriggerEventType type = TriggerEventType.parse(input.eventType());
         boolean svnProject = project != null && RepoType.of(project.getRepoType()) == RepoType.SVN;
@@ -453,6 +470,8 @@ public class TriggerRuleService {
         map.put("cronExpression", rule.getCronExpression());
         map.put("filterText", filterText(rule));
         map.put("enabled", Boolean.TRUE.equals(rule.getEnabled()));
+        map.put("ownerId", rule.getOwnerId() == null ? OwnerService.SYSTEM_OWNER_ID : rule.getOwnerId());
+        map.put("ownerName", ownerService.ownerName(rule.getOwnerId()));
         map.put("createdBy", rule.getCreatedBy());
         map.put("createdAt", rule.getCreatedAt());
         map.put("updatedAt", rule.getUpdatedAt());

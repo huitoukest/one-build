@@ -13,9 +13,9 @@ import lombok.Setter;
 import java.time.LocalDateTime;
 
 /**
- * 持久化管理员账号。
+ * 持久化用户/管理员账号。
  *
- * <p>{@code session_version} 递增用于使旧会话失效；删除该行即回退到 yml 配置口令。
+ * <p>{@code session_version} 递增用于使旧会话失效；唯一超管账号由 application.yml 启动配置同步。</p>
  */
 @Entity
 @Table(name = "app_user")
@@ -34,6 +34,9 @@ public class AppUser {
     private Boolean enabled;
     @Column(name = "session_version")
     private Integer sessionVersion;
+    /** 用户归属（2.7）：0=超管/系统占位值，普通管理员 id 表示归属该管理员。 */
+    @Column(name = "owner_id")
+    private Long ownerId = 0L;
     @Column(name = "created_by")
     private Long createdBy;
     @Column(name = "created_at")

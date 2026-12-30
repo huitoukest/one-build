@@ -3,6 +3,7 @@ package com.onebuild.credential;
 import com.onebuild.audit.AuditService;
 import com.onebuild.common.ApiException;
 import com.onebuild.common.CryptoService;
+import com.onebuild.common.CurrentUser;
 import com.onebuild.common.OwnerService;
 import com.onebuild.common.SecretScrubber;
 import com.onebuild.environment.EnvironmentRepository;
@@ -74,7 +75,18 @@ public class CredentialService {
     }
 
     public List<Map<String, Object>> list() {
-        return repository.findAllByOrderByIdDesc().stream().map(this::view).toList();
+        List<Credential> credentials = repository.findAllByOrderByIdDesc();
+        if (ownerService != null && CurrentUser.isAdmin() && !CurrentUser.isSuperAdmin()) {
+            Long ownerId = ownerService.currentUserId();
+            if (ownerId == null) {
+                return List.of();
+            }
+            credentials = credentials.stream()
+                    .filter(c -> ownerId.equals(c.getOwnerId() == null
+                            ? OwnerService.SYSTEM_OWNER_ID : c.getOwnerId()))
+                    .toList();
+        }
+        return credentials.stream().map(this::view).toList();
     }
 
     public Map<String, Object> create(String name, String authType, String username, String secret) {
@@ -135,7 +147,13 @@ public class CredentialService {
     }
 
     public Credential get(Long id) {
-        return repository.findById(id).orElseThrow(() -> ApiException.notFound("凭证不存在"));
+        Credential credential = repository.findById(id)
+                .orElseThrow(() -> ApiException.notFound("凭证不存在"));
+        if (ownerService != null && CurrentUser.isAdmin() && !CurrentUser.isSuperAdmin()
+                && !ownerService.canManageOwned(credential.getOwnerId())) {
+            throw ApiException.forbidden("无权限访问该凭证");
+        }
+        return credential;
     }
 
     public String decryptSecret(Long id) {
@@ -345,6 +363,8 @@ public class CredentialService {
         map.put("referenceProjects", referenceProjects(credential.getId()));
         map.put("lastTestedAt", credential.getLastTestedAt());
         map.put("lastTestResult", credential.getLastTestResult());
+        map.put("ownerId", credential.getOwnerId() == null ? OwnerService.SYSTEM_OWNER_ID : credential.getOwnerId());
+        map.put("ownerName", ownerService == null ? null : ownerService.ownerName(credential.getOwnerId()));
         return map;
     }
 }

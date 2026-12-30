@@ -3,6 +3,7 @@ package com.onebuild.project;
 import com.onebuild.audit.AuditService;
 import com.onebuild.cleanup.BranchCleanupPolicyRepository;
 import com.onebuild.common.ApiException;
+import com.onebuild.common.CurrentUser;
 import com.onebuild.common.OwnerService;
 import com.onebuild.common.PageResult;
 import com.onebuild.config.AppProperties;
@@ -122,9 +123,22 @@ public class ProjectService {
     public PageResult<Map<String, Object>> list(String keyword, int page, int size) {
         Pageable pageable = PageRequest.of(Math.max(0, page), Math.max(1, size),
                 Sort.by(Sort.Direction.DESC, "updatedAt"));
-        Page<Project> result = (keyword == null || keyword.isBlank())
-                ? repository.findByDeletedAtIsNull(pageable)
-                : repository.findByDeletedAtIsNullAndNameContainingIgnoreCase(keyword.trim(), pageable);
+        boolean ordinaryAdmin = CurrentUser.isAdmin() && !CurrentUser.isSuperAdmin();
+        Page<Project> result;
+        if (ordinaryAdmin) {
+            Long ownerId = ownerService.currentUserId();
+            if (ownerId == null) {
+                return new PageResult<>(0L, page, size, List.of());
+            }
+            result = (keyword == null || keyword.isBlank())
+                    ? repository.findByDeletedAtIsNullAndOwnerId(ownerId, pageable)
+                    : repository.findByDeletedAtIsNullAndOwnerIdAndNameContainingIgnoreCase(
+                            ownerId, keyword.trim(), pageable);
+        } else {
+            result = (keyword == null || keyword.isBlank())
+                    ? repository.findByDeletedAtIsNull(pageable)
+                    : repository.findByDeletedAtIsNullAndNameContainingIgnoreCase(keyword.trim(), pageable);
+        }
         List<Map<String, Object>> items = result.getContent().stream().map(this::view).toList();
         return new PageResult<>(result.getTotalElements(), page, size, items);
     }
@@ -200,6 +214,7 @@ public class ProjectService {
         if (repoUrl == null || repoUrl.isBlank()) {
             throw ApiException.badRequest("仓库地址不能为空");
         }
+        validateCredential(credentialId);
         RepoType type = parseType(repoType);
         RepoProvider provider = repoProviders.forType(type);
         provider.validateRules(repoUrl, type, credentialId);
@@ -344,6 +359,7 @@ public class ProjectService {
     public Map<String, Object> restore(Long id) {
         Project project = repository.findById(id)
                 .orElseThrow(() -> ApiException.notFound("项目不存在"));
+        requireAdminProjectAccessFromRepository(project);
         if (project.getDeletedAt() == null) {
             throw ApiException.badRequest("项目不在回收站");
         }
@@ -372,6 +388,7 @@ public class ProjectService {
     public void purge(Long id) {
         Project project = repository.findById(id)
                 .orElseThrow(() -> ApiException.notFound("项目不存在"));
+        requireAdminProjectAccessFromRepository(project);
         if (project.getDeletedAt() == null) {
             throw ApiException.badRequest("项目未删除，禁止彻底清理");
         }
@@ -392,8 +409,17 @@ public class ProjectService {
      * @return 回收站项目
      */
     public List<Map<String, Object>> recycle() {
-        return repository.findByDeletedAtIsNotNullOrderByDeletedAtDesc().stream()
-                .map(this::view).toList();
+        List<Project> projects;
+        if (CurrentUser.isAdmin() && !CurrentUser.isSuperAdmin()) {
+            Long ownerId = ownerService.currentUserId();
+            if (ownerId == null) {
+                return List.of();
+            }
+            projects = repository.findByDeletedAtIsNotNullAndOwnerIdOrderByDeletedAtDesc(ownerId);
+        } else {
+            projects = repository.findByDeletedAtIsNotNullOrderByDeletedAtDesc();
+        }
+        return projects.stream().map(this::view).toList();
     }
 
     /**
@@ -660,7 +686,23 @@ public class ProjectService {
         if (project.getDeletedAt() != null) {
             throw ApiException.badRequest("项目已在回收站");
         }
+        requireAdminProjectAccess(project);
         return project;
+    }
+
+    /** 普通管理员仅可访问归属本人的项目；超管/系统/普通用户不受此限（普通用户保持既有读取/部署权限）。 */
+    private void requireAdminProjectAccess(Project project) {
+        if (CurrentUser.isAdmin() && !CurrentUser.isSuperAdmin()
+                && !ownerService.canManageOwned(project.getOwnerId())) {
+            throw ApiException.forbidden("无权限访问该项目");
+        }
+    }
+
+    private void requireAdminProjectAccessFromRepository(Project project) {
+        if (CurrentUser.isAdmin() && !CurrentUser.isSuperAdmin()
+                && !ownerService.canManageOwned(project.getOwnerId())) {
+            throw ApiException.forbidden("无权限操作该项目");
+        }
     }
 
     /**
@@ -684,8 +726,14 @@ public class ProjectService {
     }
 
     private void validateCredential(Long credentialId) {
-        if (credentialId != null && !credentialRepository.existsById(credentialId)) {
-            throw ApiException.badRequest("凭证不存在");
+        if (credentialId == null) {
+            return;
+        }
+        Credential credential = credentialRepository.findById(credentialId)
+                .orElseThrow(() -> ApiException.badRequest("凭证不存在"));
+        if (CurrentUser.isAdmin() && !CurrentUser.isSuperAdmin()
+                && !ownerService.canManageOwned(credential.getOwnerId())) {
+            throw ApiException.forbidden("普通管理员仅可引用归属本人的凭证");
         }
     }
 
@@ -1006,7 +1054,8 @@ public class ProjectService {
         map.put("lastCommitAuthor", project.getLastCommitAuthor());
         map.put("createdAt", project.getCreatedAt());
         map.put("updatedAt", project.getUpdatedAt());
-        map.put("ownerId", project.getOwnerId());
+        map.put("ownerId", project.getOwnerId() == null ? OwnerService.SYSTEM_OWNER_ID : project.getOwnerId());
+        map.put("ownerName", ownerService.ownerName(project.getOwnerId()));
         ProjectLock lock = lockRepository.findById(project.getId()).orElse(null);
         map.put("busy", lock != null);
         return map;

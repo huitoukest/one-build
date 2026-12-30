@@ -31,7 +31,7 @@ public class TriggerToken {
     private String tokenCipher;
     private LocalDateTime expiresAt;
     private LocalDateTime revokedAt;
-    private Long ownerId;
+    private Long ownerId = 0L;
     private String createdBy;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;

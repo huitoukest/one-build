@@ -21,5 +21,9 @@ public interface EnvironmentRepository extends JpaRepository<Environment, Long> 
 
     long countByTargetCredentialIdAndDeletedAtIsNull(Long credentialId);
 
+    List<Environment> findByTargetCredentialId(Long credentialId);
+
+    List<Environment> findByTargetCredentialIdAndDeletedAtIsNull(Long credentialId);
+
     long countByDeletedAtIsNull();
 }

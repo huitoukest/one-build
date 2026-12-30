@@ -9,9 +9,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
 /**
- * 管理员用户来源：优先 {@code app_user}；无对应行时回退 yml 配置口令。
- *
- * <p>回退分支保证「删除 app_user 行即回到 yml 口令」的降级路径可用。
+ * 用户来源：优先 {@code app_user}；无对应行时配置管理员回退 yml 口令并授予 SUPER_ADMIN。
  */
 @Service
 public class AdminUserDetailsService implements UserDetailsService {
@@ -39,7 +37,7 @@ public class AdminUserDetailsService implements UserDetailsService {
 
     private UserDetails fromRow(AppUser user) {
         String role = user.getRole() == null || user.getRole().isBlank()
-                ? "ADMIN" : user.getRole();
+                ? "USER" : user.getRole();
         String normalized = role.startsWith("ROLE_") ? role.substring("ROLE_".length()) : role;
         return User.withUsername(user.getUsername())
                 .password(user.getPasswordHash() == null ? "" : user.getPasswordHash())
@@ -55,7 +53,7 @@ public class AdminUserDetailsService implements UserDetailsService {
         }
         return User.withUsername(username)
                 .password(passwordEncoder.encode(props.getAdmin().getPassword()))
-                .roles("ADMIN")
+                .roles("SUPER_ADMIN")
                 .build();
     }
 }

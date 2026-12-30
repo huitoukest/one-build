@@ -114,8 +114,12 @@ public class TriggerService {
     }
 
     public Map<String, Object> getConfig(Long projectId, Long environmentId) {
+        projectRepository.findById(projectId).ifPresent(this::requireProjectAccess);
         Optional<TriggerConfig> config = configRepository
                 .findByProjectIdAndEnvironmentIdAndDeleteBatchId(projectId, environmentId, ACTIVE_BATCH);
+        if (config.isPresent()) {
+            requireConfigAccess(config.get());
+        }
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("config", config.map(this::configView).orElse(null));
         if (config.isPresent()) {
@@ -139,9 +143,11 @@ public class TriggerService {
         if (project.getDeletedAt() != null) {
             throw ApiException.badRequest("项目已在回收站");
         }
-        if (!environmentRepository.existsByIdAndDeletedAtIsNull(environmentId)) {
-            throw ApiException.badRequest("环境不存在");
-        }
+        requireProjectAccess(project);
+        Environment environment = environmentRepository
+                .findByIdAndDeletedAtIsNull(environmentId)
+                .orElseThrow(() -> ApiException.badRequest("环境不存在"));
+        requireEnvironmentAccess(environment);
         TriggerConfig config;
         if (id != null) {
             config = getActiveConfig(id);
@@ -170,7 +176,7 @@ public class TriggerService {
         }
         config.setDeleteBatchId(ACTIVE_BATCH);
         config.setDeletedAt(null);
-        Long ownerId = ownerService.currentOwnerId();
+        Long ownerId = project.getOwnerId() == null ? OwnerService.SYSTEM_OWNER_ID : project.getOwnerId();
         boolean creating = config.getId() == null;
         if (creating) {
             config.setOwnerId(ownerId);
@@ -180,7 +186,8 @@ public class TriggerService {
         config.setUpdatedBy(operator);
         config.setUpdatedAt(LocalDateTime.now());
         config = configRepository.save(config);
-        stepCatalogService.ensureBuiltins(config.getId());
+        stepCatalogService.ensureBuiltins(config.getId(),
+                config.getOwnerId() == null ? OwnerService.SYSTEM_OWNER_ID : config.getOwnerId());
         auditService.record(creating ? "CREATE" : "UPDATE", "CONFIG", String.valueOf(config.getId()),
                 "保存触发配置：项目 " + projectId + "，环境 " + environmentId);
         return configView(config);
@@ -199,6 +206,12 @@ public class TriggerService {
                 || !environmentRepository.existsByIdAndDeletedAtIsNull(targetEnvironmentId)) {
             throw ApiException.badRequest("目标环境不存在");
         }
+        requireProjectAccess(project);
+        Environment targetEnvironment = environmentRepository
+                .findByIdAndDeletedAtIsNull(targetEnvironmentId).orElse(null);
+        if (targetEnvironment != null) {
+            requireEnvironmentAccess(targetEnvironment);
+        }
         boolean exists = configRepository
                 .findByProjectIdAndEnvironmentIdAndDeleteBatchId(
                         source.getProjectId(), targetEnvironmentId, ACTIVE_BATCH)
@@ -214,7 +227,8 @@ public class TriggerService {
         target.setEnabled(true);
         target.setDisabledByProject(false);
         target.setOverallTimeoutSeconds(source.getOverallTimeoutSeconds());
-        target.setOwnerId(ownerService.currentOwnerId());
+        Long targetOwnerId = project.getOwnerId() == null ? OwnerService.SYSTEM_OWNER_ID : project.getOwnerId();
+        target.setOwnerId(targetOwnerId);
         target.setDeleteBatchId(ACTIVE_BATCH);
         target.setCreatedBy(operator);
         target.setUpdatedBy(operator);
@@ -239,7 +253,7 @@ public class TriggerService {
             copy.setPollIntervalSeconds(step.getPollIntervalSeconds());
             copy.setEnabled(step.getEnabled());
             copy.setDeleteBatchId(ACTIVE_BATCH);
-            copy.setOwnerId(ownerService.currentOwnerId());
+            copy.setOwnerId(targetOwnerId);
             copy.setCreatedBy(operator);
             copy.setUpdatedBy(operator);
             copy.setCreatedAt(now);
@@ -261,6 +275,11 @@ public class TriggerService {
         } else {
             configs = configRepository.findByEnvironmentIdAndDeleteBatchIdOrderByIdAsc(
                     environmentId, ACTIVE_BATCH);
+        }
+        if (CurrentUser.isAdmin() && !CurrentUser.isSuperAdmin()) {
+            configs = configs.stream()
+                    .filter(config -> ownerService.canManageOwned(config.getOwnerId()))
+                    .toList();
         }
         String keywordLower = keyword == null ? null : keyword.trim().toLowerCase();
         List<Map<String, Object>> result = new ArrayList<>();
@@ -313,8 +332,8 @@ public class TriggerService {
     }
 
     public List<Map<String, Object>> listSteps(Long configId) {
-        stepCatalogService.ensureBuiltins(configId);
         TriggerConfig config = getActiveConfig(configId);
+        stepCatalogService.ensureBuiltins(configId);
         Project project = projectRepository.findById(config.getProjectId()).orElse(null);
         return listStepsInternal(configId, project);
     }
@@ -326,7 +345,7 @@ public class TriggerService {
 
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> addStep(Long configId, StepRequest request) {
-        getActiveConfig(configId);
+        TriggerConfig config = getActiveConfig(configId);
         stepCatalogService.ensureBuiltins(configId);
         int category = stepCatalogService.validateUserCategory(
                 request.stepCategory(), TaskEnums.StepCategory.CUSTOM.code());
@@ -338,7 +357,7 @@ public class TriggerService {
         step.setTriggerConfigId(configId);
         step.setStepIndex(next);
         step.setDeleteBatchId(ACTIVE_BATCH);
-        step.setOwnerId(ownerService.currentOwnerId());
+        step.setOwnerId(config.getOwnerId() == null ? OwnerService.SYSTEM_OWNER_ID : config.getOwnerId());
         step.setCreatedAt(LocalDateTime.now());
         step.setCreatedBy(CurrentUser.username());
         applyStep(step, request, category, sort, true);
@@ -645,10 +664,33 @@ public class TriggerService {
         if (!ACTIVE_BATCH.equals(config.getDeleteBatchId())) {
             throw ApiException.notFound("触发配置不存在");
         }
+        requireConfigAccess(config);
         return config;
     }
 
+    private void requireConfigAccess(TriggerConfig config) {
+        if (CurrentUser.isAdmin() && !CurrentUser.isSuperAdmin()
+                && !ownerService.canManageOwned(config.getOwnerId())) {
+            throw ApiException.forbidden("无权限访问该触发配置");
+        }
+    }
+
+    private void requireProjectAccess(Project project) {
+        if (CurrentUser.isAdmin() && !CurrentUser.isSuperAdmin()
+                && !ownerService.canManageOwned(project.getOwnerId())) {
+            throw ApiException.forbidden("无权限访问该项目");
+        }
+    }
+
+    private void requireEnvironmentAccess(Environment environment) {
+        if (CurrentUser.isAdmin() && !CurrentUser.isSuperAdmin()
+                && !ownerService.canManageOwned(environment.getOwnerId())) {
+            throw ApiException.forbidden("普通管理员仅可绑定归属本人的环境");
+        }
+    }
+
     private TriggerStep getActiveStep(Long configId, Integer stepIndex) {
+        getActiveConfig(configId);
         stepCatalogService.ensureBuiltins(configId);
         return stepRepository.findByTriggerConfigIdAndStepIndexAndDeleteBatchId(
                         configId, stepIndex, ACTIVE_BATCH)
@@ -662,7 +704,8 @@ public class TriggerService {
         map.put("environmentId", config.getEnvironmentId());
         map.put("enabled", config.getEnabled());
         map.put("overallTimeoutSeconds", config.getOverallTimeoutSeconds());
-        map.put("ownerId", config.getOwnerId());
+        map.put("ownerId", config.getOwnerId() == null ? OwnerService.SYSTEM_OWNER_ID : config.getOwnerId());
+        map.put("ownerName", ownerService.ownerName(config.getOwnerId()));
         map.put("createdBy", config.getCreatedBy());
         map.put("updatedBy", config.getUpdatedBy());
         map.put("createdAt", config.getCreatedAt());
@@ -695,7 +738,8 @@ public class TriggerService {
         map.put("editable", true);
         map.put("deletable", !builtin);
         map.put("toggleable", !builtin);
-        map.put("ownerId", step.getOwnerId());
+        map.put("ownerId", step.getOwnerId() == null ? OwnerService.SYSTEM_OWNER_ID : step.getOwnerId());
+        map.put("ownerName", ownerService.ownerName(step.getOwnerId()));
         map.put("createdBy", step.getCreatedBy());
         map.put("updatedBy", step.getUpdatedBy());
         map.put("createdAt", step.getCreatedAt());

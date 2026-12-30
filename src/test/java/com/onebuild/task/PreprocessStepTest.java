@@ -118,7 +118,7 @@ class PreprocessStepTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void preStepCrudValidationMatchesCustomStep() throws Exception {
         TriggerConfig config = config(project("pre-crud-" + System.nanoTime()));
         String body = "{\"name\":\"%s\",\"stepCategory\":%d,\"sortValue\":%d,\"stepType\":\"SCRIPT\","
@@ -158,7 +158,7 @@ class PreprocessStepTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void preStepsRunFirstInInitDirWithObInitDir() throws Exception {
         Project project = project("pre-order-" + System.nanoTime());
         TriggerConfig config = config(project);
@@ -184,7 +184,7 @@ class PreprocessStepTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void preStepSingleTestRunsInInitDirWithoutWorkspace() throws Exception {
         Project project = project("pre-single-" + System.nanoTime());
         TriggerConfig config = config(project);
@@ -203,7 +203,7 @@ class PreprocessStepTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void disabledPreStepIsNotPlanned() throws Exception {
         Project project = project("pre-disabled-" + System.nanoTime());
         TriggerConfig config = config(project);

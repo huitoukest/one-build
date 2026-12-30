@@ -29,17 +29,17 @@
     </div>
 </header>
 <div class="ob-main">
-    <nav id="breadcrumb" class="ob-breadcrumb" aria-label="breadcrumb">首页 / 用户管理</nav>
+    <nav id="breadcrumb" class="ob-breadcrumb" aria-label="面包屑">首页 / 用户管理</nav>
     <main class="ob-content">
         <div class="ob-title-bar us-title-bar">
             <div>
                 <h2>用户管理</h2>
-                <div class="hint">仅管理员可见与操作；创建普通用户、重置密码与启用/禁用，口令以 bcrypt 编码存储。</div>
+                <div class="hint">超级管理员管理普通管理员与普通用户；普通管理员仅管理归属本人的普通用户；口令以 bcrypt 编码存储。</div>
             </div>
         </div>
 
         <section class="us-panel">
-            <h3>添加普通用户</h3>
+            <h3 id="usAddTitle">添加用户</h3>
             <div class="us-user-form">
                 <div class="us-form-field">
                     <label for="usNewUsername">用户名</label>
@@ -49,16 +49,29 @@
                     <label for="usNewPassword">初始密码（至少 8 位）</label>
                     <input id="usNewPassword" type="password" autocomplete="new-password">
                 </div>
-                <button id="usAddUser" type="button" class="btn ob-btn primary">添加普通用户</button>
+                <div class="us-form-field" data-super-admin-only id="usNewRoleField">
+                    <label for="usNewRole">角色</label>
+                    <select id="usNewRole">
+                        <option value="USER">USER（普通用户）</option>
+                        <option value="ADMIN">ADMIN（普通管理员）</option>
+                    </select>
+                </div>
+                <div class="us-form-field" data-super-admin-only id="usNewOwnerField">
+                    <label for="usNewOwner">归属普通管理员</label>
+                    <select id="usNewOwner">
+                        <option value="0">超管/系统</option>
+                    </select>
+                </div>
+                <button id="usAddUser" type="button" class="btn ob-btn primary">添加用户</button>
             </div>
             <div id="usUserMsg" class="us-pwd-err" role="alert"></div>
             <div class="us-users-table-wrap">
                 <table class="table us-users-table">
                     <thead><tr>
-                        <th>账号</th><th>角色</th><th>状态</th><th>创建时间</th>
-                        <th style="width:220px">操作</th>
+                        <th>账号</th><th>角色</th><th>归属</th><th>状态</th><th>创建时间</th>
+                        <th style="width:280px">操作</th>
                     </tr></thead>
-                    <tbody id="usUserBody"><tr class="ob-loading-row"><td colspan="5"><span class="ob-loading" role="status"><span class="ob-loading-spinner" aria-hidden="true"></span><span>加载中…</span></span></td></tr></tbody>
+                    <tbody id="usUserBody"><tr class="ob-loading-row"><td colspan="6"><span class="ob-loading" role="status"><span class="ob-loading-spinner" aria-hidden="true"></span><span>加载中…</span></span></td></tr></tbody>
                 </table>
             </div>
         </section>
@@ -67,8 +80,10 @@
             <h3>用户管理规则</h3>
             <ul>
                 <li>新密码需不少于 8 位，以 bcrypt 编码存储（兼容旧 md5 记录并在登录后自动升级），不保存/展示明文。</li>
-                <li>可对普通用户重置密码（手动输入新密码）与启用/禁用；禁用或重置密码后该用户现有会话立即失效。</li>
-                <li>管理员账号不可在此禁用；如需修改管理员口令请前往「个人设置」。</li>
+                <li>角色仅 SUPER_ADMIN（超级管理员）/ ADMIN（普通管理员）/ USER（普通用户）；角色即权限，无额外细粒度权限点。</li>
+                <li>超级管理员唯一且由 application.yml 启动配置决定，密码仅来自配置文件（不可在界面/接口修改/重置/禁用/降级）。</li>
+                <li>超级管理员可创建/管理普通管理员与普通用户（调整 ADMIN↔USER 角色、重置密码、启用/禁用、分配/移交用户归属）；普通管理员仅可创建/管理归属本人的普通用户，普通管理员之间不可互相创建/管理。</li>
+                <li>普通管理员/普通用户可在「个人设置」修改自身密码；禁用或重置密码后该用户现有会话立即失效。</li>
                 <li>普通用户登录后仅可项目选入、切换部署环境、部署/触发与查看任务/日志，不能配置项目、步骤、环境、凭证或管理用户。</li>
             </ul>
         </section>

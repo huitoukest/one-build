@@ -103,7 +103,7 @@ class WorkspaceRulesTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void filePathPrepareUsesSourcePathAndNoBareCache() throws Exception {
         Path source = initWorkRepo("ws-file-src-" + System.nanoTime());
         Project project = project("ws-file-" + System.nanoTime(), "FILE_PATH", source.toString());
@@ -131,7 +131,7 @@ class WorkspaceRulesTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void filePathPurgeNeverDeletesSourcePath() throws Exception {
         Path source = initWorkRepo("ws-purge-src-" + System.nanoTime());
         Files.writeString(source.resolve("sentinel.txt"), "must-survive\n");
@@ -144,7 +144,7 @@ class WorkspaceRulesTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void remoteWorkspaceLayoutAndTree() throws Exception {
         Path bareRemote = initBareRemote("ws-remote-" + System.nanoTime());
         Project project = project("Hello World! ws-" + System.nanoTime(), "GIT_HTTP",
@@ -165,7 +165,7 @@ class WorkspaceRulesTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void renameMovesRemoteWorkspaceBestEffort() throws Exception {
         Path bareRemote = initBareRemote("ws-rename-" + System.nanoTime());
         Project project = project("Old Name ws-" + System.nanoTime(), "GIT_HTTP",

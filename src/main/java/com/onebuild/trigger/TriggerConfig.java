@@ -31,8 +31,8 @@ public class TriggerConfig {
     private Boolean enabled;
     private Boolean disabledByProject;
     private Integer overallTimeoutSeconds;
-    /** 资源归属预留（2.4 仅写入，不启用过滤）。 */
-    private Long ownerId;
+    /** 资源归属（2.7 启用过滤；0=超管/系统占位值）。 */
+    private Long ownerId = 0L;
     private Long deleteBatchId;
     private LocalDateTime deletedAt;
     private String createdBy;

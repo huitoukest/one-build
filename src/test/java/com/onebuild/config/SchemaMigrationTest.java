@@ -119,6 +119,12 @@ class SchemaMigrationTest {
                 "select count(*) from schema_version where version = 5", Integer.class));
         assertEquals(1, jdbc.queryForObject(
                 "select count(*) from schema_version where version = 6", Integer.class));
+        assertEquals(1, jdbc.queryForObject(
+                "select count(*) from schema_version where version = 7", Integer.class));
+        assertTrue(jdbc.queryForObject(
+                "select count(*) from information_schema.columns "
+                        + "where table_schema = 'PUBLIC' and table_name = 'APP_USER' and column_name = 'OWNER_ID'",
+                Integer.class) == 1);
         assertTrue(jdbc.queryForObject(
                 "select count(*) from information_schema.columns "
                         + "where table_schema = 'PUBLIC' and table_name = 'TRIGGER_RULE' and column_name = 'PATH_FILTER'",
@@ -201,6 +207,37 @@ class SchemaMigrationTest {
         assertEquals(3, steps.stream().filter(s -> s.getBuiltinKey() != null
                 && BuiltinStepKeys.isBuiltinKey(s.getBuiltinKey())).count());
         assertEquals(List.of(0, 1, 2, 3), steps.stream().map(TriggerStep::getStepIndex).toList());
+    }
+
+    @Test
+    void v7MigrationBackfillsNullAndSuperAdminOwnerToPlaceholderZeroAndIsIdempotent() {
+        Long adminId = jdbc.queryForObject(
+                "select id from app_user where username = 'admin'", Long.class);
+        String suffix = String.valueOf(System.nanoTime());
+        jdbc.update("insert into project(name, repo_url, repo_type, base_branch, enabled, delete_batch_id, owner_id) "
+                + "values (?,?,?,?,?,?,?)", "v7-admin-" + suffix, "file:///v7-admin-" + suffix,
+                "FILE_PATH", "master", true, 0L, adminId);
+        jdbc.execute("alter table project alter column owner_id drop not null");
+        jdbc.update("insert into project(name, repo_url, repo_type, base_branch, enabled, delete_batch_id, owner_id) "
+                + "values (?,?,?,?,?,?, null)", "v7-null-" + suffix, "file:///v7-null-" + suffix,
+                "FILE_PATH", "master", true, 0L);
+
+        jdbc.update("delete from schema_version where version = 7");
+        initializer.run(null);
+
+        assertEquals(1, jdbc.queryForObject(
+                "select count(*) from schema_version where version = 7", Integer.class));
+        assertEquals(0L, jdbc.queryForObject(
+                "select owner_id from project where name = ?", Long.class, "v7-admin-" + suffix));
+        assertEquals(0L, jdbc.queryForObject(
+                "select owner_id from project where name = ?", Long.class, "v7-null-" + suffix));
+        assertEquals("NO", jdbc.queryForObject(
+                "select is_nullable from information_schema.columns "
+                        + "where table_schema = 'PUBLIC' and table_name = 'PROJECT' and column_name = 'OWNER_ID'",
+                String.class));
+        initializer.run(null);
+        assertEquals(1, jdbc.queryForObject(
+                "select count(*) from schema_version where version = 7", Integer.class));
     }
 
     private boolean tableExists(String name) {

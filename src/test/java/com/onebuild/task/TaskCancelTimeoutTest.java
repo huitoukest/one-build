@@ -215,7 +215,7 @@ class TaskCancelTimeoutTest {
      * B1：MERGE 阶段取消标记即时生效，≤2s 终态 CANCELLED 且项目锁释放。
      */
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void cancelDuringMergeReachesCancelledWithinTwoSeconds() throws Exception {
         when(mergeService.mergeLocal(anyLong(), any(), anyList(), anyString(), any(), anyLong()))
                 .thenAnswer(inv -> {
@@ -251,7 +251,7 @@ class TaskCancelTimeoutTest {
      * B2：整体超时 5s、准备阶段阻塞 >5s → TIMEOUT 且 failed_stage 为当前阶段。
      */
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void overallTimeoutDuringPrepareWritesTimeoutAndFailedStage() throws Exception {
         when(workspaceService.prepare(any(), anyString(), any(), any(), anyLong()))
                 .thenAnswer(inv -> {
@@ -282,7 +282,7 @@ class TaskCancelTimeoutTest {
      * B3：取消与超时交叉——取消先于整体截止时间到达时 CANCELLED 优先。
      */
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void cancelBeforeDeadlineWinsOverTimeout() throws Exception {
         when(workspaceService.prepare(any(), anyString(), any(), any(), anyLong()))
                 .thenAnswer(inv -> {
@@ -312,7 +312,7 @@ class TaskCancelTimeoutTest {
      * 统一步骤模型：pollIntervalSeconds 字段保留兼容（视图可见），但对 SCRIPT 不生效（无轮询）。
      */
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void pollIntervalRetainedButIgnoredForScript() throws Exception {
         AtomicInteger calls = new AtomicInteger();
         when(scriptExecutor.runOnce(any(), anyLong(), any(), anyString(), anyString(), anyString(),
@@ -332,7 +332,7 @@ class TaskCancelTimeoutTest {
      * SCRIPT 单次执行：deadline 由步骤超时得出并受整体超时封顶，不重试。
      */
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void scriptStepUsesSingleDeadline() throws Exception {
         List<Long> deadlines = Collections.synchronizedList(new ArrayList<>());
         when(scriptExecutor.runOnce(any(), anyLong(), any(), anyString(), anyString(), anyString(),
@@ -356,7 +356,7 @@ class TaskCancelTimeoutTest {
      * <p>修复后 SCRIPT 任何非 0 退出码立即 FAILED：调用 1 次、attempts=1、步骤 FAILED、任务 FAILED。
      */
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void scriptExitOneFailsImmediatelyWithoutRetry() throws Exception {
         AtomicInteger calls = new AtomicInteger();
         when(scriptExecutor.runOnce(any(), anyLong(), any(), anyString(), anyString(), anyString(),

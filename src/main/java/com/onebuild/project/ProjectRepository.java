@@ -22,9 +22,22 @@ public interface ProjectRepository extends JpaRepository<Project, Long> {
 
     List<Project> findByCredentialIdAndDeletedAtIsNull(Long credentialId);
 
+    List<Project> findByCredentialId(Long credentialId);
+
     Page<Project> findByDeletedAtIsNull(Pageable pageable);
 
     Page<Project> findByDeletedAtIsNullAndNameContainingIgnoreCase(String name, Pageable pageable);
+
+    Page<Project> findByDeletedAtIsNullAndOwnerId(Long ownerId, Pageable pageable);
+
+    Page<Project> findByDeletedAtIsNullAndOwnerIdAndNameContainingIgnoreCase(
+            Long ownerId, String name, Pageable pageable);
+
+    List<Project> findByDeletedAtIsNullAndOwnerId(Long ownerId);
+
+    List<Project> findByOwnerIdOrderByIdDesc(Long ownerId);
+
+    List<Project> findByDeletedAtIsNotNullAndOwnerIdOrderByDeletedAtDesc(Long ownerId);
 
     List<Project> findByDeletedAtIsNullOrderByIdDesc();
 

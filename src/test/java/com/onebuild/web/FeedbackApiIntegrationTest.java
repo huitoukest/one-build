@@ -78,7 +78,7 @@ class FeedbackApiIntegrationTest {
     private MergeTaskRepository taskRepository;
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void environmentKeyDuplicateRejected() throws Exception {
         String suffix = String.valueOf(System.nanoTime());
         String body1 = "{\"name\":\"env-a-" + suffix + "\",\"envKey\":\"key-" + suffix + "\"}";
@@ -92,7 +92,7 @@ class FeedbackApiIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void environmentKeyImmutableWhenReferenced() throws Exception {
         String suffix = String.valueOf(System.nanoTime());
         Project project = newProject("env-key-" + suffix);
@@ -106,7 +106,7 @@ class FeedbackApiIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void environmentDeleteRejectedWhenReferenced() throws Exception {
         String suffix = String.valueOf(System.nanoTime());
         Project project = newProject("env-del-" + suffix);
@@ -117,7 +117,7 @@ class FeedbackApiIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void projectRecycleAndRestore() throws Exception {
         String suffix = String.valueOf(System.nanoTime());
         String name = "recycle-" + suffix;
@@ -144,7 +144,7 @@ class FeedbackApiIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void deployEnvironmentsOnlyConfigured() throws Exception {
         String suffix = String.valueOf(System.nanoTime());
         Project project = newProject("deploy-" + suffix);
@@ -167,7 +167,7 @@ class FeedbackApiIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void disabledProjectRestoreReenablesCascadedConfig() throws Exception {
         String suffix = String.valueOf(System.nanoTime());
         Project project = newProject("disable-restore-" + suffix);
@@ -193,7 +193,7 @@ class FeedbackApiIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void manualDisabledConfigStaysDisabledAfterRestore() throws Exception {
         String suffix = String.valueOf(System.nanoTime());
         Project project = newProject("manual-restore-" + suffix);
@@ -214,7 +214,7 @@ class FeedbackApiIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void projectTypeOnlyUpdateSucceeds() throws Exception {
         // 新契约：本地路径改 GIT_HTTP 被拒绝（400，明确原因），不再返回“顺延”。
         String suffix = String.valueOf(System.nanoTime());
@@ -232,7 +232,7 @@ class FeedbackApiIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void negativePollIntervalIsRejected() throws Exception {
         String suffix = String.valueOf(System.nanoTime());
         Project project = newProject("neg-poll-" + suffix);
@@ -247,7 +247,7 @@ class FeedbackApiIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void lastSelectionUsesLatestAcrossSuccessAndMerged() throws Exception {
         String suffix = String.valueOf(System.nanoTime());
         Project project = newProject("last-" + suffix);
@@ -263,7 +263,7 @@ class FeedbackApiIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void copyConfigRejectsExistingTarget() throws Exception {
         String suffix = String.valueOf(System.nanoTime());
         Project project = newProject("copy-" + suffix);
@@ -282,7 +282,7 @@ class FeedbackApiIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void taskFiltersAndOperators() throws Exception {
         String suffix = String.valueOf(System.nanoTime());
         String name = "taskfilter-" + suffix;
@@ -305,7 +305,7 @@ class FeedbackApiIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void environmentSoftDeleteHidesAndAllowsRecreate() throws Exception {
         String suffix = String.valueOf(System.nanoTime());
         String name = "hide-" + suffix;
@@ -330,7 +330,7 @@ class FeedbackApiIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void stepsUseUnifiedOrderingAndSortValueReorder() throws Exception {
         String suffix = String.valueOf(System.nanoTime());
         Project project = newProject("step-index-" + suffix);
@@ -376,7 +376,7 @@ class FeedbackApiIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void workspaceTreeUnavailableBeforeDeploy() throws Exception {
         String suffix = String.valueOf(System.nanoTime());
         Project project = newProject("tree-" + suffix);
@@ -388,7 +388,7 @@ class FeedbackApiIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void configListFilteredByProject() throws Exception {
         String suffix = String.valueOf(System.nanoTime());
         Project first = newProject("list-a-" + suffix);

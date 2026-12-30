@@ -23,8 +23,8 @@ public class BranchCleanupPolicy {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
     private Long projectId;
-    /** 归属预留：2.4 仅写入，不做权限过滤。 */
-    private Long ownerId;
+    /** 归属（2.7 启用过滤；0=超管/系统占位值）。 */
+    private Long ownerId = 0L;
     private Boolean enabled;
     private Integer retentionDays;
     private String timeBasis;

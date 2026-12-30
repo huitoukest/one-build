@@ -38,23 +38,30 @@ public class DatabaseInitializer implements ApplicationRunner {
     private static final int V4_VERSION = 4;
     private static final int V5_VERSION = 5;
     private static final int V6_VERSION = 6;
-    private static final int SCHEMA_VERSION = V6_VERSION;
+    private static final int V7_VERSION = 7;
+    private static final int SCHEMA_VERSION = V7_VERSION;
     private static final int INIT_TEMP_BASE = -300000;
+    private static final List<String> OWNER_TABLES = List.of(
+            "project", "environment", "credential", "trigger_config", "trigger_step",
+            "project_verify_config", "branch_cleanup_policy", "trigger_token", "trigger_rule");
 
     private final JdbcTemplate jdbcTemplate;
     private final DataSource dataSource;
     private final StepCatalogService stepCatalogService;
     private final TriggerConfigRepository configRepository;
     private final TransactionTemplate txTemplate;
+    private final AppProperties props;
 
     public DatabaseInitializer(JdbcTemplate jdbcTemplate, DataSource dataSource,
                                StepCatalogService stepCatalogService,
                                TriggerConfigRepository configRepository,
-                               PlatformTransactionManager transactionManager) {
+                               PlatformTransactionManager transactionManager,
+                               AppProperties props) {
         this.jdbcTemplate = jdbcTemplate;
         this.dataSource = dataSource;
         this.stepCatalogService = stepCatalogService;
         this.configRepository = configRepository;
+        this.props = props;
         // 独立新事务：self-invocation 不经代理，用 TransactionTemplate 保证迁移与版本原子提交
         this.txTemplate = new TransactionTemplate(transactionManager);
         this.txTemplate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
@@ -80,6 +87,7 @@ public class DatabaseInitializer implements ApplicationRunner {
         migrateToV4();
         migrateToV5();
         migrateToV6();
+        migrateToV7();
     }
 
     private void migrateToV3() {
@@ -148,6 +156,66 @@ public class DatabaseInitializer implements ApplicationRunner {
             }
             log.info("数据库迁移至 schema_version={} 完成", V6_VERSION);
         });
+    }
+
+    /** v7（Sprint 2.7）：用户/资源归属占位值回填（NULL→0、超管 id→0）并统一 NOT NULL DEFAULT 0。 */
+    private void migrateToV7() {
+        txTemplate.executeWithoutResult(status -> {
+            if (versionExists(V7_VERSION)) {
+                return;
+            }
+            try {
+                verifyV7Schema();
+                List<Long> superAdminIds = superAdminOwnerIds();
+                for (String table : OWNER_TABLES) {
+                    jdbcTemplate.update("update " + table + " set owner_id = 0 where owner_id is null");
+                    for (Long superAdminId : superAdminIds) {
+                        jdbcTemplate.update("update " + table + " set owner_id = 0 where owner_id = ?",
+                                superAdminId);
+                    }
+                    jdbcTemplate.execute("alter table " + table
+                            + " alter column owner_id set default 0");
+                    jdbcTemplate.execute("alter table " + table
+                            + " alter column owner_id set not null");
+                }
+                jdbcTemplate.update("update app_user set owner_id = 0 where owner_id is null");
+                for (Long superAdminId : superAdminIds) {
+                    jdbcTemplate.update("update app_user set owner_id = 0 where owner_id = ?",
+                            superAdminId);
+                }
+                jdbcTemplate.execute("alter table app_user alter column owner_id set default 0");
+                jdbcTemplate.execute("alter table app_user alter column owner_id set not null");
+                jdbcTemplate.update("insert into schema_version(version) values (?)", V7_VERSION);
+            } catch (RuntimeException e) {
+                log.error("v7 结构迁移失败，事务回滚（schema_version 不置 7，下次启动重试）", e);
+                throw e;
+            }
+            log.info("数据库迁移至 schema_version={} 完成", V7_VERSION);
+        });
+    }
+
+    /**
+     * v7 迁移需归一为占位值 0 的超管/历史超管账号 id 集合：
+     * 配置管理员（无论旧 role）+ 所有既有 role=SUPER_ADMIN 的历史超管。
+     */
+    private List<Long> superAdminOwnerIds() {
+        java.util.LinkedHashSet<Long> ids = new java.util.LinkedHashSet<>();
+        String username = props == null || props.getAdmin() == null ? null : props.getAdmin().getUsername();
+        if (username != null && !username.isBlank()) {
+            try {
+                ids.addAll(jdbcTemplate.queryForList(
+                        "select id from app_user where username = ?", Long.class, username));
+            } catch (RuntimeException ignored) {
+                // ignore
+            }
+        }
+        try {
+            ids.addAll(jdbcTemplate.queryForList(
+                    "select id from app_user where role = 'SUPER_ADMIN'", Long.class));
+        } catch (RuntimeException ignored) {
+            // ignore
+        }
+        return List.copyOf(ids);
     }
 
     private boolean versionExists(int version) {
@@ -219,6 +287,26 @@ public class DatabaseInitializer implements ApplicationRunner {
                 Integer.class, "IDX_TASK_TRIGGER_REVISION");
         if (indexCount == null || indexCount < 1) {
             throw new IllegalStateException("缺少 idx_task_trigger_revision 索引，v6 迁移中止");
+        }
+    }
+
+    private void verifyV7Schema() {
+        if (!columnExists("app_user", "OWNER_ID")) {
+            throw new IllegalStateException("缺少 app_user.owner_id 列，v7 迁移中止");
+        }
+        for (String table : OWNER_TABLES) {
+            if (!columnExists(table, "OWNER_ID")) {
+                throw new IllegalStateException("缺少 " + table + ".owner_id 列，v7 迁移中止");
+            }
+        }
+        for (String index : List.of("IDX_APP_USER_OWNER", "IDX_PROJECT_OWNER", "IDX_CREDENTIAL_OWNER",
+                "IDX_TRIGGER_RULE_OWNER", "IDX_TRIGGER_TOKEN_OWNER")) {
+            Integer count = jdbcTemplate.queryForObject(
+                    "select count(*) from information_schema.indexes where index_name = ?",
+                    Integer.class, index);
+            if (count == null || count < 1) {
+                throw new IllegalStateException("缺少 " + index + " 索引，v7 迁移中止");
+            }
         }
     }
 

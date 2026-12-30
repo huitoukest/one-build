@@ -3,6 +3,7 @@ package com.onebuild.auth;
 import com.onebuild.audit.AuditService;
 import com.onebuild.common.ApiException;
 import com.onebuild.common.ApiResponse;
+import com.onebuild.common.CurrentUser;
 import com.onebuild.config.AppProperties;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -140,35 +141,26 @@ public class AuthController {
         String username = authentication.getName();
         LocalDateTime now = LocalDateTime.now();
         AppUser user = userRepository.findByUsername(username).orElse(null);
-        if (user != null) {
-            if (body.oldPassword() == null
-                    || !passwordEncoder.matches(body.oldPassword(), user.getPasswordHash())) {
-                throw new ApiException(401, "BAD_CREDENTIALS", "原密码错误");
-            }
-            user.setPasswordHash(passwordEncoder.encode(body.newPassword()));
-            user.setSessionVersion((user.getSessionVersion() == null ? 0 : user.getSessionVersion()) + 1);
-            user.setUpdatedAt(now);
-            userRepository.save(user);
-            auditService.recordAs(username, "UPDATE", "USER", String.valueOf(user.getId()),
-                    "修改本人密码（bcrypt）");
-        } else {
-            if (body.oldPassword() == null
-                    || !body.oldPassword().equals(props.getAdmin().getPassword())) {
-                throw new ApiException(401, "BAD_CREDENTIALS", "原密码错误");
-            }
-            AppUser created = new AppUser();
-            created.setUsername(username);
-            created.setPasswordHash(passwordEncoder.encode(body.newPassword()));
-            created.setRole("ADMIN");
-            created.setEnabled(true);
-            created.setSessionVersion(1);
-            created.setCreatedBy(0L);
-            created.setCreatedAt(now);
-            created.setUpdatedAt(now);
-            userRepository.save(created);
-            auditService.recordAs(username, "UPDATE", "USER", String.valueOf(created.getId()),
-                    "修改本人密码并初始化管理员账号（bcrypt）");
+        String configuredAdmin = props.getAdmin().getUsername();
+        boolean superAdmin = (user != null && "SUPER_ADMIN".equals(normalizedRole(user)))
+                || (user == null && configuredAdmin != null && configuredAdmin.equals(username))
+                || CurrentUser.isSuperAdmin();
+        if (superAdmin) {
+            throw ApiException.forbidden("超级管理员密码由配置文件启动配置决定，不可修改");
         }
+        if (user == null) {
+            throw new ApiException(401, "BAD_CREDENTIALS", "原密码错误");
+        }
+        if (body.oldPassword() == null
+                || !passwordEncoder.matches(body.oldPassword(), user.getPasswordHash())) {
+            throw new ApiException(401, "BAD_CREDENTIALS", "原密码错误");
+        }
+        user.setPasswordHash(passwordEncoder.encode(body.newPassword()));
+        user.setSessionVersion((user.getSessionVersion() == null ? 0 : user.getSessionVersion()) + 1);
+        user.setUpdatedAt(now);
+        userRepository.save(user);
+        auditService.recordAs(username, "UPDATE", "USER", String.valueOf(user.getId()),
+                "修改本人密码（bcrypt）");
         HttpSession session = request.getSession(false);
         if (session != null) {
             session.invalidate();
@@ -199,5 +191,11 @@ public class AuthController {
                 .map(a -> a.getAuthority()).toList());
         result.put("sessionTimeoutMinutes", SESSION_TIMEOUT_MINUTES);
         return result;
+    }
+
+    private static String normalizedRole(AppUser user) {
+        String role = user.getRole() == null || user.getRole().isBlank() ? "USER" : user.getRole();
+        role = role.trim().toUpperCase();
+        return role.startsWith("ROLE_") ? role.substring("ROLE_".length()) : role;
     }
 }

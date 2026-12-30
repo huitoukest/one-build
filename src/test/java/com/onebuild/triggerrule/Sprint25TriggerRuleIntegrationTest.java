@@ -108,7 +108,7 @@ class Sprint25TriggerRuleIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void ruleValidationNormalizationAndUniqueness() throws Exception {
         Project project = newProject("rule-val");
         Environment env = newEnvironment("rule-val-env");
@@ -254,7 +254,7 @@ class Sprint25TriggerRuleIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void cronPreviewRunNowHistoryAndBusy() throws Exception {
         // Cron 预览：合法返回下次 3 次执行时间，非法 400
         mockMvc.perform(post("/api/trigger-rules/cron-preview").with(csrf())
@@ -385,7 +385,7 @@ class Sprint25TriggerRuleIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void adminWriteWithoutCsrfRejected() throws Exception {
         mockMvc.perform(post("/api/trigger-rules")
                         .contentType(MediaType.APPLICATION_JSON).content("{}"))

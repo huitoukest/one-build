@@ -3,6 +3,7 @@ package com.onebuild.cleanup;
 import com.onebuild.common.ApiException;
 import com.onebuild.common.CurrentUser;
 import com.onebuild.common.Masking;
+import com.onebuild.common.OwnerService;
 import com.onebuild.config.AppProperties;
 import com.onebuild.project.Project;
 import com.onebuild.project.ProjectRepository;
@@ -30,22 +31,25 @@ public class BranchCleanupPolicyService {
     private final ProjectRepository projectRepository;
     private final AppProperties props;
     private final ApplicationContext context;
+    private final OwnerService ownerService;
 
     public BranchCleanupPolicyService(BranchCleanupPolicyRepository policyRepository,
                                       ProjectRepository projectRepository,
                                       AppProperties props) {
-        this(policyRepository, projectRepository, props, null);
+        this(policyRepository, projectRepository, props, null, null);
     }
 
     @Autowired
     public BranchCleanupPolicyService(BranchCleanupPolicyRepository policyRepository,
                                       ProjectRepository projectRepository,
                                       AppProperties props,
-                                      ApplicationContext context) {
+                                      ApplicationContext context,
+                                      OwnerService ownerService) {
         this.policyRepository = policyRepository;
         this.projectRepository = projectRepository;
         this.props = props;
         this.context = context;
+        this.ownerService = ownerService;
     }
 
     /** 已解析且编译好正则的有效策略。 */
@@ -114,7 +118,7 @@ public class BranchCleanupPolicyService {
         if (created) {
             entity = new BranchCleanupPolicy();
             entity.setProjectId(projectId);
-            entity.setOwnerId(CleanupAuditBridge.currentOwnerId(context));
+            entity.setOwnerId(project.getOwnerId() == null ? OwnerService.SYSTEM_OWNER_ID : project.getOwnerId());
             entity.setCreatedAt(now);
         }
         boolean enabled = req.enabled() != null ? req.enabled() : current.enabled();
@@ -279,6 +283,10 @@ public class BranchCleanupPolicyService {
         if (project.getDeletedAt() != null) {
             throw ApiException.notFound("项目不存在或已删除");
         }
+        if (ownerService != null && CurrentUser.isAdmin() && !CurrentUser.isSuperAdmin()
+                && !ownerService.canManageOwned(project.getOwnerId())) {
+            throw ApiException.forbidden("无权限访问该项目清理策略");
+        }
         return project;
     }
 
@@ -301,7 +309,8 @@ public class BranchCleanupPolicyService {
         result.put("effectiveIncludeRegex", policy.effectiveIncludeRegex());
         result.put("dailyCron", policy.dailyCron());
         if (raw != null) {
-            result.put("ownerId", raw.getOwnerId());
+            result.put("ownerId", raw.getOwnerId() == null ? OwnerService.SYSTEM_OWNER_ID : raw.getOwnerId());
+            result.put("ownerName", ownerService == null ? null : ownerService.ownerName(raw.getOwnerId()));
             result.put("createdAt", format(raw.getCreatedAt()));
             result.put("updatedAt", format(raw.getUpdatedAt()));
             result.put("updatedBy", raw.getUpdatedBy());

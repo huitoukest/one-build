@@ -61,27 +61,41 @@ public class SecurityConfig {
                         "/steps.html", "/environments.html", "/credentials.html", "/settings.html",
                         "/audit.html", "/users.html", "/triggers.html",
                         "/css/**", "/js/**", "/vendor/**", "/favicon.ico", "/error").permitAll()
-                // 审计查询、清理策略/执行、强制取消仅管理员
-                .requestMatchers("/api/audit-logs", "/api/audit-logs/**").hasRole("ADMIN")
+                // 审计查询、清理策略/执行、强制取消：SUPER_ADMIN 全量；ADMIN 由服务层按归属过滤
+                .requestMatchers("/api/audit-logs", "/api/audit-logs/**")
+                .hasAnyRole("SUPER_ADMIN", "ADMIN")
                 .requestMatchers("/api/projects/*/cleanup-policy", "/api/projects/*/cleanup/run")
-                .hasRole("ADMIN")
-                .requestMatchers("/api/tasks/*/force-cancel").hasRole("ADMIN")
-                .requestMatchers("/api/trigger-rules", "/api/trigger-rules/**").hasRole("ADMIN")
-                .requestMatchers("/api/trigger-histories", "/api/trigger-histories/**").hasRole("ADMIN")
-                .requestMatchers("/api/trigger-tokens", "/api/trigger-tokens/**").hasRole("ADMIN")
-                // 用户管理 / 配置管理仅管理员；普通用户仅项目选入、部署、查看任务与日志
-                .requestMatchers("/api/users", "/api/users/**").hasRole("ADMIN")
-                .requestMatchers("/api/credentials", "/api/credentials/**").hasRole("ADMIN")
-                .requestMatchers("/api/environments", "/api/environments/**").hasRole("ADMIN")
-                .requestMatchers("/api/trigger-configs", "/api/trigger-configs/**").hasRole("ADMIN")
-                .requestMatchers("/api/merge-tasks").hasRole("ADMIN")
+                .hasAnyRole("SUPER_ADMIN", "ADMIN")
+                .requestMatchers("/api/tasks/*/force-cancel")
+                .hasAnyRole("SUPER_ADMIN", "ADMIN")
+                .requestMatchers("/api/trigger-rules", "/api/trigger-rules/**")
+                .hasAnyRole("SUPER_ADMIN", "ADMIN")
+                .requestMatchers("/api/trigger-histories", "/api/trigger-histories/**")
+                .hasAnyRole("SUPER_ADMIN", "ADMIN")
+                .requestMatchers("/api/trigger-tokens", "/api/trigger-tokens/**")
+                .hasAnyRole("SUPER_ADMIN", "ADMIN")
+                // 超管专属：角色调整、用户归属分配/移交、资源归属移交（必须先于 /api/users/** 匹配）
+                .requestMatchers(HttpMethod.PUT, "/api/users/*/role", "/api/users/*/owner")
+                .hasRole("SUPER_ADMIN")
+                .requestMatchers("/api/ownership", "/api/ownership/**").hasRole("SUPER_ADMIN")
+                // 用户管理 / 配置管理：SUPER_ADMIN 全量；ADMIN 由服务层按归属过滤
+                .requestMatchers("/api/users", "/api/users/**")
+                .hasAnyRole("SUPER_ADMIN", "ADMIN")
+                .requestMatchers("/api/credentials", "/api/credentials/**")
+                .hasAnyRole("SUPER_ADMIN", "ADMIN")
+                .requestMatchers("/api/environments", "/api/environments/**")
+                .hasAnyRole("SUPER_ADMIN", "ADMIN")
+                .requestMatchers("/api/trigger-configs", "/api/trigger-configs/**")
+                .hasAnyRole("SUPER_ADMIN", "ADMIN")
+                .requestMatchers("/api/merge-tasks").hasAnyRole("SUPER_ADMIN", "ADMIN")
                 .requestMatchers(HttpMethod.POST, "/api/projects", "/api/projects/validate",
-                        "/api/projects/*/restore").hasRole("ADMIN")
+                        "/api/projects/*/restore").hasAnyRole("SUPER_ADMIN", "ADMIN")
                 .requestMatchers(HttpMethod.PUT, "/api/projects/*", "/api/projects/*/enabled")
-                .hasRole("ADMIN")
-                .requestMatchers(HttpMethod.DELETE, "/api/projects/**").hasRole("ADMIN")
+                .hasAnyRole("SUPER_ADMIN", "ADMIN")
+                .requestMatchers(HttpMethod.DELETE, "/api/projects/**")
+                .hasAnyRole("SUPER_ADMIN", "ADMIN")
                 .requestMatchers(HttpMethod.GET, "/api/projects/recycle",
-                        "/api/projects/*/workspace-tree").hasRole("ADMIN")
+                        "/api/projects/*/workspace-tree").hasAnyRole("SUPER_ADMIN", "ADMIN")
                 .anyRequest().authenticated());
         http.formLogin(form -> form.disable());
         http.httpBasic(basic -> basic.disable());

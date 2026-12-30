@@ -63,7 +63,7 @@ class PersonalEnvIntegrationTest {
     private PersonalEnvService personalEnvService;
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void freshEnvironmentReturnsEmptyPersonalEnv() throws Exception {
         Environment environment = newEnvironment("pe-empty", "pe-key-empty");
 
@@ -75,7 +75,7 @@ class PersonalEnvIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void saveThenReadWithLastWriteWins() throws Exception {
         Environment environment = newEnvironment("pe-rw", "pe-key-rw");
         String url = "/api/environments/" + environment.getId() + "/personal-env";
@@ -112,7 +112,7 @@ class PersonalEnvIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void invalidKeyIsRejected() throws Exception {
         Environment environment = newEnvironment("pe-invalid", "pe-key-invalid");
         String url = "/api/environments/" + environment.getId() + "/personal-env";
@@ -127,7 +127,7 @@ class PersonalEnvIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void missingEnvironmentReturns404() throws Exception {
         mockMvc.perform(get("/api/environments/999999999/personal-env"))
                 .andExpect(status().isNotFound())

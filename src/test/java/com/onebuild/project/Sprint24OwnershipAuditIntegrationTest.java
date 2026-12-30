@@ -56,7 +56,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "one-build.workspace.root=target/test-home-sprint24-owner/workspace-root",
         "test.context=sprint24-owner"})
 @AutoConfigureMockMvc
-@WithMockUser(username = "admin", roles = "ADMIN")
+@WithMockUser(username = "admin", roles = "SUPER_ADMIN")
 class Sprint24OwnershipAuditIntegrationTest {
 
     private static final String SECRET = "s3cr3t-owner-token";
@@ -109,12 +109,10 @@ class Sprint24OwnershipAuditIntegrationTest {
     private AuditLogRepository auditLogRepository;
 
     private Path repo;
-    private Long adminId;
 
     @BeforeEach
     void setUp() throws Exception {
         auditLogRepository.deleteAll();
-        adminId = appUserRepository.findByUsername("admin").orElseThrow().getId();
         GitCommandRunner runner = new GitCommandRunner(props);
         repo = temp.resolve("owner-src-" + System.nanoTime());
         Files.createDirectories(repo);
@@ -133,51 +131,52 @@ class Sprint24OwnershipAuditIntegrationTest {
         long credentialId = id(postJson("/api/credentials", "{\"name\":\"owner-cred-" + suffix
                 + "\",\"authType\":\"TOKEN\",\"username\":\"it\",\"secret\":\"" + SECRET + "\"}"));
         Credential credential = credentialRepository.findById(credentialId).orElseThrow();
-        assertEquals(adminId, credential.getOwnerId());
+        assertEquals(OwnerService.SYSTEM_OWNER_ID, credential.getOwnerId());
 
         long envId = id(postJson("/api/environments", "{\"name\":\"owner-env-" + suffix
                 + "\",\"envKey\":\"owner_env_" + suffix + "\",\"env\":{\"K\":\"V\"}}"));
         Environment environment = environmentRepository.findById(envId).orElseThrow();
-        assertEquals(adminId, environment.getOwnerId());
+        assertEquals(OwnerService.SYSTEM_OWNER_ID, environment.getOwnerId());
 
         long targetEnvId = id(postJson("/api/environments", "{\"name\":\"owner-env2-" + suffix
                 + "\",\"envKey\":\"owner_env2_" + suffix + "\",\"env\":{\"K\":\"V2\"}}"));
-        assertEquals(adminId, environmentRepository.findById(targetEnvId).orElseThrow().getOwnerId());
+        assertEquals(OwnerService.SYSTEM_OWNER_ID,
+                environmentRepository.findById(targetEnvId).orElseThrow().getOwnerId());
 
         long projectId = id(postJson("/api/projects", "{\"name\":\"owner-project-" + suffix
                 + "\",\"repoUrl\":\"" + repo.toString().replace("\\", "\\\\")
                 + "\",\"repoType\":\"FILE_PATH\",\"baseBranch\":\"master\","
                 + "\"credentialId\":" + credentialId + "}"));
         Project project = projectRepository.findById(projectId).orElseThrow();
-        assertEquals(adminId, project.getOwnerId());
+        assertEquals(OwnerService.SYSTEM_OWNER_ID, project.getOwnerId());
         mockMvc.perform(get("/api/projects/" + projectId))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.ownerId").value(adminId));
+                .andExpect(jsonPath("$.data.ownerId").value(OwnerService.SYSTEM_OWNER_ID));
 
         long configId = id(postJson("/api/trigger-configs", "{\"projectId\":" + projectId
                 + ",\"environmentId\":" + envId
                 + ",\"overallTimeoutSeconds\":120,\"enabled\":true}"));
         TriggerConfig config = configRepository.findById(configId).orElseThrow();
-        assertEquals(adminId, config.getOwnerId());
+        assertEquals(OwnerService.SYSTEM_OWNER_ID, config.getOwnerId());
         mockMvc.perform(get("/api/trigger-configs").param("projectId", String.valueOf(projectId))
                         .param("environmentId", String.valueOf(envId)))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.config.ownerId").value(adminId));
+                .andExpect(jsonPath("$.data.config.ownerId").value(OwnerService.SYSTEM_OWNER_ID));
 
-        // 新增用户步骤：ownerId=admin
+        // 新增用户步骤：归属随配置（超管/系统占位 0）
         MvcResult stepResult = mockMvc.perform(post("/api/trigger-configs/" + configId + "/steps")
                         .with(csrf()).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"name\":\"归属脚本步骤\",\"stepCategory\":3,\"sortValue\":10,"
                                 + "\"mode\":\"SCRIPT\",\"command\":\"echo OWNER\","
                                 + "\"shell\":\"auto\",\"workdir\":\".\"}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.ownerId").value(adminId))
+                .andExpect(jsonPath("$.data.ownerId").value(OwnerService.SYSTEM_OWNER_ID))
                 .andReturn();
         int stepIndex = ((Number) JsonPath.read(
                 stepResult.getResponse().getContentAsString(), "$.data.stepIndex")).intValue();
         TriggerStep step = stepRepository.findByTriggerConfigIdAndStepIndexAndDeleteBatchId(
                 configId, stepIndex, 0L).orElseThrow();
-        assertEquals(adminId, step.getOwnerId());
+        assertEquals(OwnerService.SYSTEM_OWNER_ID, step.getOwnerId());
 
         // 更新配置：归属保持不变
         mockMvc.perform(put("/api/trigger-configs/" + configId).with(csrf())
@@ -185,26 +184,29 @@ class Sprint24OwnershipAuditIntegrationTest {
                         .content("{\"projectId\":" + projectId + ",\"environmentId\":" + envId
                                 + ",\"overallTimeoutSeconds\":180,\"enabled\":true}"))
                 .andExpect(status().isOk());
-        assertEquals(adminId, configRepository.findById(configId).orElseThrow().getOwnerId());
+        assertEquals(OwnerService.SYSTEM_OWNER_ID,
+                configRepository.findById(configId).orElseThrow().getOwnerId());
 
-        // 复制配置：副本配置及复制步骤归属当前操作人
+        // 复制配置：副本配置及复制步骤归属项目归属（超管/系统占位 0）
         long copyId = id(postJson("/api/trigger-configs/" + configId + "/copy",
                 "{\"targetEnvironmentId\":" + targetEnvId + "}"));
         TriggerConfig copy = configRepository.findById(copyId).orElseThrow();
-        assertEquals(adminId, copy.getOwnerId());
+        assertEquals(OwnerService.SYSTEM_OWNER_ID, copy.getOwnerId());
         List<TriggerStep> copiedSteps = stepRepository.findByTriggerConfigIdOrderByStepIndexAsc(copyId);
         assertFalse(copiedSteps.isEmpty());
-        assertTrue(copiedSteps.stream().allMatch(s -> adminId.equals(s.getOwnerId())),
-                "复制配置的所有步骤应归属当前操作人");
+        assertTrue(copiedSteps.stream()
+                        .allMatch(s -> OwnerService.SYSTEM_OWNER_ID == (s.getOwnerId() == null ? 0L : s.getOwnerId())),
+                "复制配置的所有步骤应归属项目归属");
 
-        // 清理策略归属当前操作人
+        // 清理策略归属项目归属（超管/系统占位 0）
         mockMvc.perform(put("/api/projects/" + projectId + "/cleanup-policy").with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"enabled\":true,\"retentionDays\":30,\"timeBasis\":\"LAST_COMMIT\","
                                 + "\"triggerEvents\":[\"MANUAL\"],\"keepLatestCount\":10}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.ownerId").value(adminId));
-        assertEquals(adminId, policyRepository.findByProjectId(projectId).orElseThrow().getOwnerId());
+                .andExpect(jsonPath("$.data.ownerId").value(OwnerService.SYSTEM_OWNER_ID));
+        assertEquals(OwnerService.SYSTEM_OWNER_ID,
+                policyRepository.findByProjectId(projectId).orElseThrow().getOwnerId());
 
         // 审计埋点覆盖核心动作，且凭证 detail 不含明文
         List<Map<String, Object>> audits = JsonPath.read(
@@ -230,13 +232,13 @@ class Sprint24OwnershipAuditIntegrationTest {
     }
 
     @Test
-    void ownerServiceReturnsNullForSystemAndUnknownUser() {
-        assertNull(ownerService.ownerIdOf(null));
-        assertNull(ownerService.ownerIdOf(""));
-        assertNull(ownerService.ownerIdOf("system"));
-        assertNull(ownerService.ownerIdOf("unknown-user-" + System.nanoTime()));
-        assertEquals(adminId, ownerService.ownerIdOf("admin"));
-        assertNotNull(ownerService.currentOwnerId());
+    void ownerServiceReturnsSystemPlaceholderForSystemAndUnknownAndSuperAdmin() {
+        assertEquals(OwnerService.SYSTEM_OWNER_ID, ownerService.ownerIdOf(null));
+        assertEquals(OwnerService.SYSTEM_OWNER_ID, ownerService.ownerIdOf(""));
+        assertEquals(OwnerService.SYSTEM_OWNER_ID, ownerService.ownerIdOf("system"));
+        assertEquals(OwnerService.SYSTEM_OWNER_ID, ownerService.ownerIdOf("unknown-user-" + System.nanoTime()));
+        assertEquals(OwnerService.SYSTEM_OWNER_ID, ownerService.ownerIdOf("admin"));
+        assertEquals(OwnerService.SYSTEM_OWNER_ID, ownerService.currentOwnerId());
     }
 
     private void assertAudit(List<Map<String, Object>> items, String action,

@@ -73,7 +73,7 @@ class RemoteGitApiTest {
     private MockMvc mockMvc;
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void remoteProjectCreateUpdateValidateAndNoDeferNotice() throws Exception {
         String suffix = String.valueOf(System.nanoTime());
         long credentialId = createCredential("api-cred-" + suffix, TOKEN);
@@ -106,7 +106,7 @@ class RemoteGitApiTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void validationFailuresReturn400WithoutLeakingOrPersisting() throws Exception {
         String suffix = String.valueOf(System.nanoTime());
         long wrongCredential = createCredential("wrong-cred-" + suffix, WRONG);
@@ -138,7 +138,7 @@ class RemoteGitApiTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void credentialTestUsesReferencedProjectAndExplicitBody() throws Exception {
         String suffix = String.valueOf(System.nanoTime());
         long credentialId = createCredential("test-cred-" + suffix, TOKEN);

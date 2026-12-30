@@ -32,7 +32,7 @@ public class TriggerRule {
     private String cronExpression;
     private String conditionKey;
     private Boolean enabled;
-    private Long ownerId;
+    private Long ownerId = 0L;
     private String createdBy;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;

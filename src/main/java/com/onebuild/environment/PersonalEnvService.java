@@ -4,6 +4,7 @@ import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import com.onebuild.common.ApiException;
 import com.onebuild.common.CurrentUser;
+import com.onebuild.common.OwnerService;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
@@ -22,11 +23,14 @@ public class PersonalEnvService {
 
     private final UserEnvironmentEnvRepository repository;
     private final EnvironmentRepository environmentRepository;
+    private final OwnerService ownerService;
 
     public PersonalEnvService(UserEnvironmentEnvRepository repository,
-                              EnvironmentRepository environmentRepository) {
+                              EnvironmentRepository environmentRepository,
+                              OwnerService ownerService) {
         this.repository = repository;
         this.environmentRepository = environmentRepository;
+        this.ownerService = ownerService;
     }
 
     /**
@@ -73,9 +77,14 @@ public class PersonalEnvService {
     }
 
     private void requireEnvironment(Long environmentId) {
-        if (environmentId == null
-                || !environmentRepository.existsByIdAndDeletedAtIsNull(environmentId)) {
+        if (environmentId == null) {
             throw ApiException.notFound("环境不存在");
+        }
+        Environment environment = environmentRepository.findByIdAndDeletedAtIsNull(environmentId)
+                .orElseThrow(() -> ApiException.notFound("环境不存在"));
+        if (CurrentUser.isAdmin() && !CurrentUser.isSuperAdmin()
+                && !ownerService.canManageOwned(environment.getOwnerId())) {
+            throw ApiException.forbidden("无权限访问该环境");
         }
     }
 

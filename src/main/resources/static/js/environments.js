@@ -28,6 +28,15 @@
         });
     }
 
+    function ownerLabel(item) {
+        const owner = item || {};
+        if (owner.ownerName) {
+            return String(owner.ownerName);
+        }
+        const id = Number(owner.ownerId);
+        return id === 0 || !Number.isFinite(id) ? '超管/系统' : ('#' + owner.ownerId);
+    }
+
     /** envJson 既可能是 JSON 对象字符串，也可能是 "K=V, K2=V2" 文本。 */
     function parseEnv(value) {
         const map = {};
@@ -120,7 +129,7 @@
         }
         const slice = items.slice((state.page - 1) * PAGE_SIZE, state.page * PAGE_SIZE);
         if (!slice.length) {
-            body.innerHTML = '<tr><td colspan="6" class="hint">暂无环境，点击「＋新增环境」创建。</td></tr>';
+            body.innerHTML = '<tr><td colspan="7" class="hint">暂无环境，点击「＋新增环境」创建。</td></tr>';
         } else {
             body.innerHTML = slice.map(function (item) {
                 const id = esc(item.id);
@@ -128,6 +137,10 @@
                 return '<tr>'
                     + '<td class="ev-key">' + esc(item.envKey) + '</td>'
                     + '<td>' + esc(item.name) + '</td>'
+                    + '<td class="ev-owner">' + esc(ownerLabel(item))
+                    + (OB.isSuperAdmin()
+                        ? ' <button type="button" data-act="transfer" data-id="' + id + '">移交</button>' : '')
+                    + '</td>'
                     + '<td class="ev-desc">' + esc(item.description || '—') + '</td>'
                     + '<td class="ev-vars">' + esc(envText(parseEnv(item.envJson))) + '</td>'
                     + '<td>' + OB.badge(enabled ? 'ENABLED' : 'DISABLED') + '</td>'
@@ -151,11 +164,11 @@
     }
 
     async function loadEnvironments() {
-        el('evBody').innerHTML = OB.tableLoading(6, '正在加载环境列表…');
+        el('evBody').innerHTML = OB.tableLoading(7, '正在加载环境列表…');
         try {
             state.environments = await OB.api('/api/environments') || [];
         } catch (e) {
-            el('evBody').innerHTML = '<tr><td colspan="6" class="hint error">'
+            el('evBody').innerHTML = '<tr><td colspan="7" class="hint error">'
                 + esc(e.message || '环境列表加载失败') + '</td></tr>';
             OB.toast(e.message || '环境列表加载失败', true);
             return;
@@ -458,6 +471,8 @@
                 toggleEnv(item);
             } else if (act === 'del') {
                 deleteEnv(item);
+            } else if (act === 'transfer') {
+                OB.openOwnershipTransfer('ENVIRONMENT', item.id, item.ownerName, loadEnvironments, item.ownerId);
             }
         });
         el('evPersonalSelect').addEventListener('change', function (event) {

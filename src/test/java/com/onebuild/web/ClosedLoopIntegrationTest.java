@@ -141,7 +141,7 @@ class ClosedLoopIntegrationTest {
      * A1：MockMvc 全链路成功路径，含登录/CSRF、分支选入、SpEL 前序输出、日志与深链。
      */
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void fullClosedLoopReachesSuccessWithSpelAndLogs() throws Exception {
         String body = "{\"username\":\"admin\",\"password\":\"admin123\"}";
         mockMvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON).content(body))
@@ -258,7 +258,7 @@ class ClosedLoopIntegrationTest {
      * A3：来源为空时直接部署基分支（master），跳过合并与推送。
      */
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void triggerWithoutSourcesDeploysBaseBranch() throws Exception {
         String suffix = String.valueOf(System.nanoTime());
         Project project = newProject("base-deploy-" + suffix);
@@ -293,7 +293,7 @@ class ClosedLoopIntegrationTest {
      * A3：纯合并任务仍要求至少一个来源分支（空来源只允许用于触发/部署）。
      */
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void mergeTaskWithoutSourcesIsRejected() throws Exception {
         Project project = newProject("merge-empty-" + System.nanoTime());
         mockMvc.perform(post("/api/merge-tasks").with(csrf())
@@ -381,7 +381,7 @@ class ClosedLoopIntegrationTest {
      * A2：分支列表过滤基准分支与自动分支，并按 size 上限分页。
      */
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void branchListingFiltersBaseAndAutoBranchesAndLimitsPage() throws Exception {
         String suffix = String.valueOf(System.nanoTime());
         Project project = newProject("branches-" + suffix);

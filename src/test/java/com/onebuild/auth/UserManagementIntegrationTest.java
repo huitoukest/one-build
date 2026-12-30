@@ -195,7 +195,7 @@ class UserManagementIntegrationTest {
         mockMvc.perform(put("/api/users/" + adminRow.getId()).with(csrf()).session(adminSession)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"enabled\":false}"))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isForbidden());
 
         String username = "dup-" + System.nanoTime();
         createUserViaApi(adminSession, username, "dupPass123");
@@ -423,7 +423,7 @@ class UserManagementIntegrationTest {
 
     private MockHttpSession loginAdmin() throws Exception {
         MockHttpSession session = new MockHttpSession();
-        login(props.getAdmin().getUsername(), props.getAdmin().getPassword(), session, "ROLE_ADMIN");
+        login(props.getAdmin().getUsername(), props.getAdmin().getPassword(), session, "ROLE_SUPER_ADMIN");
         return session;
     }
 

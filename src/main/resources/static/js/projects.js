@@ -100,6 +100,15 @@
         }[type] || type || '-';
     }
 
+    function ownerLabel(item) {
+        const owner = item || {};
+        if (owner.ownerName) {
+            return String(owner.ownerName);
+        }
+        const id = Number(owner.ownerId);
+        return id === 0 || !Number.isFinite(id) ? '超管/系统' : ('#' + owner.ownerId);
+    }
+
     function isSvnProject(project) {
         return !!project && project.repoType === 'SVN';
     }
@@ -298,7 +307,8 @@
             return '<li class="' + (active + off).trim() + '" data-id="' + project.id + '">'
                 + '<div class="pj-item-name">' + esc(project.name) + badges + '</div>'
                 + '<div class="pj-item-meta">' + esc(project.lastCommitAuthor || '-')
-                + ' · ' + esc(time(project.lastActivityAt)) + '</div></li>';
+                + ' · ' + esc(time(project.lastActivityAt))
+                + ' · 归属 ' + esc(ownerLabel(project)) + '</div></li>';
         }).join('');
         Array.prototype.forEach.call(list.querySelectorAll('li[data-id]'), function (item) {
             item.addEventListener('click', function () {
@@ -417,6 +427,11 @@
             return;
         }
         el('pjName').textContent = project.name;
+        el('pjOwner').textContent = ownerLabel(project);
+        const transferBtn = el('pjTransfer');
+        if (transferBtn) {
+            transferBtn.style.display = OB.isSuperAdmin() ? '' : 'none';
+        }
         el('pjStatusBadges').innerHTML = (project.enabled === false
             ? OB.badge('DISABLED') : OB.badge('ENABLED'))
             + (project.busy || state.busy ? OB.badge('BUSY') : '');
@@ -2269,6 +2284,17 @@
         });
         el('pjToggle').addEventListener('click', toggleProject);
         el('pjMore').addEventListener('click', showMoreMenu);
+        el('pjTransfer').addEventListener('click', async function () {
+            const project = state.project;
+            if (!project || !OB.isSuperAdmin()) {
+                return;
+            }
+            const id = project.id;
+            await OB.openOwnershipTransfer('PROJECT', id, project.ownerName, async function () {
+                await loadProjects();
+                await selectProject(id);
+            }, project.ownerId);
+        });
         el('pjConflictHelp').addEventListener('click', showConflictHelp);
         el('pjDeploy').addEventListener('click', submitTask);
         el('pjRefreshBranches').addEventListener('click', function () {

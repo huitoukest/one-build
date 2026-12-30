@@ -97,6 +97,7 @@ public class TaskService {
 
     public Map<String, Object> createMergeTask(Long projectId, List<String> sources) {
         Project project = requireProject(projectId);
+        requireAdminProjectAccess(project);
         List<String> normalized = validateSources(project, sources, false);
         String autoBranch = branchNamingService.compute(project, normalized);
         MergeTask task = new MergeTask();
@@ -132,6 +133,7 @@ public class TaskService {
     private Map<String, Object> createTriggerTaskInternal(Long projectId, Long environmentId,
                                                            List<String> sources, TriggerTaskContext ctx) {
         Project project = requireProject(projectId);
+        requireAdminProjectAccess(project);
         Environment environment = environmentRepository.findByIdAndDeletedAtIsNull(environmentId)
                 .orElseThrow(() -> ApiException.badRequest("环境不存在"));
         if (!Boolean.TRUE.equals(environment.getEnabled())) {
@@ -209,18 +211,23 @@ public class TaskService {
         if (TERMINAL.contains(task.getStatus())) {
             throw ApiException.badRequest("任务已处于终态，无法取消");
         }
-        if (!CurrentUser.isAdmin() && !CurrentUser.username().equals(task.getCreatedByName())) {
-            throw ApiException.forbidden("普通用户只能取消自己发起的任务");
-        }
+        requireTaskAdminAccess(task);
         runtime.markCancel(taskId);
         runtime.kill(taskId);
     }
 
-    /** 管理员强制取消任意非终态任务：行锁内原子置终态、立即释放项目锁并写审计。 */
+    /** 管理员强制取消非终态任务：行锁内原子置终态、立即释放项目锁并写审计。 */
     public void forceCancel(Long taskId, String reason) {
         String trimmed = reason == null ? "" : reason.trim();
         if (trimmed.isEmpty() || trimmed.length() > 500) {
             throw ApiException.badRequest("强制取消原因必填且不超过 500 字符");
+        }
+        if (!CurrentUser.isAdmin() && !ownerService.isSystemOrSuperAdmin()) {
+            throw ApiException.forbidden("仅管理员可强制取消任务");
+        }
+        MergeTask task = taskRepository.findById(taskId).orElse(null);
+        if (task != null) {
+            requireTaskAdminAccess(task);
         }
         String message = truncate("强制取消: " + trimmed, 2048);
         TaskStateGuard.ForceCancelResult outcome = stateGuard.forceCancel(
@@ -236,14 +243,30 @@ public class TaskService {
     public PageResult<Map<String, Object>> list(Long projectId, Long environmentId, String type,
                                                 String status, String result, String keyword, String branch,
                                                 int page, int size) {
+        Set<Long> visibleProjectIds = null;
+        if (CurrentUser.isAdmin() && !CurrentUser.isSuperAdmin()) {
+            Long ownerId = ownerService.currentUserId();
+            if (ownerId == null) {
+                return new PageResult<>(0L, page, size, List.of());
+            }
+            visibleProjectIds = projectRepository.findByOwnerIdOrderByIdDesc(ownerId).stream()
+                    .map(Project::getId).collect(java.util.stream.Collectors.toSet());
+            if (visibleProjectIds.isEmpty()) {
+                return new PageResult<>(0L, page, size, List.of());
+            }
+        }
         List<Long> keywordProjectIds = null;
         if (keyword != null && !keyword.isBlank()) {
             keywordProjectIds = projectRepository.findByNameContainingIgnoreCase(keyword.trim())
                     .stream().map(Project::getId).toList();
         }
         List<Long> projectIds = keywordProjectIds;
+        Set<Long> scopeProjectIds = visibleProjectIds;
         Specification<MergeTask> spec = (root, query, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
+            if (scopeProjectIds != null) {
+                predicates.add(root.get("projectId").in(scopeProjectIds));
+            }
             if (projectId != null) {
                 predicates.add(cb.equal(root.get("projectId"), projectId));
             }
@@ -293,6 +316,7 @@ public class TaskService {
     }
 
     public List<Map<String, Object>> logs(Long taskId, Integer stepIndex, Long afterId, int limit) {
+        get(taskId); // 校验任务存在与归属可见性（普通管理员仅本人归属项目/任务）
         long after = afterId == null ? 0L : afterId;
         PageRequest page = PageRequest.of(0, Math.max(1, Math.min(limit, 3000)));
         List<TaskLog> logs = (stepIndex == null)
@@ -312,7 +336,55 @@ public class TaskService {
     }
 
     public MergeTask get(Long taskId) {
-        return taskRepository.findById(taskId).orElseThrow(() -> ApiException.notFound("任务不存在"));
+        MergeTask task = taskRepository.findById(taskId)
+                .orElseThrow(() -> ApiException.notFound("任务不存在"));
+        requireTaskReadAccess(task);
+        return task;
+    }
+
+    private void requireAdminProjectAccess(Project project) {
+        if (CurrentUser.isAdmin() && !CurrentUser.isSuperAdmin()
+                && !ownerService.canManageOwned(project.getOwnerId())) {
+            throw ApiException.forbidden("普通管理员仅可操作归属本人的项目");
+        }
+    }
+
+    /** 普通管理员仅可访问本人归属项目/本人发起的任务；普通用户保持既有全局任务/日志查看；超管/系统全量。 */
+    private void requireTaskReadAccess(MergeTask task) {
+        if (ownerService.isSystemOrSuperAdmin() || CurrentUser.isSuperAdmin()) {
+            return;
+        }
+        if (!CurrentUser.isAdmin()) {
+            return;
+        }
+        if (CurrentUser.username().equals(task.getCreatedByName())) {
+            return;
+        }
+        Project project = projectRepository.findById(task.getProjectId()).orElse(null);
+        if (project == null || !ownerService.canManageOwned(project.getOwnerId())) {
+            throw ApiException.forbidden("无权限访问该任务");
+        }
+    }
+
+    /** 取消/强制取消权限：超管/系统全量；普通管理员本人项目或本人发起；普通用户仅本人发起。 */
+    private void requireTaskAdminAccess(MergeTask task) {
+        if (ownerService.isSystemOrSuperAdmin() || CurrentUser.isSuperAdmin()) {
+            return;
+        }
+        boolean ownTask = CurrentUser.username().equals(task.getCreatedByName());
+        if (CurrentUser.isAdmin()) {
+            if (ownTask) {
+                return;
+            }
+            Project project = projectRepository.findById(task.getProjectId()).orElse(null);
+            if (project != null && ownerService.canManageOwned(project.getOwnerId())) {
+                return;
+            }
+            throw ApiException.forbidden("普通管理员仅可取消本人归属项目/任务");
+        }
+        if (!ownTask) {
+            throw ApiException.forbidden("普通用户只能取消自己发起的任务");
+        }
     }
 
     private Project requireProject(Long projectId) {

@@ -40,9 +40,12 @@
 
 .trg-table-wrap { width: 100%; max-width: 100%; overflow-x: auto; }
 .trg-table { width: 100%; table-layout: auto; font-size: var(--fs-sm); }
+.trg-table-wrap .trg-table { min-width: 1080px; }
 .trg-table th, .trg-table td {
     vertical-align: top; word-break: break-word; overflow-wrap: anywhere;
 }
+.trg-owner { white-space: nowrap; }
+.trg-owner .trg-mini-btn { margin-left: 4px; }
 .trg-name { font-weight: 600; }
 .trg-id { font-size: 12px; color: var(--ob-muted); margin-top: 3px; word-break: break-all; }
 .trg-sources, .trg-filter-text, .trg-summary { max-width: 260px; word-break: break-all; }
@@ -178,6 +181,12 @@
 }
 .trg-status-table td { font-size: var(--fs-sm); }
 .trg-platform-body { padding: 4px 12px; border: 1px solid var(--ob-border); border-radius: 6px; background: var(--ob-bg); }
+
+/* 共享移交归属弹窗表单（common.js OB.openOwnershipTransfer）在本页的样式 */
+.ob-modal-card .us-form-field { margin-bottom: 12px; }
+.ob-modal-card .us-form-field label { display: block; margin-bottom: 4px; font-weight: 600; }
+.ob-modal-card .us-form-field select { width: 100%; }
+.ob-modal-card .us-pwd-err { color: #B3261E; font-size: var(--fs-sm); min-height: 22px; margin-bottom: 8px; }
 
 @media (max-width: 1400px) {
     .trg-table th, .trg-table td { padding: 8px 6px; }

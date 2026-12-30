@@ -17,6 +17,8 @@ public interface TriggerConfigRepository extends JpaRepository<TriggerConfig, Lo
 
     List<TriggerConfig> findByProjectId(Long projectId);
 
+    List<TriggerConfig> findByEnvironmentId(Long environmentId);
+
     long countByEnvironmentIdAndDeleteBatchId(Long environmentId, Long deleteBatchId);
 
     long countByEnvironmentId(Long environmentId);

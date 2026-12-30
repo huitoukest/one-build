@@ -51,7 +51,7 @@ class ProjectDetailTest {
     private ProjectRepository projectRepository;
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void detailReturnsProjectView() throws Exception {
         long suffix = System.nanoTime();
         Project project = new Project();
@@ -77,7 +77,7 @@ class ProjectDetailTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void missingProjectReturns404() throws Exception {
         mockMvc.perform(get("/api/projects/999999999"))
                 .andExpect(status().isNotFound())

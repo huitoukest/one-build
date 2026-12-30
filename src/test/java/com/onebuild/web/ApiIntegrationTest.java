@@ -80,7 +80,7 @@ class ApiIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void writeWithoutCsrfIsRejected() throws Exception {
         mockMvc.perform(post("/api/projects").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"name\":\"x\",\"repoUrl\":\"file:///tmp/x\"}"))
@@ -88,7 +88,7 @@ class ApiIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void projectPaginationShape() throws Exception {
         mockMvc.perform(get("/api/projects").param("page", "0").param("size", "5"))
                 .andExpect(status().isOk())
@@ -98,7 +98,7 @@ class ApiIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void busyProjectReturns409WithOccupyingTask() throws Exception {
         long suffix = System.nanoTime();
         Project project = new Project();
@@ -133,7 +133,7 @@ class ApiIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void missingTaskReturns404WithIntCode() throws Exception {
         mockMvc.perform(get("/api/tasks/999999999"))
                 .andExpect(status().isNotFound())
@@ -141,7 +141,7 @@ class ApiIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void referencedCredentialCannotBeDeleted() throws Exception {
         long suffix = System.nanoTime();
         Credential credential = new Credential();

@@ -97,6 +97,9 @@ public class TriggerTokenService {
         int safePage = Math.max(0, page);
         int safeSize = size < 1 ? 20 : Math.min(size, MAX_PAGE_SIZE);
         List<TriggerToken> all = repository.findAllByOrderByCreatedAtDescIdDesc();
+        if (CurrentUser.isAdmin() && !CurrentUser.isSuperAdmin()) {
+            all = all.stream().filter(t -> ownerService.canManageOwned(t.getOwnerId())).toList();
+        }
         if (tokenValue != null && !tokenValue.isBlank()) {
             String hash = TriggerTokenFormat.hash(tokenValue.trim());
             all = all.stream().filter(t -> hash.equals(t.getTokenHash())).toList();
@@ -228,7 +231,13 @@ public class TriggerTokenService {
         if (id == null) {
             throw ApiException.notFound("令牌不存在");
         }
-        return repository.findById(id).orElseThrow(() -> ApiException.notFound("令牌不存在"));
+        TriggerToken token = repository.findById(id)
+                .orElseThrow(() -> ApiException.notFound("令牌不存在"));
+        if (CurrentUser.isAdmin() && !CurrentUser.isSuperAdmin()
+                && !ownerService.canManageOwned(token.getOwnerId())) {
+            throw ApiException.forbidden("无权限访问该触发令牌");
+        }
+        return token;
     }
 
     private String generateUniqueRaw(String scopeType) {
@@ -250,8 +259,12 @@ public class TriggerTokenService {
             throw ApiException.badRequest("仅项目令牌可限定环境");
         }
         for (Long id : ids) {
-            environmentRepository.findByIdAndDeletedAtIsNull(id)
+            Environment environment = environmentRepository.findByIdAndDeletedAtIsNull(id)
                     .orElseThrow(() -> ApiException.badRequest("绑定环境不存在: " + id));
+            if (CurrentUser.isAdmin() && !CurrentUser.isSuperAdmin()
+                    && !ownerService.canManageOwned(environment.getOwnerId())) {
+                throw ApiException.forbidden("无权限限定该环境: " + id);
+            }
         }
         return ids;
     }
@@ -302,6 +315,9 @@ public class TriggerTokenService {
             if (scopeId != null) {
                 throw ApiException.badRequest("全局令牌不绑定项目或环境");
             }
+            if (CurrentUser.isAdmin() && !CurrentUser.isSuperAdmin()) {
+                throw ApiException.forbidden("全局令牌仅超级管理员可创建");
+            }
             return null;
         }
         if (scopeId == null) {
@@ -311,10 +327,18 @@ public class TriggerTokenService {
             Project project = projectRepository.findById(scopeId)
                     .filter(p -> p.getDeletedAt() == null)
                     .orElseThrow(() -> ApiException.badRequest("绑定项目不存在"));
+            if (CurrentUser.isAdmin() && !CurrentUser.isSuperAdmin()
+                    && !ownerService.canManageOwned(project.getOwnerId())) {
+                throw ApiException.forbidden("无权限为该项目创建令牌");
+            }
             return project.getId();
         }
         Environment environment = environmentRepository.findByIdAndDeletedAtIsNull(scopeId)
                 .orElseThrow(() -> ApiException.badRequest("绑定环境不存在"));
+        if (CurrentUser.isAdmin() && !CurrentUser.isSuperAdmin()
+                && !ownerService.canManageOwned(environment.getOwnerId())) {
+            throw ApiException.forbidden("无权限为该环境创建令牌");
+        }
         return environment.getId();
     }
 
@@ -361,6 +385,8 @@ public class TriggerTokenService {
         map.put("tokenMasked", TriggerTokenFormat.mask(token.getScopeType()));
         map.put("expiresAt", token.getExpiresAt());
         map.put("status", statusOf(token, LocalDateTime.now()));
+        map.put("ownerId", token.getOwnerId() == null ? OwnerService.SYSTEM_OWNER_ID : token.getOwnerId());
+        map.put("ownerName", ownerService.ownerName(token.getOwnerId()));
         map.put("createdBy", token.getCreatedBy());
         map.put("createdAt", token.getCreatedAt());
         map.put("updatedAt", token.getUpdatedAt());

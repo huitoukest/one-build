@@ -59,7 +59,7 @@ class TaskResultQueryTest {
     private MergeTaskRepository taskRepository;
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void resultGroupsStatusesAndStatusTakesPriority() throws Exception {
         long suffix = System.nanoTime();
         Project project = newProject(suffix);
@@ -98,7 +98,7 @@ class TaskResultQueryTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void unknownResultReturnsEmptyPage() throws Exception {
         Project project = newProject(System.nanoTime());
         newTask(project, null, "SUCCESS", LocalDateTime.now());

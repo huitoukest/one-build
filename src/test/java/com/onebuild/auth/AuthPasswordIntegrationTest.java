@@ -70,8 +70,9 @@ class AuthPasswordIntegrationTest {
         AppUser user = userRepository.findByUsername(username).orElseGet(AppUser::new);
         user.setUsername(username);
         user.setPasswordHash(passwordEncoder.encode("admin123"));
-        user.setRole("ADMIN");
+        user.setRole("SUPER_ADMIN");
         user.setEnabled(true);
+        user.setOwnerId(0L);
         user.setSessionVersion(0);
         user.setCreatedAt(LocalDateTime.now());
         user.setUpdatedAt(LocalDateTime.now());
@@ -79,9 +80,27 @@ class AuthPasswordIntegrationTest {
     }
 
     @Test
-    void changePasswordPersistsIncrementsVersionAndInvalidatesCurrentSession() throws Exception {
+    void superAdminPasswordIsConfigOnlyAndCannotBeChangedViaApi() throws Exception {
         MockHttpSession session = new MockHttpSession();
         login("admin", "admin123", session);
+
+        mockMvc.perform(post("/api/auth/password").with(csrf()).session(session)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"oldPassword\":\"admin123\",\"newPassword\":\"newpass123\"}"))
+                .andExpect(status().isForbidden());
+
+        AppUser user = userRepository.findByUsername("admin").orElseThrow();
+        assertTrue(passwordEncoder.matches("admin123", user.getPasswordHash()));
+        assertEquals(0, user.getSessionVersion());
+        login("admin", "admin123", new MockHttpSession());
+    }
+
+    @Test
+    void changePasswordPersistsIncrementsVersionAndInvalidatesCurrentSession() throws Exception {
+        String username = "pwd-" + System.nanoTime();
+        createRegularUser(username, "admin123");
+        MockHttpSession session = new MockHttpSession();
+        login(username, "admin123", session);
 
         mockMvc.perform(post("/api/auth/password").with(csrf()).session(session)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -90,48 +109,67 @@ class AuthPasswordIntegrationTest {
                 .andExpect(jsonPath("$.code").value(0));
 
         assertTrue(session.isInvalid(), "改密后当前会话应失效");
-        AppUser user = userRepository.findByUsername("admin").orElseThrow();
+        AppUser user = userRepository.findByUsername(username).orElseThrow();
         assertTrue(passwordEncoder.matches("newpass123", user.getPasswordHash()));
         assertEquals(1, user.getSessionVersion());
 
-        login("admin", "newpass123", new MockHttpSession());
+        login(username, "newpass123", new MockHttpSession());
         mockMvc.perform(post("/api/auth/login").with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"username\":\"admin\",\"password\":\"admin123\"}"))
+                        .content("{\"username\":\"" + username + "\",\"password\":\"admin123\"}"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value(4011));
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
     void wrongOldPasswordIsRejectedWithoutChangingData() throws Exception {
-        mockMvc.perform(post("/api/auth/password").with(csrf())
+        String username = "pwdwrong-" + System.nanoTime();
+        createRegularUser(username, "admin123");
+        MockHttpSession session = new MockHttpSession();
+        login(username, "admin123", session);
+        mockMvc.perform(post("/api/auth/password").with(csrf()).session(session)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"oldPassword\":\"wrong-pass\",\"newPassword\":\"newpass123\"}"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value(4011));
 
-        AppUser user = userRepository.findByUsername("admin").orElseThrow();
+        AppUser user = userRepository.findByUsername(username).orElseThrow();
         assertTrue(passwordEncoder.matches("admin123", user.getPasswordHash()));
         assertEquals(0, user.getSessionVersion());
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
     void shortNewPasswordIsRejected() throws Exception {
-        mockMvc.perform(post("/api/auth/password").with(csrf())
+        String username = "pwdshort-" + System.nanoTime();
+        createRegularUser(username, "admin123");
+        MockHttpSession session = new MockHttpSession();
+        login(username, "admin123", session);
+        mockMvc.perform(post("/api/auth/password").with(csrf()).session(session)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"oldPassword\":\"admin123\",\"newPassword\":\"short\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value(400));
 
-        AppUser user = userRepository.findByUsername("admin").orElseThrow();
+        AppUser user = userRepository.findByUsername(username).orElseThrow();
         assertTrue(passwordEncoder.matches("admin123", user.getPasswordHash()));
         assertEquals(0, user.getSessionVersion());
     }
 
+    private void createRegularUser(String username, String password) {
+        AppUser user = new AppUser();
+        user.setUsername(username);
+        user.setPasswordHash(passwordEncoder.encode(password));
+        user.setRole("USER");
+        user.setEnabled(true);
+        user.setOwnerId(0L);
+        user.setSessionVersion(0);
+        user.setCreatedAt(LocalDateTime.now());
+        user.setUpdatedAt(LocalDateTime.now());
+        userRepository.saveAndFlush(user);
+    }
+
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void staleSessionVersionIsRejectedAndMeReportsEightHours() throws Exception {
         AppUser admin = userRepository.findByUsername("admin").orElseThrow();
         int current = admin.getSessionVersion();

@@ -69,7 +69,7 @@ class AuditLogIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void recordsMaskedDetailAndSupportsFilteringPagingAndTimeRange() throws Exception {
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.setRemoteAddr("127.0.0.1");
@@ -116,7 +116,7 @@ class AuditLogIntegrationTest {
     }
 
     @Test
-    @WithMockUser(username = "admin", roles = "ADMIN")
+    @WithMockUser(username = "admin", roles = "SUPER_ADMIN")
     void truncatesLongDetailAndCapsPageSize() {
         auditService.recordAs("system", "CLEANUP", "TASK", "1", "x".repeat(5000));
         AuditLog saved = repository.findAll().get(0);

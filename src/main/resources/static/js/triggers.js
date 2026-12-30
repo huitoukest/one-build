@@ -101,6 +101,15 @@
         return OB.escapeHtml(value);
     }
 
+    function ownerLabel(item) {
+        const owner = item || {};
+        if (owner.ownerName) {
+            return String(owner.ownerName);
+        }
+        const id = Number(owner.ownerId);
+        return id === 0 || !Number.isFinite(id) ? '超管/系统' : ('#' + owner.ownerId);
+    }
+
     function optionHtml(value, label, selected, emptyLabel) {
         if (value === '' || value === null || value === undefined) {
             return '<option value="">' + esc(emptyLabel || '全部') + '</option>';
@@ -258,7 +267,7 @@
         state.rulesCache = items || [];
         const body = el('trgRulesBody');
         if (!state.rulesCache.length) {
-            body.innerHTML = '<tr><td colspan="9" class="hint">暂无触发规则</td></tr>';
+            body.innerHTML = '<tr><td colspan="10" class="hint">暂无触发规则</td></tr>';
         } else {
             body.innerHTML = state.rulesCache.map(function (rule) {
                 const id = String(rule.id || '');
@@ -272,6 +281,10 @@
                     + '<td>' + esc(rule.environmentName || ('#' + rule.environmentId)) + '</td>'
                     + '<td>' + (rule.projectId
                         ? esc(rule.projectName || ('#' + rule.projectId)) : '<span class="hint">—</span>') + '</td>'
+                    + '<td class="trg-owner">' + esc(ownerLabel(rule))
+                    + (OB.isSuperAdmin()
+                        ? ' <button type="button" class="trg-mini-btn" data-transfer="' + esc(id) + '">移交</button>' : '')
+                    + '</td>'
                     + '<td class="trg-sources">' + esc(sources) + '</td>'
                     + '<td><span class="ob-badge info">' + esc(rule.eventType || '-') + '</span></td>'
                     + '<td class="trg-filter-text mono">' + esc(ruleFilterText(rule) || '—') + '</td>'
@@ -316,6 +329,15 @@
                 if (rule) { deleteRule(rule); }
             });
         });
+        Array.prototype.forEach.call(body.querySelectorAll('[data-transfer]'), function (btn) {
+            btn.addEventListener('click', function () {
+                const rule = findById(state.rulesCache, btn.getAttribute('data-transfer'));
+                // 雪花 ID 超过 2^53，按字符串传递以避免精度丢失
+                if (rule) {
+                    OB.openOwnershipTransfer('TRIGGER_RULE', String(rule.id), rule.ownerName, loadRules, rule.ownerId);
+                }
+            });
+        });
     }
 
     function findById(list, id) {
@@ -326,7 +348,7 @@
 
     async function loadRules() {
         const body = el('trgRulesBody');
-        body.innerHTML = OB.tableLoading(9, '正在加载触发规则…');
+        body.innerHTML = OB.tableLoading(10, '正在加载触发规则…');
         el('trgRulesPager').innerHTML = '';
         const filter = state.rules;
         const params = new URLSearchParams({
@@ -353,7 +375,7 @@
             });
         } catch (e) {
             state.rulesCache = [];
-            body.innerHTML = '<tr><td colspan="9" class="hint error">加载失败：'
+            body.innerHTML = '<tr><td colspan="10" class="hint error">加载失败：'
                 + esc(e.message) + '</td></tr>';
         }
     }
@@ -914,7 +936,7 @@
     /** 令牌精确搜索仅走 POST body，不写入 URL 查询串。 */
     async function loadTokens() {
         const body = el('trgTokensBody');
-        body.innerHTML = OB.tableLoading(8, '正在加载令牌…');
+        body.innerHTML = OB.tableLoading(9, '正在加载令牌…');
         el('trgTokensPager').innerHTML = '';
         const t = state.tokens;
         try {
@@ -942,7 +964,7 @@
             });
         } catch (e) {
             state.tokensCache = [];
-            body.innerHTML = '<tr><td colspan="8" class="hint error">加载失败：'
+            body.innerHTML = '<tr><td colspan="9" class="hint error">加载失败：'
                 + esc(e.message) + '</td></tr>';
         }
     }
@@ -951,7 +973,7 @@
         state.tokensCache = items || [];
         const body = el('trgTokensBody');
         if (!state.tokensCache.length) {
-            body.innerHTML = '<tr><td colspan="8" class="hint">暂无令牌</td></tr>';
+            body.innerHTML = '<tr><td colspan="9" class="hint">暂无令牌</td></tr>';
         } else {
             body.innerHTML = state.tokensCache.map(function (item) {
                 const id = String(item.id || '');
@@ -964,6 +986,10 @@
                     + '<td>' + tokenStatusBadge(item.status) + '</td>'
                     + '<td><div>' + esc(item.createdBy || '-') + '</div>'
                     + '<div class="hint">' + esc(OB.fmtTime(item.createdAt)) + '</div></td>'
+                    + '<td class="trg-owner">' + esc(ownerLabel(item))
+                    + (OB.isSuperAdmin()
+                        ? ' <button type="button" class="trg-mini-btn" data-transfer-token="' + esc(id) + '">移交</button>' : '')
+                    + '</td>'
                     + '<td><div class="trg-actions">'
                     + '<button type="button" data-view="' + esc(id) + '">查看</button>'
                     + '<button type="button" data-copy="' + esc(id) + '">复制</button>'
@@ -1002,6 +1028,15 @@
             btn.addEventListener('click', function () {
                 const item = findById(state.tokensCache, btn.getAttribute('data-delete'));
                 if (item) { deleteToken(item); }
+            });
+        });
+        Array.prototype.forEach.call(body.querySelectorAll('[data-transfer-token]'), function (btn) {
+            btn.addEventListener('click', function () {
+                const item = findById(state.tokensCache, btn.getAttribute('data-transfer-token'));
+                // 雪花 ID 超过 2^53，按字符串传递以避免精度丢失
+                if (item) {
+                    OB.openOwnershipTransfer('TRIGGER_TOKEN', String(item.id), item.ownerName, loadTokens, item.ownerId);
+                }
             });
         });
     }

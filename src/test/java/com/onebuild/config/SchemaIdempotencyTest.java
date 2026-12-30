@@ -49,6 +49,15 @@ class SchemaIdempotencyTest {
             assertTrue(columnExists(jdbcTemplate, "MERGE_TASK", column), "缺少 merge_task." + column);
         }
         assertTrue(columnExists(jdbcTemplate, "TRIGGER_TOKEN", "ENVIRONMENT_IDS"));
+        assertTrue(columnExists(jdbcTemplate, "APP_USER", "OWNER_ID"));
+        for (String table : List.of("APP_USER", "PROJECT", "ENVIRONMENT", "CREDENTIAL",
+                "TRIGGER_CONFIG", "TRIGGER_STEP", "PROJECT_VERIFY_CONFIG", "BRANCH_CLEANUP_POLICY",
+                "TRIGGER_TOKEN", "TRIGGER_RULE")) {
+            assertEquals("NO", jdbcTemplate.queryForObject(
+                    "select is_nullable from information_schema.columns "
+                            + "where table_schema = 'PUBLIC' and table_name = ? and column_name = 'OWNER_ID'",
+                    String.class, table), table + ".owner_id 必须 NOT NULL（占位值 0）");
+        }
         for (String constraint : List.of("UK_TRIGGER_RULE_CONDITION", "UK_TRIGGER_TOKEN_HASH",
                 "UK_WEBHOOK_DELIVERY")) {
             assertEquals(1, jdbcTemplate.queryForObject(

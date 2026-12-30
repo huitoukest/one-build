@@ -40,12 +40,16 @@ public class StepCatalogService {
             .thenComparing(TriggerStep::getId, Comparator.nullsLast(Long::compareTo));
 
     private final TriggerStepRepository stepRepository;
+    private final TriggerConfigRepository configRepository;
     private final GitService gitService;
     private final TransactionTemplate txTemplate;
 
-    public StepCatalogService(TriggerStepRepository stepRepository, GitService gitService,
+    public StepCatalogService(TriggerStepRepository stepRepository,
+                              TriggerConfigRepository configRepository,
+                              GitService gitService,
                               PlatformTransactionManager transactionManager) {
         this.stepRepository = stepRepository;
+        this.configRepository = configRepository;
         this.gitService = gitService;
         this.txTemplate = new TransactionTemplate(transactionManager);
         this.txTemplate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
@@ -61,8 +65,13 @@ public class StepCatalogService {
      * 并发冲突时捕获唯一约束异常后在新事务重读校验（spike gate 结论）。
      */
     public void ensureBuiltins(Long configId) {
+        ensureBuiltins(configId, null);
+    }
+
+    /** 补齐内置步骤并显式指定归属（用于配置刚创建、独立事务尚不可见配置行的场景）。 */
+    public void ensureBuiltins(Long configId, Long ownerIdHint) {
         try {
-            txTemplate.executeWithoutResult(status -> doEnsureBuiltins(configId));
+            txTemplate.executeWithoutResult(status -> doEnsureBuiltins(configId, ownerIdHint));
         } catch (DataIntegrityViolationException e) {
             long builtins = countBuiltins(configId);
             if (builtins < BuiltinStepKeys.ALL.size()) {
@@ -75,7 +84,7 @@ public class StepCatalogService {
 
     /** 在调用方现有事务内补齐内置步骤（供 @Transactional 服务调用，避免 REQUIRES_NEW 嵌套挂起）。 */
     public void ensureBuiltinsInCurrentTx(Long configId) {
-        doEnsureBuiltins(configId);
+        doEnsureBuiltins(configId, null);
     }
 
     /** 在调用方现有事务内重算 step_index（供 @Transactional 服务调用）。 */
@@ -83,7 +92,7 @@ public class StepCatalogService {
         recomputeStepIndexInternal(configId);
     }
 
-    private void doEnsureBuiltins(Long configId) {
+    private void doEnsureBuiltins(Long configId, Long ownerIdHint) {
         List<TriggerStep> active = activeSorted(configId);
         Set<String> present = new HashSet<>();
         for (TriggerStep step : active) {
@@ -93,12 +102,17 @@ public class StepCatalogService {
         }
         int k = 0;
         LocalDateTime now = LocalDateTime.now();
+        Long configOwnerId = ownerIdHint != null ? ownerIdHint
+                : (configRepository == null ? null
+                : configRepository.findById(configId).map(TriggerConfig::getOwnerId).orElse(null));
+        Long ownerId = configOwnerId == null ? 0L : configOwnerId;
         for (BuiltinStepKeys.Builtin builtin : BuiltinStepKeys.ALL) {
             if (present.contains(builtin.key())) {
                 continue;
             }
             TriggerStep step = new TriggerStep();
             step.setTriggerConfigId(configId);
+            step.setOwnerId(ownerId);
             step.setStepIndex(BUILTIN_TEMP_BASE - k);
             step.setStepCategory(TaskEnums.StepCategory.AUTO.code());
             step.setSortValue(builtin.defaultSortValue());
