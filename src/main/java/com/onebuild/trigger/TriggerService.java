@@ -20,6 +20,8 @@ import com.onebuild.git.GitResult;
 import com.onebuild.git.GitService;
 import com.onebuild.project.Project;
 import com.onebuild.project.ProjectRepository;
+import com.onebuild.project.RepoType;
+import com.onebuild.svn.SvnService;
 import com.onebuild.task.MergeTaskRepository;
 import com.onebuild.task.ProjectLockRepository;
 import com.onebuild.task.TaskEnums;
@@ -52,6 +54,7 @@ public class TriggerService {
     private final MergeTaskRepository mergeTaskRepository;
     private final ProjectLockRepository lockRepository;
     private final GitService gitService;
+    private final SvnService svnService;
     private final GitCommandRunner runner;
     private final ScriptExecutor scriptExecutor;
     private final StepExpressionEvaluator expressionEvaluator;
@@ -66,7 +69,8 @@ public class TriggerService {
                           StepCatalogService stepCatalogService,
                           ProjectRepository projectRepository, EnvironmentRepository environmentRepository,
                           MergeTaskRepository mergeTaskRepository, ProjectLockRepository lockRepository,
-                          GitService gitService, GitCommandRunner runner, ScriptExecutor scriptExecutor,
+                          GitService gitService, SvnService svnService, GitCommandRunner runner,
+                          ScriptExecutor scriptExecutor,
                           StepExpressionEvaluator expressionEvaluator,
                           EnvAssembler envAssembler, PersonalEnvService personalEnvService,
                           VerificationService verificationService, AuditService auditService,
@@ -79,6 +83,7 @@ public class TriggerService {
         this.mergeTaskRepository = mergeTaskRepository;
         this.lockRepository = lockRepository;
         this.gitService = gitService;
+        this.svnService = svnService;
         this.runner = runner;
         this.scriptExecutor = scriptExecutor;
         this.expressionEvaluator = expressionEvaluator;
@@ -431,6 +436,13 @@ public class TriggerService {
             if (category == TaskEnums.StepCategory.PRE.code()) {
                 Files.createDirectories(initDir);
                 root = initDir;
+            } else if (RepoType.of(project.getRepoType()) == RepoType.SVN) {
+                Files.createDirectories(gitService.home().resolve("tmp"));
+                temp = gitService.home().resolve("tmp")
+                        .resolve("test-" + project.getId() + "-" + System.nanoTime());
+                svnService.checkoutBaseForTest(project, temp);
+                root = temp;
+                remoteTemp = true;
             } else if (gitService.isRemote(project)) {
                 Files.createDirectories(gitService.home().resolve("tmp"));
                 temp = gitService.home().resolve("tmp")

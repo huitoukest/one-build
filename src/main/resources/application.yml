@@ -53,6 +53,13 @@ one-build:
     branch-prefix: auto_merge/
     max-branches: 20
     max-branch-name-length: 200
+  svn:
+    cli: svn                       # svn 可执行文件/命令（建议 Subversion >= 1.10）
+    branches-root: /branches       # SVN 自动目标路径根
+    poll:
+      enabled: true
+      interval-seconds: 60
+      max-revisions-per-cycle: 50
   project:
     recycle-retention-days: 30
   step:

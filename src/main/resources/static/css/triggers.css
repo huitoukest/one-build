@@ -166,6 +166,8 @@
 }
 .trg-endpoint-label { font-weight: 600; color: var(--ob-muted); white-space: nowrap; }
 .trg-code { font-family: Consolas, "Courier New", monospace; font-size: var(--fs-sm); word-break: break-all; }
+.trg-svn-hook { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--ob-border, #DEE2E6); }
+.trg-svn-hook pre { white-space: pre-wrap; word-break: break-word; max-width: 100%; }
 .trg-doc-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 24px; }
 .trg-doc-grid ul { margin: 4px 0; padding-left: 20px; color: var(--ob-text); font-size: var(--fs-sm); }
 .trg-doc-grid li { margin-bottom: 6px; }

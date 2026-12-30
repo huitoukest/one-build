@@ -94,9 +94,9 @@ public class BranchCleanupPolicyService {
 
     /** 返回项目有效策略视图（未配置时返回全局默认 configured=false）。 */
     public Map<String, Object> getPolicy(Long projectId) {
-        requireActiveProject(projectId);
+        Project project = requireActiveProject(projectId);
         BranchCleanupPolicy override = policyRepository.findByProjectId(projectId).orElse(null);
-        return view(projectId, resolve(override), override);
+        return view(projectId, resolve(project, override), override);
     }
 
     /** 校验并保存项目级覆盖策略；返回有效策略视图。 */
@@ -105,9 +105,9 @@ public class BranchCleanupPolicyService {
     }
 
     public Map<String, Object> savePolicy(Long projectId, PolicyRequest request) {
-        requireActiveProject(projectId);
+        Project project = requireActiveProject(projectId);
         BranchCleanupPolicy entity = policyRepository.findByProjectId(projectId).orElse(null);
-        EffectivePolicy current = resolve(entity);
+        EffectivePolicy current = resolve(project, entity);
         PolicyRequest req = request == null ? new PolicyRequest(null, null, null, null, null, null, null) : request;
         LocalDateTime now = LocalDateTime.now();
         boolean created = entity == null;
@@ -128,7 +128,7 @@ public class BranchCleanupPolicyService {
                 ? req.keepLatestCount() : current.keepLatestCount();
 
         EffectivePolicy validated = validate(enabled, retentionDays, timeBasis,
-                includeRegex, excludeRegex, triggerEvents, keepLatestCount);
+                includeRegex, excludeRegex, triggerEvents, keepLatestCount, project);
 
         entity.setEnabled(validated.enabled());
         entity.setRetentionDays(validated.retentionDays());
@@ -183,7 +183,7 @@ public class BranchCleanupPolicyService {
                 ? CleanupTriggerEvent.parseList(override.getTriggerEvents()) : defaults.triggerEvents();
         int keepLatestCount = override != null && override.getKeepLatestCount() != null
                 ? override.getKeepLatestCount() : defaults.keepLatestCount();
-        return build(enabled, retentionDays, timeBasis, normalizeRegex(includeRegex),
+        return build(project, enabled, retentionDays, timeBasis, normalizeRegex(includeRegex),
                 normalizeRegex(excludeRegex), events, keepLatestCount, defaults.dailyCron(), override != null);
     }
 
@@ -191,6 +191,13 @@ public class BranchCleanupPolicyService {
     public EffectivePolicy validate(boolean enabled, int retentionDays, String timeBasis,
                                     String includeRegex, String excludeRegex,
                                     Object triggerEvents, int keepLatestCount) {
+        return validate(enabled, retentionDays, timeBasis, includeRegex, excludeRegex,
+                triggerEvents, keepLatestCount, null);
+    }
+
+    public EffectivePolicy validate(boolean enabled, int retentionDays, String timeBasis,
+                                    String includeRegex, String excludeRegex,
+                                    Object triggerEvents, int keepLatestCount, Project project) {
         if (retentionDays < 1 || retentionDays > 3650) {
             throw ApiException.badRequest("保留天数必须在 1–3650 之间");
         }
@@ -204,18 +211,19 @@ public class BranchCleanupPolicyService {
         checkRegex(exclude, "排除正则");
         List<CleanupTriggerEvent> events = CleanupTriggerEvent.parseList(triggerEvents);
         CleanupDefaults.CleanupConfig defaults = CleanupDefaults.from(props);
-        return build(enabled, retentionDays, basis, include, exclude, events,
+        return build(project, enabled, retentionDays, basis, include, exclude, events,
                 keepLatestCount, defaults.dailyCron(), true);
     }
 
-    private EffectivePolicy build(boolean enabled, int retentionDays, CleanupTimeBasis timeBasis,
+    private EffectivePolicy build(Project project, boolean enabled, int retentionDays,
+                                  CleanupTimeBasis timeBasis,
                                   String includeRegex, String excludeRegex,
                                   List<CleanupTriggerEvent> events, int keepLatestCount,
                                   String dailyCron, boolean configured) {
         if (events.isEmpty()) {
             throw ApiException.badRequest("清理触发事件不能为空");
         }
-        String prefix = props.getMerge().getBranchPrefix();
+        String prefix = defaultIncludePrefix(project);
         String effectiveInclude = includeRegex == null || includeRegex.isBlank()
                 ? "^" + Pattern.quote(prefix == null ? "" : prefix) + ".*"
                 : includeRegex;
@@ -224,6 +232,17 @@ public class BranchCleanupPolicyService {
         return new EffectivePolicy(enabled, retentionDays, timeBasis, includeRegex, excludeRegex,
                 List.copyOf(events), keepLatestCount, dailyCron, configured,
                 effectiveInclude, includePattern, excludePattern);
+    }
+
+    private String defaultIncludePrefix(Project project) {
+        if (project != null
+                && com.onebuild.project.RepoType.of(project.getRepoType())
+                == com.onebuild.project.RepoType.SVN) {
+            String root = props.getSvn() == null ? null : props.getSvn().getBranchesRoot();
+            String dir = com.onebuild.svn.SvnPaths.targetPrefixDir(root, props.getMerge().getBranchPrefix());
+            return dir + "/";
+        }
+        return props.getMerge().getBranchPrefix();
     }
 
     private static void checkRegex(String regex, String label) {

@@ -11,6 +11,8 @@ import com.onebuild.environment.EnvironmentRepository;
 import com.onebuild.git.BranchNamingService;
 import com.onebuild.project.Project;
 import com.onebuild.project.ProjectRepository;
+import com.onebuild.project.RepoType;
+import com.onebuild.svn.SvnPaths;
 import com.onebuild.trigger.StepCatalogService;
 import com.onebuild.trigger.TriggerConfig;
 import com.onebuild.trigger.TriggerConfigRepository;
@@ -189,6 +191,8 @@ public class TaskService {
             task.setTriggerMrId(ctx.mrId());
             task.setTriggerDeliveryId(ctx.deliveryId());
             task.setTriggerParams(ctx.paramsJson());
+            task.setTriggerRevision(ctx.revision());
+            task.setTriggerChangedPaths(ctx.changedPaths());
         }
         persistWithLock(task, ownerId);
         orchestrator.runTriggerAsync(task.getId());
@@ -324,18 +328,28 @@ public class TaskService {
     }
 
     private List<String> validateSources(Project project, List<String> sources, boolean allowEmpty) {
-        List<String> normalized = branchNamingService.normalize(sources == null ? List.of() : sources);
+        boolean svn = RepoType.of(project.getRepoType()) == RepoType.SVN;
+        List<String> raw = sources == null ? List.of() : sources;
+        List<String> normalized;
+        if (svn) {
+            normalized = raw.stream().filter(s -> s != null && !s.isBlank())
+                    .map(SvnPaths::normalize).distinct().sorted().toList();
+        } else {
+            normalized = branchNamingService.normalize(raw);
+        }
         if (normalized.isEmpty()) {
             if (!allowEmpty) {
-                throw ApiException.badRequest("至少选择一个来源分支");
+                throw ApiException.badRequest(svn ? "至少选择一个来源路径" : "至少选择一个来源分支");
             }
             return normalized;
         }
         if (normalized.size() > props.getMerge().getMaxBranches()) {
-            throw ApiException.badRequest("来源分支数量超过上限: " + props.getMerge().getMaxBranches());
+            throw ApiException.badRequest((svn ? "来源路径" : "来源分支") + "数量超过上限: "
+                    + props.getMerge().getMaxBranches());
         }
-        if (normalized.contains(project.getBaseBranch())) {
-            throw ApiException.badRequest("基准分支不能作为来源分支");
+        String base = svn ? SvnPaths.normalize(project.getBaseBranch()) : project.getBaseBranch();
+        if (normalized.contains(base)) {
+            throw ApiException.badRequest(svn ? "基准路径不能作为来源路径" : "基准分支不能作为来源分支");
         }
         return normalized;
     }
@@ -396,6 +410,19 @@ public class TaskService {
         map.put("mergeFinishedAt", task.getMergeFinishedAt());
         map.put("finishedAt", task.getFinishedAt());
         map.put("autoCommitSha", task.getAutoCommitSha());
+        map.put("baseRevision", task.getBaseRevision());
+        map.put("targetRevision", task.getTargetRevision());
+        map.put("triggerRevision", task.getTriggerRevision());
+        map.put("triggerChangedPaths", task.getTriggerChangedPaths());
+        map.put("conflictSource", task.getConflictSource());
+        map.put("conflictFiles", task.getConflictFiles());
+        projectRepository.findById(task.getProjectId()).ifPresentOrElse(p -> {
+            map.put("projectRepoType", p.getRepoType());
+            map.put("projectRepoUrl", p.getRepoUrl());
+        }, () -> {
+            map.put("projectRepoType", null);
+            map.put("projectRepoUrl", null);
+        });
         map.put("createdByName", task.getCreatedByName());
         map.put("forceCancelled", Boolean.TRUE.equals(task.getForceCancelled()));
         map.put("triggerRuleId", task.getTriggerRuleId() == null ? null : String.valueOf(task.getTriggerRuleId()));

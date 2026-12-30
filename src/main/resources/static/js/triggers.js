@@ -3,7 +3,7 @@
 
     const SIZE = 20;
     const SUBTABS = ['triggers', 'trigger-history', 'trigger-tokens', 'trigger-webhook', 'trigger-openapi'];
-    const EVENT_TYPES = ['PUSH', 'TAG', 'MR_MERGED', 'CRON'];
+    const EVENT_TYPES = ['PUSH', 'TAG', 'MR_MERGED', 'CRON', 'SVN_COMMIT'];
 
     /** 6 段 Cron 预置（服务端默认时区执行）。 */
     const CRON_PRESETS = [
@@ -31,7 +31,8 @@
         WEBHOOK: 'WEBHOOK',
         CRON: 'CRON',
         OPEN_API: 'OPEN_API',
-        MANUAL: 'MANUAL'
+        MANUAL: 'MANUAL',
+        SVN_POLL: 'SVN_POLL'
     };
 
     const SCOPE_LABELS = {
@@ -240,6 +241,7 @@
         if (rule.tagFilter) { parts.push('tag: ' + rule.tagFilter); }
         if (rule.mrSourceFilter) { parts.push('src: ' + rule.mrSourceFilter); }
         if (rule.mrTargetFilter) { parts.push('target: ' + rule.mrTargetFilter); }
+        if (rule.pathFilter) { parts.push('path: ' + rule.pathFilter); }
         return parts.join(' · ');
     }
 
@@ -402,10 +404,45 @@
                 + 'value="' + esc(rule.mrTargetFilter || '') + '" placeholder="例如 main"></div>'
                 + '</div>';
         }
+        if (eventType === 'SVN_COMMIT') {
+            return '<div class="trg-field">'
+                + '<label for="trgFPathFilter" id="trgFPathFilterLabel">路径过滤（来源路径集合为空时必填）'
+                + '<span class="trg-req" id="trgFPathFilterReq" style="display:none">*</span></label>'
+                + '<input id="trgFPathFilter" type="text" autocomplete="off" maxlength="256" '
+                + 'value="' + esc(rule.pathFilter || '') + '" placeholder="例如 *.md 或 /branches/a1/docs/*" '
+                + 'aria-describedby="trgFPathFilterHint">'
+                + '<div id="trgFPathFilterHint" class="hint">通配：* 任意串、? 单字符；匹配 SVN 仓库根相对变更路径（如 /branches/a1/README.md）。'
+                + '来源路径集合非空时可留空（按来源路径前缀匹配）；为空时必须填写。</div>'
+                + '</div>';
+        }
         if (eventType === 'CRON') {
             return cronFieldHtml(rule);
         }
         return '<div class="hint">请先选择事件类型</div>';
+    }
+
+    function syncSvnPathFilterHint(root) {
+        const label = root.querySelector('#trgFPathFilterLabel');
+        const req = root.querySelector('#trgFPathFilterReq');
+        const hint = root.querySelector('#trgFPathFilterHint');
+        if (!label || !hint) {
+            return;
+        }
+        const sourceInput = root.querySelector('#trgFSourceBranches');
+        const hasSources = parseBranches(sourceInput ? sourceInput.value : '').length > 0;
+        if (req) {
+            req.style.display = hasSources ? 'none' : '';
+        }
+        if (hasSources) {
+            const err = root.querySelector('#trgFError');
+            if (err && err.textContent.includes('未填写来源路径集合时必须填写路径过滤')) {
+                err.textContent = '';
+            }
+        }
+        label.childNodes[0].nodeValue = '路径过滤（' + (hasSources ? '可选' : '必填') + '）';
+        hint.textContent = hasSources
+            ? '已填写来源路径集合，可留空；留空时按来源路径匹配变更路径（等于来源路径或位于其下）。通配：* 任意串、? 单字符。'
+            : '未填写来源路径集合时必须填写路径过滤（通配 * 任意串、? 单字符）；匹配 SVN 仓库根相对变更路径（如 /branches/a1/README.md）。';
     }
 
     function syncPushBranchHint(root) {
@@ -477,14 +514,14 @@
             + '<select id="trgFEnv" class="form-select"><option value="">请选择环境</option>' + envOptions + '</select></div>'
             + '</div>'
             + '<div class="trg-grid2">'
-            + '<div class="trg-field"><label for="trgFProject">项目（可选，与来源分支至少选一项）</label>'
-            + '<select id="trgFProject" class="form-select"><option value="">不绑定项目（仅来源分支）</option>'
+            + '<div class="trg-field"><label for="trgFProject">项目（可选，与来源分支/路径至少选一项）</label>'
+            + '<select id="trgFProject" class="form-select"><option value="">不绑定项目（仅来源分支/路径）</option>'
             + projectOptions + '</select></div>'
-            + '<div class="trg-field"><label for="trgFSourceBranches">来源分支集合（与项目至少选一项）</label>'
+            + '<div class="trg-field"><label for="trgFSourceBranches">来源分支 / 路径集合（与项目至少选一项）</label>'
             + '<input id="trgFSourceBranches" list="trgBranchOptions" type="text" autocomplete="off" '
-            + 'value="' + esc(sourceText) + '" placeholder="例如 feature/a, feature/b">'
+            + 'value="' + esc(sourceText) + '" placeholder="Git：feature/a, feature/b；SVN：/branches/a1, /branches/a2">'
             + '<datalist id="trgBranchOptions"></datalist>'
-            + '<div id="trgFBranchHint" class="hint">选择项目后自动加载可选分支，仍支持手动输入。</div></div>'
+            + '<div id="trgFBranchHint" class="hint">选择项目后自动加载可选分支/路径，仍支持手动输入（逗号分隔）。</div></div>'
             + '</div>'
             + '<div class="trg-field"><span class="trg-label">事件类型（单选）<span class="trg-req">*</span></span>'
             + '<div class="trg-radios">' + radios + '</div></div>'
@@ -518,6 +555,16 @@
             const dynamic = root.querySelector('#trgFDynamic');
             dynamic.innerHTML = dynamicFilterHtml(currentEventType(), r);
             syncPushBranchHint(root);
+            syncSvnPathFilterHint(root);
+            const pathFilterInput = dynamic.querySelector('#trgFPathFilter');
+            if (pathFilterInput) {
+                pathFilterInput.addEventListener('input', function () {
+                    const err = root.querySelector('#trgFError');
+                    if (err && pathFilterInput.value.trim()) {
+                        err.textContent = '';
+                    }
+                });
+            }
             if (currentEventType() === 'CRON') {
                 const cronInput = root.querySelector('#trgFCron');
                 const previewBox = root.querySelector('#trgFCronPreview');
@@ -551,9 +598,11 @@
         if (sourceInput) {
             sourceInput.addEventListener('input', function () {
                 syncPushBranchHint(root);
+                syncSvnPathFilterHint(root);
             });
         }
         syncPushBranchHint(root);
+        syncSvnPathFilterHint(root);
 
         const projectSelect = root.querySelector('#trgFProject');
         projectSelect.addEventListener('change', function () {
@@ -570,10 +619,10 @@
         if (!list) { return; }
         if (!projectId) {
             list.innerHTML = '';
-            if (hint) { hint.textContent = '选择项目后自动加载可选分支，仍支持手动输入。'; }
+            if (hint) { hint.textContent = '选择项目后自动加载可选分支/路径，仍支持手动输入。'; }
             return;
         }
-        if (hint) { hint.textContent = '正在加载项目分支…'; }
+        if (hint) { hint.textContent = '正在加载项目分支/路径…'; }
         try {
             const data = await OB.api('/api/projects/' + encodeURIComponent(projectId)
                 + '/branches?page=0&size=200');
@@ -584,12 +633,12 @@
             }).join('');
             if (hint) {
                 hint.textContent = items.length
-                    ? '已加载 ' + items.length + ' 个可选分支，也可手动输入多个分支（逗号分隔）。'
-                    : '暂无可加载分支，仍支持手动输入。';
+                    ? '已加载 ' + items.length + ' 个可选分支/路径，也可手动输入多个（逗号分隔）。'
+                    : '暂无可加载分支/路径，仍支持手动输入。';
             }
         } catch (e) {
             list.innerHTML = '';
-            if (hint) { hint.textContent = '分支建议加载失败，仍支持手动输入。'; }
+            if (hint) { hint.textContent = '分支/路径建议加载失败，仍支持手动输入。'; }
         }
     }
 
@@ -625,7 +674,7 @@
             return;
         }
         if (!projectId && !sourceBranches.length) {
-            fail('项目与来源分支集合至少选择一项');
+            fail('项目与来源分支/路径集合至少选择一项');
             return;
         }
         if (!eventType) {
@@ -642,6 +691,7 @@
             tagFilter: '',
             mrSourceFilter: '',
             mrTargetFilter: '',
+            pathFilter: '',
             cronExpression: '',
             enabled: enabled
         };
@@ -659,6 +709,12 @@
             body.mrTargetFilter = formValue(root, 'trgFMrTargetFilter');
             if (!body.mrSourceFilter && !body.mrTargetFilter) {
                 fail('MR_MERGED 事件至少填写来源或目标分支过滤');
+                return;
+            }
+        } else if (eventType === 'SVN_COMMIT') {
+            body.pathFilter = formValue(root, 'trgFPathFilter');
+            if (!body.pathFilter && !sourceBranches.length) {
+                fail('SVN_COMMIT 事件未填写来源路径集合时必须填写路径过滤');
                 return;
             }
         } else if (eventType === 'CRON') {
@@ -1376,6 +1432,23 @@
         el('trgPlatformBody').innerHTML = '<div class="trg-doc-item"><h4>' + esc(doc.title) + ' 鉴权方式</h4>'
             + '<p>' + esc(doc.auth) + '</p>'
             + '<h4>事件配置</h4><p>' + esc(doc.events) + '</p></div>';
+        const svnUrl = el('trgSvnHookUrl');
+        if (svnUrl) {
+            svnUrl.textContent = location.origin + '/api/webhooks/svn';
+        }
+        const tpl = el('trgSvnHookTemplate');
+        if (tpl) {
+            tpl.textContent = '#!/bin/sh\n'
+                + 'REPOS="$1"\n'
+                + 'REV="$2"\n'
+                + 'TOKEN="<触发令牌>"\n'
+                + 'curl -sS --max-time 10 -o /dev/null -X POST \\\n'
+                + '  "' + location.origin + '/api/webhooks/svn" \\\n'
+                + '  -H "Authorization: Bearer $TOKEN" \\\n'
+                + '  -H "Content-Type: application/json" \\\n'
+                + '  -d "{\\"projectId\\":<项目ID>,\\"repository\\":\\"$REPOS\\",\\"revision\\":${REV}}" \\\n'
+                + '  || true';
+        }
     }
 
     function setOpenApiUrl() {
@@ -1502,6 +1575,12 @@
         el('trgWebhookCopy').addEventListener('click', function () {
             OB.copyText(el('trgWebhookUrl').textContent);
         });
+        const svnHookCopy = el('trgSvnHookUrlCopy');
+        if (svnHookCopy) {
+            svnHookCopy.addEventListener('click', function () {
+                OB.copyText(el('trgSvnHookUrl').textContent);
+            });
+        }
         el('trgOpenApiCopy').addEventListener('click', function () {
             OB.copyText(el('trgOpenApiUrl').textContent);
         });

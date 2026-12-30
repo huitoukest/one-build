@@ -118,6 +118,24 @@ class SchemaMigrationTest {
         assertEquals(1, jdbc.queryForObject(
                 "select count(*) from schema_version where version = 5", Integer.class));
         assertEquals(1, jdbc.queryForObject(
+                "select count(*) from schema_version where version = 6", Integer.class));
+        assertTrue(jdbc.queryForObject(
+                "select count(*) from information_schema.columns "
+                        + "where table_schema = 'PUBLIC' and table_name = 'TRIGGER_RULE' and column_name = 'PATH_FILTER'",
+                Integer.class) == 1);
+        assertTrue(jdbc.queryForObject(
+                "select count(*) from information_schema.columns "
+                        + "where table_schema = 'PUBLIC' and table_name = 'MERGE_TASK' and column_name = 'TRIGGER_REVISION'",
+                Integer.class) == 1);
+        assertTrue(jdbc.queryForObject(
+                "select count(*) from information_schema.columns "
+                        + "where table_schema = 'PUBLIC' and table_name = 'MERGE_TASK' and column_name = 'CONFLICT_SOURCE'",
+                Integer.class) == 1);
+        assertTrue(jdbc.queryForObject(
+                "select count(*) from information_schema.columns "
+                        + "where table_schema = 'PUBLIC' and table_name = 'PROJECT' and column_name = 'SVN_LAST_REVISION'",
+                Integer.class) == 1);
+        assertEquals(1, jdbc.queryForObject(
                 "select count(*) from information_schema.tables "
                         + "where table_schema = 'PUBLIC' and table_name = 'BRANCH_CLEANUP_POLICY'",
                 Integer.class));

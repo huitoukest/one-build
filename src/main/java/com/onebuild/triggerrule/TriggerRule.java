@@ -28,6 +28,7 @@ public class TriggerRule {
     private String tagFilter;
     private String mrSourceFilter;
     private String mrTargetFilter;
+    private String pathFilter;
     private String cronExpression;
     private String conditionKey;
     private Boolean enabled;

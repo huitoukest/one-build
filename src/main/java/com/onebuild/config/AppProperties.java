@@ -13,6 +13,7 @@ public class AppProperties {
     private Git git = new Git();
     private Workspace workspace = new Workspace();
     private Merge merge = new Merge();
+    private Svn svn = new Svn();
     private Step step = new Step();
     private Trigger trigger = new Trigger();
     private Init init = new Init();
@@ -70,6 +71,23 @@ public class AppProperties {
         private String branchPrefix = "auto_merge/";
         private int maxBranches = 20;
         private int maxBranchNameLength = 200;
+    }
+
+    /** SVN 全链路配置（Sprint 2.6）。 */
+    @Data
+    public static class Svn {
+        /** svn 可执行命令/绝对路径（建议 Subversion >= 1.10）。 */
+        private String cli = "svn";
+        /** 自动目标路径根（仓库根相对路径，带前导 /）。 */
+        private String branchesRoot = "/branches";
+        private Poll poll = new Poll();
+
+        @Data
+        public static class Poll {
+            private boolean enabled = true;
+            private int intervalSeconds = 60;
+            private int maxRevisionsPerCycle = 50;
+        }
     }
 
     @Data

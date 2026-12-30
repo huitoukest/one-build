@@ -11,6 +11,8 @@ import com.onebuild.git.GitService;
 import com.onebuild.git.GitService.BranchRef;
 import com.onebuild.project.Project;
 import com.onebuild.project.ProjectRepository;
+import com.onebuild.repo.RepoProvider;
+import com.onebuild.repo.RepoProviderRegistry;
 import com.onebuild.task.MergeTask;
 import com.onebuild.task.MergeTaskRepository;
 import com.onebuild.task.ProjectLock;
@@ -53,6 +55,7 @@ public class BranchCleanupService {
     private final AppProperties props;
     private final TaskLogWriter logWriter;
     private final ApplicationContext context;
+    private final RepoProviderRegistry repoProviders;
 
     public BranchCleanupService(ProjectRepository projectRepository, GitService gitService,
                                 AutoBranchRepository autoBranchRepository,
@@ -62,7 +65,20 @@ public class BranchCleanupService {
                                 BranchCacheService branchCache,
                                 AppProperties props) {
         this(projectRepository, gitService, autoBranchRepository, policyService, taskRepository,
-                lockRepository, branchCache, props, null, null);
+                lockRepository, branchCache, props, null, null, null);
+    }
+
+    public BranchCleanupService(ProjectRepository projectRepository, GitService gitService,
+                                AutoBranchRepository autoBranchRepository,
+                                BranchCleanupPolicyService policyService,
+                                MergeTaskRepository taskRepository,
+                                ProjectLockRepository lockRepository,
+                                BranchCacheService branchCache,
+                                AppProperties props,
+                                TaskLogWriter logWriter,
+                                ApplicationContext context) {
+        this(projectRepository, gitService, autoBranchRepository, policyService, taskRepository,
+                lockRepository, branchCache, props, logWriter, context, null);
     }
 
     @Autowired
@@ -74,7 +90,8 @@ public class BranchCleanupService {
                                 BranchCacheService branchCache,
                                 AppProperties props,
                                 TaskLogWriter logWriter,
-                                ApplicationContext context) {
+                                ApplicationContext context,
+                                RepoProviderRegistry repoProviders) {
         this.projectRepository = projectRepository;
         this.gitService = gitService;
         this.autoBranchRepository = autoBranchRepository;
@@ -85,6 +102,11 @@ public class BranchCleanupService {
         this.props = props;
         this.logWriter = logWriter;
         this.context = context;
+        this.repoProviders = repoProviders;
+    }
+
+    private RepoProvider provider(Project project) {
+        return repoProviders == null ? null : repoProviders.forProject(project);
     }
 
     /** 只读预览：不获取系统锁、不删除 Git/DB 数据。 */
@@ -194,9 +216,10 @@ public class BranchCleanupService {
                                String currentAutoBranch, Long excludeTaskId, boolean dryRun) {
         ZoneId zone = zone();
         LocalDateTime now = LocalDateTime.now(zone);
-        List<BranchRef> refs = dryRun
-                ? gitService.listAllRefsReadOnly(project)
-                : gitService.listAllRefs(project);
+        RepoProvider provider = provider(project);
+        List<BranchRef> refs = provider != null
+                ? provider.listTargetRefs(project, dryRun)
+                : (dryRun ? gitService.listAllRefsReadOnly(project) : gitService.listAllRefs(project));
         Map<String, AutoBranch> records = indexRecords(project.getId());
         Map<String, String> protectedBranches = protectedReasons(project, currentAutoBranch, excludeTaskId);
 
@@ -285,9 +308,12 @@ public class BranchCleanupService {
     private CleanupRunResult execute(Project project, String event, Evaluation evaluation, MergeTask task) {
         List<CleanupRunResult.DeletedBranch> deleted = new ArrayList<>();
         List<CleanupRunResult.DeletedBranch> failed = new ArrayList<>();
+        RepoProvider provider = provider(project);
         for (String branch : evaluation.eligibleBranches()) {
             try {
-                if (gitService.isRemote(project)) {
+                if (provider != null) {
+                    provider.deleteTarget(project, branch);
+                } else if (gitService.isRemote(project)) {
                     gitService.deleteRemoteBranch(project, branch);
                 } else {
                     gitService.deleteLocalBranch(project, branch);
@@ -363,7 +389,9 @@ public class BranchCleanupService {
         Map<String, String> protectedMap = new LinkedHashMap<>();
         putIfPresent(protectedMap, project.getBaseBranch(), "protected-base");
         putIfPresent(protectedMap, currentAutoBranch, "protected-current");
-        String head = gitService.currentHeadBranch(project);
+        RepoProvider provider = provider(project);
+        String head = provider != null ? provider.currentHeadBranch(project)
+                : gitService.currentHeadBranch(project);
         putIfPresent(protectedMap, head, "protected-head");
         if (excludeTaskId != null) {
             taskRepository.findById(excludeTaskId)

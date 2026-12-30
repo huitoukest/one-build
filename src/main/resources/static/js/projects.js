@@ -95,8 +95,31 @@
         return {
             FILE_PATH: '文件路径',
             GIT_HTTP: 'Git HTTP（HTTPS/HTTP）',
-            GIT_SSH: 'Git SSH'
+            GIT_SSH: 'Git SSH',
+            SVN: 'SVN'
         }[type] || type || '-';
+    }
+
+    function isSvnProject(project) {
+        return !!project && project.repoType === 'SVN';
+    }
+
+    function isSvnTask(task) {
+        return !!(task && (task.projectRepoType === 'SVN'
+            || (state.project && state.project.repoType === 'SVN')));
+    }
+
+    function branchNoun() {
+        return isSvnProject(state.project) ? '路径' : '分支';
+    }
+
+    function svnUrlFor(repoUrl, path) {
+        const base = String(repoUrl || '').replace(/\/+$/, '');
+        const p = String(path || '').trim();
+        if (!p || p === '/') {
+            return base;
+        }
+        return base + (p.startsWith('/') ? p : '/' + p);
     }
 
     const STEP_CATEGORY_LABELS = {1: '预处理', 2: '自动处理', 3: '自定义步骤', 4: '结束前步骤'};
@@ -400,10 +423,26 @@
         el('pjRepo').textContent = project.repoUrl || '-';
         el('pjRepoType').textContent = repoTypeLabel(project.repoType);
         const autoPush = project.autoPush !== false;
-        el('pjAutoPush').textContent = project.repoType === 'FILE_PATH'
-            ? (autoPush ? '开启（FILE_PATH 不适用：仅本地写回）' : '关闭（FILE_PATH 不适用：仅本地写回）')
-            : (autoPush ? '开启' : '关闭（目标仅本地 bare 缓存）');
+        const svn = isSvnProject(project);
+        el('pjAutoPush').textContent = svn
+            ? '开启（SVN 不适用：始终提交目标路径）'
+            : (project.repoType === 'FILE_PATH'
+                ? (autoPush ? '开启（FILE_PATH 不适用：仅本地写回）' : '关闭（FILE_PATH 不适用：仅本地写回）')
+                : (autoPush ? '开启' : '关闭（目标仅本地 bare 缓存）'));
         el('pjBase').textContent = project.baseBranch || '-';
+        el('pjBaseLabel').textContent = svn ? '基准路径' : '基准分支';
+        el('pjAutoBranchLabel').textContent = svn ? '当前目标路径' : '当前目标分支';
+        el('pjCopyBranch').textContent = svn ? '复制目标路径' : '复制目标分支';
+        el('pjSourceTitleText').textContent = svn ? '来源路径' : '来源分支';
+        el('pjBranchTableTitle').textContent = svn ? '来源路径表' : '来源分支表';
+        el('pjBranchColName').textContent = svn ? '路径' : '分支';
+        el('pjBranchCacheHint').textContent = svn
+            ? '路径列表来自服务端缓存，可手动刷新；可点击「路径浏览」浏览 trunk/branches/tags 并选入来源。'
+            : '分支列表来自服务端缓存，可手动刷新。';
+        const browseBtn = el('pjSvnBrowse');
+        if (browseBtn) {
+            browseBtn.style.display = svn ? '' : 'none';
+        }
         el('pjLock').innerHTML = (project.busy || state.busy)
             ? '<span class="ob-badge busy">忙碌 · 任务 #' + esc(state.currentTaskId || '-') + '</span>'
             : '<span class="ob-badge ok">空闲</span>';
@@ -434,7 +473,9 @@
         if (!task || !task.taskId) {
             box.className = 'pj-branch-note';
             box.textContent = state.project
-                ? '该环境暂无部署记录（默认基分支 ' + (state.project.baseBranch || 'master') + '）'
+                ? (isSvnProject(state.project) ? '该环境暂无部署记录（默认基准路径 '
+                    : '该环境暂无部署记录（默认基分支 ')
+                    + (state.project.baseBranch || (isSvnProject(state.project) ? '/trunk' : 'master')) + '）'
                 : '';
             return;
         }
@@ -453,10 +494,11 @@
         const sources = Array.isArray(task.sourceBranches) ? task.sourceBranches : [];
         box.className = 'pj-branch-note ' + (ok ? 'ok' : 'bad');
         box.textContent = '最近一次 #' + task.taskId + ' · ' + label
-            + (sources.length ? '' : ' · 基分支')
+            + (sources.length ? '' : (isSvnProject(state.project) ? ' · 基准路径' : ' · 基分支'))
             + (task.environmentName ? ' · ' + task.environmentName : '')
             + '（' + time(task.finishedAt || task.createdAt) + '）'
-            + (ok ? '' : '；该分支是最近一次任务的目标分支，不代表已部署成功');
+            + (ok ? '' : '；该' + branchNoun() + '是最近一次任务的'
+                + (isSvnProject(state.project) ? '目标路径' : '目标分支') + '，不代表已部署成功');
     }
 
     async function loadAvailability(id) {
@@ -558,8 +600,11 @@
                 box.innerHTML = OB.loading('正在加载选入…');
                 return;
             }
-            const base = state.project ? (state.project.baseBranch || 'master') : 'master';
-            box.innerHTML = '<span class="hint">未选择来源分支（默认部署基分支 '
+            const base = state.project
+                ? (state.project.baseBranch || (isSvnProject(state.project) ? '/trunk' : 'master'))
+                : 'master';
+            box.innerHTML = '<span class="hint">未选择来源'
+                + (isSvnProject(state.project) ? '路径（默认部署基准路径 ' : '分支（默认部署基分支 ')
                 + esc(base) + '）</span>';
             return;
         }
@@ -607,10 +652,10 @@
             if (refresh) {
                 // 刷新失败保留旧列表并提示错误，不清空缓存视图
                 state.branches = previous;
-                OB.toast('刷新分支失败：' + (e.message || '保留旧列表'), true);
+                OB.toast('刷新' + branchNoun() + '失败：' + (e.message || '保留旧列表'), true);
             } else {
                 state.branches = [];
-                state.branchError = e.message || '分支列表加载失败';
+                state.branchError = e.message || (branchNoun() + '列表加载失败');
             }
         } finally {
             if (state.project && state.project.id === projectId) {
@@ -623,7 +668,9 @@
     function renderBranches() {
         const body = el('pjBranchBody');
         if (state.branchesLoading) {
-            body.innerHTML = OB.tableLoading(4, '正在加载分支列表…');
+            body.innerHTML = isSvnProject(state.project)
+                ? OB.tableLoading(4, '正在加载路径列表…')
+                : OB.tableLoading(4, '正在加载分支列表…');
             el('pjBranchPager').innerHTML = '';
             return;
         }
@@ -633,7 +680,7 @@
             return;
         }
         if (!state.branches.length) {
-            body.innerHTML = '<tr><td colspan="4" class="hint">无分支</td></tr>';
+            body.innerHTML = '<tr><td colspan="4" class="hint">无' + branchNoun() + '</td></tr>';
             el('pjBranchPager').innerHTML = '';
             return;
         }
@@ -799,7 +846,9 @@
         } else if (!envOk) {
             hint = '该环境没有启用的步骤，无法部署';
         } else if (!state.selected.size) {
-            hint = '未选择来源分支：将直接部署基分支 ' + ((project && project.baseBranch) || 'master');
+            hint = isSvnProject(project)
+                ? '未选择来源路径：将直接部署基准路径 ' + ((project && project.baseBranch) || '/trunk')
+                : '未选择来源分支：将直接部署基分支 ' + ((project && project.baseBranch) || 'master');
         }
         el('pjDeployHint').textContent = hint;
     }
@@ -950,7 +999,7 @@
         if (task.conflictBranch) {
             return task.conflictBranch;
         }
-        const match = /合并冲突[:：]\s*(?:冲突分支\s*)?([^\s]+)/.exec(task.errorMsg || '');
+        const match = /合并冲突[:：]\s*(?:冲突(?:分支|来源路径)\s*)?([^\s]+)/.exec(task.errorMsg || '');
         return match ? match[1] : '';
     }
 
@@ -981,24 +1030,46 @@
         const box = el('pjConflictBox');
         const taskId = (task.id !== null && task.id !== undefined) ? task.id : (task.taskId || '-');
         const conflictBranch = conflictBranchOf(task);
-        const head = '<div class="pj-conflict-meta"><span><b>目标分支：</b>'
+        const svn = isSvnTask(task);
+        const noun = svn ? '路径' : '分支';
+        const head = '<div class="pj-conflict-meta"><span><b>目标' + noun + '：</b>'
             + esc(task.autoBranch || '-') + '</span>'
             + (conflictBranch
-                ? '<span><b>冲突分支：</b><span class="pj-conflict-branch">' + esc(conflictBranch) + '</span></span>'
+                ? '<span><b>冲突' + (svn ? '来源路径' : '分支') + '：</b><span class="pj-conflict-branch">'
+                    + esc(conflictBranch) + '</span></span>'
                 : '')
-            + '<span><b>来源分支：</b>' + esc(sourceBranchesText(task)) + '</span></div>';
+            + (svn && task.conflictFiles
+                ? '<span><b>冲突文件：</b>' + esc(task.conflictFiles) + '</span>' : '')
+            + (svn && task.baseRevision != null
+                ? '<span><b>基准/目标修订：</b>r' + esc(task.baseRevision)
+                    + (task.targetRevision != null ? ' → r' + esc(task.targetRevision) : '') + '</span>'
+                : '')
+            + '<span><b>来源' + noun + '：</b>' + esc(sourceBranchesText(task)) + '</span></div>';
         if (isConflict(task)) {
-            const target = task.autoBranch || '<目标分支>';
-            const source = conflictBranch || '<冲突分支>';
-            const commands = [
-                'git fetch origin',
-                'git checkout -B ' + target + ' origin/' + target,
-                'git merge origin/' + source,
-                '# 手动解决冲突后',
-                'git add .',
-                'git commit -m "resolve conflict"',
-                'git push origin ' + target
-            ].join('\n');
+            const target = task.autoBranch || (svn ? '<目标路径>' : '<目标分支>');
+            const source = conflictBranch || (svn ? '<冲突来源路径>' : '<冲突分支>');
+            let commands;
+            if (svn) {
+                const repoUrl = (state.project && state.project.repoUrl) || '<仓库URL>';
+                commands = [
+                    'svn checkout ' + svnUrlFor(repoUrl, target) + ' svn-work',
+                    'cd svn-work',
+                    'svn merge --accept postpone ' + svnUrlFor(repoUrl, source),
+                    '# 手动解决冲突后',
+                    'svn resolve --accept working <冲突文件>',
+                    'svn commit -m "resolve merge conflict for ' + target + '"'
+                ].join('\n');
+            } else {
+                commands = [
+                    'git fetch origin',
+                    'git checkout -B ' + target + ' origin/' + target,
+                    'git merge origin/' + source,
+                    '# 手动解决冲突后',
+                    'git add .',
+                    'git commit -m "resolve conflict"',
+                    'git push origin ' + target
+                ].join('\n');
+            }
             const detail = task.errorMsg
                 ? '<div class="pj-conflict-detail"><b>冲突信息：</b>' + esc(task.errorMsg) + '</div>'
                 : '';
@@ -1007,13 +1078,19 @@
                 + detail
                 + '<div><b>处理步骤</b></div>'
                 + '<ol class="pj-conflict-steps">'
-                + '<li>已中止冲突中的合并：目标分支本地与远端保留冲突分支之前已合入的版本，不含冲突标记。</li>'
-                + '<li>冲突分支：<b>' + esc(conflictBranch || '-') + '</b>；按下方命令拉取目标分支并合并该分支，'
-                + '解决冲突后提交推送。</li>'
-                + '<li>重新点击「部署 / 触发」重试：已合入来源自动跳过，已选来源分支保持不变。</li>'
+                + '<li>' + (svn
+                    ? '已回退冲突来源的未提交合并：目标路径保留冲突前已合入并提交的前缀，未提交冲突内容与冲突标记。'
+                    : '已中止冲突中的合并：目标分支本地与远端保留冲突分支之前已合入的版本，不含冲突标记。') + '</li>'
+                + '<li>冲突' + (svn ? '来源路径' : '分支') + '：<b>' + esc(conflictBranch || '-') + '</b>；'
+                + (svn ? '按下方命令检出目标路径并合并该来源路径，手动解决冲突后 resolve 并 commit。'
+                    : '按下方命令拉取目标分支并合并该分支，解决冲突后提交推送。') + '</li>'
+                + '<li>重新点击「部署 / 触发」重试：已合入来源自动跳过（SVN 基于 svn:mergeinfo），已选来源'
+                + noun + '保持不变。</li>'
                 + '</ol>'
-                + '<div class="pj-conflict-warn">禁止 force push；若遇 denyCurrentBranch，'
-                + '请在源仓库切换分支或调整 receive.denyCurrentBranch。</div>'
+                + '<div class="pj-conflict-warn">' + (svn
+                    ? '禁止 --force；解决冲突时保留 svn:mergeinfo，不要使用 --ignore-ancestry。'
+                    : '禁止 force push；若遇 denyCurrentBranch，请在源仓库切换分支或调整 receive.denyCurrentBranch。')
+                + '</div>'
                 + '<details><summary>处理命令</summary><pre>' + esc(commands) + '</pre></details>';
             box.style.display = '';
             return;
@@ -1023,7 +1100,7 @@
                 + esc(terminalLabel(task)) + ' · 任务 #' + esc(taskId) + '</div>'
                 + head
                 + (task.errorMsg ? '<div class="pj-conflict-detail">' + esc(task.errorMsg) + '</div>' : '')
-                + '<div>请查看部署日志定位失败步骤；已选来源分支保持不变，可修正后重试。</div>';
+                + '<div>请查看部署日志定位失败步骤；已选来源' + noun + '保持不变，可修正后重试。</div>';
             box.style.display = '';
             return;
         }
@@ -1123,8 +1200,10 @@
                 el('pjFName').value = project.name || '';
                 el('pjFRepo').value = project.repoUrl || '';
                 el('pjFRepoType').value = project.repoType || 'FILE_PATH';
-                el('pjFBase').value = project.baseBranch || 'master';
-                el('pjFAutoPush').checked = project.autoPush !== false;
+                el('pjFRepoType').setAttribute('data-last-type', project.repoType || 'FILE_PATH');
+                el('pjFBase').value = project.baseBranch
+                    || (project.repoType === 'SVN' ? '/trunk' : 'master');
+                el('pjFAutoPush').checked = project.repoType === 'SVN' || project.autoPush !== false;
                 el('pjFCredential').value = project.credentialId == null
                     ? '' : String(project.credentialId);
                 state.formBusy = !!project.busy;
@@ -1138,6 +1217,7 @@
             el('pjFName').value = '';
             el('pjFRepo').value = '';
             el('pjFRepoType').value = 'FILE_PATH';
+            el('pjFRepoType').setAttribute('data-last-type', 'FILE_PATH');
             el('pjFBase').value = 'master';
             el('pjFAutoPush').checked = true;
             el('pjFCredential').value = '';
@@ -1156,19 +1236,28 @@
         el('pjFRepoType').disabled = !state.formEnabled;
         el('pjValidate').disabled = !state.formEnabled || state.formBusy;
         el('pjFormSubmit').disabled = !state.formEnabled;
-        const filePath = el('pjFRepoType').value === 'FILE_PATH';
-        el('pjFAutoPush').disabled = !!lockTarget || filePath;
+        const type = el('pjFRepoType').value;
+        const filePath = type === 'FILE_PATH';
+        const svn = type === 'SVN';
+        el('pjFBaseLabel').textContent = svn ? '基准路径' : '基准分支';
+        el('pjFBase').placeholder = svn ? '/trunk' : 'master';
+        el('pjFAutoPush').disabled = !!lockTarget || filePath || svn;
+        if (svn) {
+            el('pjFAutoPush').checked = true;
+        }
         const pushHint = el('pjFAutoPushHint');
         if (pushHint) {
-            pushHint.textContent = filePath
-                ? '文件路径（FILE_PATH）不适用自动推送，仍会本地写回目标分支供准备使用。'
-                : (lockTarget ? '忙碌或禁用时不可修改自动推送开关。'
-                    : '默认开启；仅远程项目生效，映射内置 AUTO3。');
+            pushHint.textContent = svn
+                ? 'SVN 不适用自动推送（始终提交目标路径），无需设置。'
+                : (filePath
+                    ? '文件路径（FILE_PATH）不适用自动推送，仍会本地写回目标分支供准备使用。'
+                    : (lockTarget ? '忙碌或禁用时不可修改自动推送开关。'
+                        : '默认开启；仅远程项目生效，映射内置 AUTO3。'));
         }
         if (!state.formEnabled) {
             el('pjValidateMsg').textContent = '项目已禁用，只能查看';
         } else if (state.formBusy) {
-            el('pjValidateMsg').textContent = '项目忙碌：仓库地址 / 基准分支 / 凭证不可修改';
+            el('pjValidateMsg').textContent = '项目忙碌：仓库地址 / 基准' + (svn ? '路径' : '分支') + ' / 凭证不可修改';
         }
     }
 
@@ -1201,13 +1290,21 @@
             return;
         }
         const credential = el('pjFCredential').value;
+        const type = el('pjFRepoType').value;
+        const svn = type === 'SVN';
+        const baseRaw = el('pjFBase').value.trim();
+        const baseBranch = baseRaw || (svn ? '/trunk' : 'master');
+        if (svn && baseBranch.charAt(0) !== '/') {
+            OB.toast('SVN 基准路径需为仓库根相对路径（如 /trunk）', true);
+            return;
+        }
         const body = {
             name: name,
             repoUrl: repoUrl,
-            repoType: el('pjFRepoType').value,
+            repoType: type,
             credentialId: credential ? Number(credential) : null,
-            baseBranch: el('pjFBase').value.trim() || 'master',
-            autoPush: el('pjFAutoPush').checked
+            baseBranch: baseBranch,
+            autoPush: svn ? true : el('pjFAutoPush').checked
         };
         try {
             const saved = state.formMode === 'new'
@@ -1571,24 +1668,44 @@
     }
 
     function showConflictHelp() {
-        const body = '<div class="pj-modal-info">冲突原因：来源分支与目标分支存在并行提交，'
-            + '自动合并中止当前冲突分支的合并；目标分支本地与远端保留此前已合入的版本，'
-            + '停在冲突分支之前。</div>'
-            + '<div class="pj-modal-rule">处理步骤</div>'
-            + '<ol class="pj-modal-list">'
-            + '<li>安全中止：只中止冲突中的分支合并，成功合入的来源已保留，不含冲突标记。</li>'
-            + '<li>拉取目标分支，合并冲突分支并本地解决冲突后提交推送。</li>'
-            + '<li>重新触发部署/重试合并：已合入来源自动跳过，继续后续来源。</li>'
-            + '</ol>'
-            + '<button type="button" id="pjConflictCmd" class="btn ob-btn">查看处理命令</button>'
-            + '<div class="pj-modal-rule">业务规则</div>'
-            + '<ul class="pj-modal-list">'
-            + '<li>冲突分支单独标记，目标分支停在冲突分支之前。</li>'
-            + '<li>本地解决后重试。</li><li>禁止 force push。</li>'
-            + '</ul>'
-            + '<div class="pj-modal-rule">错误排查</div>'
-            + '<div class="pj-modal-warn">denyCurrentBranch：目标分支为源仓库当前检出分支时 push 被拒；'
-            + '请在源仓库切换分支或调整 receive.denyCurrentBranch。</div>';
+        const svn = isSvnProject(state.project);
+        const body = svn
+            ? '<div class="pj-modal-info">冲突原因：来源路径与目标路径存在并行修改，'
+                + 'svn merge 检测到内容/属性/树冲突；工具已 revert 本次未提交合并，'
+                + '目标路径保留此前已合入并提交的前缀，不提交冲突标记。</div>'
+                + '<div class="pj-modal-rule">处理步骤</div>'
+                + '<ol class="pj-modal-list">'
+                + '<li>冲突来源未提交：目标路径停在冲突前已提交前缀，不含冲突标记。</li>'
+                + '<li>检出目标路径，合并冲突来源路径，svn resolve --accept working 后 commit。</li>'
+                + '<li>重新触发部署/重试：基于 svn:mergeinfo 自动跳过已合入来源，继续剩余来源。</li>'
+                + '</ol>'
+                + '<button type="button" id="pjConflictCmd" class="btn ob-btn">查看处理命令</button>'
+                + '<div class="pj-modal-rule">业务规则</div>'
+                + '<ul class="pj-modal-list">'
+                + '<li>不自动解决冲突，不提交冲突内容/冲突标记。</li>'
+                + '<li>本地解决并保留 mergeinfo 后重试。</li><li>禁止 --force / 合并使用 --ignore-ancestry。</li>'
+                + '</ul>'
+                + '<div class="pj-modal-rule">提示</div>'
+                + '<div class="pj-modal-warn">解决冲突后请提交到目标路径并保留 svn:mergeinfo，'
+                + '再回到本工具重试；不要使用 --force 覆盖远端提交。</div>'
+            : '<div class="pj-modal-info">冲突原因：来源分支与目标分支存在并行提交，'
+                + '自动合并中止当前冲突分支的合并；目标分支本地与远端保留此前已合入的版本，'
+                + '停在冲突分支之前。</div>'
+                + '<div class="pj-modal-rule">处理步骤</div>'
+                + '<ol class="pj-modal-list">'
+                + '<li>安全中止：只中止冲突中的分支合并，成功合入的来源已保留，不含冲突标记。</li>'
+                + '<li>拉取目标分支，合并冲突分支并本地解决冲突后提交推送。</li>'
+                + '<li>重新触发部署/重试合并：已合入来源自动跳过，继续后续来源。</li>'
+                + '</ol>'
+                + '<button type="button" id="pjConflictCmd" class="btn ob-btn">查看处理命令</button>'
+                + '<div class="pj-modal-rule">业务规则</div>'
+                + '<ul class="pj-modal-list">'
+                + '<li>冲突分支单独标记，目标分支停在冲突分支之前。</li>'
+                + '<li>本地解决后重试。</li><li>禁止 force push。</li>'
+                + '</ul>'
+                + '<div class="pj-modal-rule">错误排查</div>'
+                + '<div class="pj-modal-warn">denyCurrentBranch：目标分支为源仓库当前检出分支时 push 被拒；'
+                + '请在源仓库切换分支或调整 receive.denyCurrentBranch。</div>';
         const box = OB.modal({
             title: '冲突帮助',
             body: body,
@@ -1597,7 +1714,14 @@
         const cmd = box.element.querySelector('#pjConflictCmd');
         if (cmd) {
             cmd.addEventListener('click', function () {
-                OB.openLogModal('冲突处理命令', [
+                OB.openLogModal('冲突处理命令', svn ? [
+                    'svn checkout <目标路径URL> svn-work',
+                    'cd svn-work',
+                    'svn merge --accept postpone <冲突来源路径URL>',
+                    '# 手动解决冲突后',
+                    'svn resolve --accept working <冲突文件>',
+                    'svn commit -m "resolve merge conflict for <目标路径>"'
+                ] : [
                     'git fetch origin',
                     'git checkout -B <目标分支> origin/<目标分支>',
                     'git merge origin/<冲突分支>',
@@ -1615,15 +1739,17 @@
         if (!project) {
             return;
         }
+        const svn = isSvnProject(project);
         Array.prototype.forEach.call(document.querySelectorAll('.pj-more-menu'), function (node) {
             node.remove();
         });
         const menu = document.createElement('div');
         menu.className = 'pj-more-menu';
         menu.innerHTML = '<div class="pj-more-title">更多维护 · ' + esc(project.name) + '</div>'
-            + '<button type="button" data-act="cleanup-policy">分支清理策略</button>'
-            + '<button type="button" data-act="refresh-branches">手动刷新分支列表</button>'
-            + '<button type="button" data-act="copy-branch">复制目标分支</button>';
+            + '<button type="button" data-act="cleanup-policy">' + (svn ? '路径清理策略' : '分支清理策略') + '</button>'
+            + '<button type="button" data-act="refresh-branches">手动刷新' + (svn ? '路径列表' : '分支列表') + '</button>'
+            + '<button type="button" data-act="copy-branch">复制目标' + (svn ? '路径' : '分支') + '</button>'
+            + (svn ? '<button type="button" data-act="svn-browse">SVN 路径浏览</button>' : '');
         document.body.appendChild(menu);
         const anchor = el('pjMore');
         const rect = anchor ? anchor.getBoundingClientRect() : { right: 200, bottom: 100 };
@@ -1659,6 +1785,8 @@
                 loadAvailability(project.id);
             } else if (act === 'copy-branch') {
                 OB.copyText(el('pjAutoBranch').textContent || '');
+            } else if (act === 'svn-browse') {
+                openSvnBrowser();
             }
         });
         setTimeout(function () {
@@ -1713,7 +1841,7 @@
         const keepLatestCount = Number(val('keepLatestCount'));
         const triggerEvents = Array.from(
             modal.element.querySelectorAll('[data-event]:checked')
-        ).map(function (input) { return input.value; });
+        ).map(function (input) { return input.getAttribute('data-event'); });
         if (!Number.isInteger(retentionDays) || retentionDays < 1 || retentionDays > 3650) {
             throw new Error('保留天数必须为 1-3650');
         }
@@ -1771,8 +1899,10 @@
         }).length;
         const deleted = result.deleted || [];
         const failed = result.failed || [];
+        const svnProject = isSvnProject(state.project);
+        const noun = svnProject ? '目标路径' : '分支';
         const stats = '<div class="pj-cleanup-stats">扫描 ' + esc(result.scanned)
-            + ' 个分支 · 可删除 ' + deletable + ' · 已删除 ' + deleted.length
+            + ' 个' + noun + ' · 可删除 ' + deletable + ' · 已删除 ' + deleted.length
             + ' · 失败 ' + failed.length + '</div>';
         const rows = candidates.map(function (c) {
             const action = c.action === 'DELETE' ? '<span class="pj-cleanup-del">可删除</span>' : '跳过';
@@ -1786,9 +1916,9 @@
         }).join('');
         const table = candidates.length
             ? '<div class="pj-table-wrap"><table class="table pj-table pj-cleanup-table">'
-                + '<thead><tr><th>分支</th><th>最后提交</th><th>最近使用</th><th>年龄</th>'
+                + '<thead><tr><th>' + noun + '</th><th>最后提交</th><th>最近使用</th><th>年龄</th>'
                 + '<th>动作</th><th>原因</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
-            : '<div class="hint">无匹配分支</div>';
+            : '<div class="hint">无匹配' + (svnProject ? '目标路径' : '分支') + '</div>';
         const failedHtml = failed.length
             ? '<div class="pj-modal-warn">失败：' + failed.map(function (f) {
                 return esc(f.branch) + '（' + esc(f.message || '') + '）';
@@ -1799,8 +1929,9 @@
             actions.push({
                 label: '确认清理', kind: 'danger',
                 onClick: async function () {
+                    const cleanupNoun = svnProject ? '目标路径' : '分支';
                     if (!(await OB.confirm('确认立即删除 ' + deletable
-                        + ' 个符合条件的分支？此操作不可恢复。', '清理二次确认'))) {
+                        + ' 个符合条件的' + cleanupNoun + '？此操作不可恢复。', '清理二次确认'))) {
                         return;
                     }
                     try {
@@ -1808,7 +1939,7 @@
                             + '/cleanup/run', {
                             method: 'POST', body: JSON.stringify({ dryRun: false })
                         });
-                        OB.toast('清理完成：已删除 ' + ((executed.deleted || []).length) + ' 个分支');
+                        OB.toast('清理完成：已删除 ' + ((executed.deleted || []).length) + ' 个' + cleanupNoun);
                         if (policyModal) { policyModal.close(); }
                         resultModal.close();
                         openCleanupResultModal(executed, null);
@@ -1832,7 +1963,8 @@
         if (!(await saveCleanupPolicy(modal))) {
             return;
         }
-        if (!dryRun && !(await OB.confirm('确认立即清理？将删除所有过期且受保护规则允许的分支，不可恢复。',
+        if (!dryRun && !(await OB.confirm('确认立即清理？将删除所有过期且受保护规则允许的'
+            + (isSvnProject(state.project) ? '目标路径（SVN 提交删除）' : '分支') + '，不可恢复。',
             '清理二次确认'))) {
             return;
         }
@@ -1841,7 +1973,8 @@
                 method: 'POST', body: JSON.stringify({ dryRun: dryRun })
             });
             if (!dryRun) {
-                OB.toast('清理完成：已删除 ' + ((result.deleted || []).length) + ' 个分支');
+                OB.toast('清理完成：已删除 ' + ((result.deleted || []).length) + ' 个'
+                    + (isSvnProject(state.project) ? '目标路径' : '分支'));
             }
             openCleanupResultModal(result, dryRun ? modal : null);
         } catch (e) {
@@ -1862,6 +1995,8 @@
             return;
         }
         const events = eventsArray(policy.triggerEvents);
+        const svn = isSvnProject(project);
+        const cleanupNoun = svn ? '目标路径' : '分支';
         const body = '<div class="pj-cleanup-form">'
             + '<label class="pj-cleanup-check"><input type="checkbox" data-field="enabled"'
             + (policy.enabled !== false ? ' checked' : '') + '> 启用自动清理（默认 30 天，无项目级策略时按服务端默认）</label>'
@@ -1880,12 +2015,15 @@
                 const sel = policy.timeBasis === item[0] ? ' selected' : '';
                 return '<option value="' + item[0] + '"' + sel + '>' + item[1] + '</option>';
             }).join('') + '</select></label>'
-            + '<label><span class="form-label">包含正则（空=仅自动合并分支，跟随自动分支前缀）</span>'
+            + '<label><span class="form-label">包含正则（空=仅自动' + cleanupNoun + '，跟随自动'
+            + (svn ? '目标路径前缀 /branches/auto_merge/' : '分支前缀 auto_merge/') + '）</span>'
             + '<input data-field="includeRegex" class="form-control" value="'
-            + esc(policy.includeRegex || '') + '" placeholder="^auto_merge/.*"></label>'
+            + esc(policy.includeRegex || '') + '" placeholder="'
+            + (svn ? '^/branches/auto_merge/.*' : '^auto_merge/.*') + '"></label>'
             + '<label class="pj-cleanup-full"><span class="form-label">排除正则（deny 优先，可空）</span>'
             + '<input data-field="excludeRegex" class="form-control" value="'
-            + esc(policy.excludeRegex || '') + '" placeholder="^auto_merge/release/.*"></label>'
+            + esc(policy.excludeRegex || '') + '" placeholder="'
+            + (svn ? '^/branches/auto_merge/release/.*' : '^auto_merge/release/.*') + '"></label>'
             + '</div>'
             + '<div class="pj-cleanup-events"><span class="form-label">清理触发事件（可多选，默认每日定时）</span>'
             + '<div class="pj-cleanup-event-list">'
@@ -1899,7 +2037,7 @@
             + '<div data-role="cleanup-error" class="pj-modal-err"></div>'
             + '</div>';
         const modal = OB.modal({
-            title: '分支清理策略 · ' + project.name,
+            title: (svn ? '目标路径清理策略' : '分支清理策略') + ' · ' + project.name,
             size: 'lg',
             body: body,
             actions: [
@@ -1914,6 +2052,186 @@
             ]
         });
         applyCleanupPolicyView(modal, policy || {});
+    }
+
+    // -------------------------------------------------------- SVN 路径浏览
+
+    function openSvnBrowser() {
+        const project = state.project;
+        if (!project || !isSvnProject(project)) {
+            return;
+        }
+        const local = {
+            path: '/',
+            page: 0,
+            size: 20,
+            sort: 'name',
+            order: 'asc',
+            items: [],
+            total: 0,
+            loading: true,
+            error: ''
+        };
+        const modal = OB.modal({
+            title: 'SVN 路径浏览 · ' + project.name,
+            size: 'lg',
+            body: '<div id="pjSvnBrowser" class="pj-svn-browser"></div>',
+            actions: [{ label: '关闭', onClick: function () { modal.close(); } }]
+        });
+        const host = modal.element.querySelector('#pjSvnBrowser');
+
+        function tryPick(path) {
+            const base = project.baseBranch || '/trunk';
+            if (path === base) {
+                OB.toast('基准路径不能作为来源路径', true);
+                return;
+            }
+            if (path.indexOf('/auto_merge/') >= 0 || /\/auto_merge$/.test(path)) {
+                OB.toast('自动目标路径目录不能作为来源路径', true);
+                return;
+            }
+            if (state.selected.has(path)) {
+                OB.toast('该路径已选入');
+                return;
+            }
+            if (state.selected.size >= 20) {
+                OB.toast('来源路径最多 20 个', true);
+                return;
+            }
+            state.selected.add(path);
+            renderSourceChips();
+            renderBranches();
+            updateButtons();
+            scheduleSelectionSave();
+            OB.toast('已选入来源路径：' + path);
+            render();
+        }
+
+        function render() {
+            const crumbs = ['<button type="button" class="btn ob-btn" data-svn-go="/">仓库根</button>'];
+            let acc = '';
+            String(local.path || '/').split('/').filter(Boolean).forEach(function (seg) {
+                acc += '/' + seg;
+                crumbs.push('<span class="pj-svn-sep">/</span>');
+                crumbs.push('<button type="button" class="btn ob-btn" data-svn-go="' + esc(acc) + '">'
+                    + esc(seg) + '</button>');
+            });
+            let body;
+            if (local.loading) {
+                body = OB.loading('正在加载 SVN 路径…');
+            } else if (local.error) {
+                body = '<div class="hint error">' + esc(local.error) + '</div>';
+            } else if (!local.items.length) {
+                body = '<div class="hint">该目录下没有条目</div>';
+            } else {
+                const rows = local.items.map(function (item) {
+                    const isDir = item.kind === 'dir';
+                    const base = project.baseBranch || '/trunk';
+                    const chosen = state.selected.has(item.path);
+                    const isAuto = item.path.indexOf('/auto_merge/') >= 0 || /\/auto_merge$/.test(item.path);
+                    const canPick = isDir && item.path !== base && !isAuto;
+                    let actions = '';
+                    if (isDir) {
+                        actions += '<button type="button" class="btn ob-btn" data-svn-go="'
+                            + esc(item.path) + '">进入</button>';
+                        if (canPick) {
+                            actions += ' <button type="button" class="btn ob-btn" data-svn-pick="'
+                                + esc(item.path) + '"' + (chosen ? ' disabled' : '') + '>'
+                                + (chosen ? '已选入' : '选入来源') + '</button>';
+                        }
+                    }
+                    return '<tr><td class="mono">' + esc(item.path) + '</td>'
+                        + '<td>' + (isDir ? '目录' : '文件') + '</td>'
+                        + '<td>-r' + esc(item.revision || 0) + '</td>'
+                        + '<td>' + esc(item.author || '-') + '</td>'
+                        + '<td>' + esc(time(item.commitTime)) + '</td>'
+                        + '<td>' + (actions || '-') + '</td></tr>';
+                }).join('');
+                body = '<div class="pj-table-wrap"><table class="table pj-table">'
+                    + '<thead><tr><th>路径</th><th>类型</th><th>修订</th><th>最后提交人</th>'
+                    + '<th>最后提交时间</th><th style="width:200px">操作</th></tr></thead>'
+                    + '<tbody>' + rows + '</tbody></table></div>';
+            }
+            const pages = Math.max(1, Math.ceil(local.total / local.size));
+            const pager = '<div class="ob-pager pj-pager">'
+                + '<button type="button" class="btn ob-btn" data-svn-page="-1"'
+                + (local.page <= 0 ? ' disabled' : '') + '>上一页</button>'
+                + '<span class="hint">第 ' + (local.page + 1) + ' / ' + pages + ' 页 · 共 ' + local.total + ' 项</span>'
+                + '<button type="button" class="btn ob-btn" data-svn-page="1"'
+                + (local.page + 1 >= pages ? ' disabled' : '') + '>下一页</button></div>';
+            host.innerHTML = '<div class="pj-svn-toolbar">'
+                + '<div class="pj-svn-crumbs">' + crumbs.join('') + '</div>'
+                + '<div class="pj-svn-quick">'
+                + '<button type="button" class="btn ob-btn" data-svn-go="/trunk">/trunk</button>'
+                + '<button type="button" class="btn ob-btn" data-svn-go="/branches">/branches</button>'
+                + '<button type="button" class="btn ob-btn" data-svn-go="/tags">/tags</button>'
+                + '<select id="pjSvnSort" class="form-select">'
+                + '<option value="name:asc"' + (local.sort === 'name' && local.order === 'asc' ? ' selected' : '') + '>名称升序</option>'
+                + '<option value="name:desc"' + (local.sort === 'name' && local.order === 'desc' ? ' selected' : '') + '>名称降序</option>'
+                + '<option value="time:desc"' + (local.sort === 'time' && local.order === 'desc' ? ' selected' : '') + '>最后提交时间新→旧</option>'
+                + '<option value="time:asc"' + (local.sort === 'time' && local.order === 'asc' ? ' selected' : '') + '>最后提交时间旧→新</option>'
+                + '</select></div></div>'
+                + '<div class="hint">基准路径：<span class="mono">' + esc(project.baseBranch || '/trunk')
+                + '</span> · 已选来源路径 ' + state.selected.size + '/20（仅目录可选，自动目标目录与基准路径不可选）</div>'
+                + body + pager;
+            Array.prototype.forEach.call(host.querySelectorAll('[data-svn-go]'), function (btn) {
+                btn.addEventListener('click', function () {
+                    local.path = btn.getAttribute('data-svn-go') || '/';
+                    local.page = 0;
+                    load();
+                });
+            });
+            Array.prototype.forEach.call(host.querySelectorAll('[data-svn-pick]'), function (btn) {
+                btn.addEventListener('click', function () {
+                    tryPick(btn.getAttribute('data-svn-pick'));
+                });
+            });
+            Array.prototype.forEach.call(host.querySelectorAll('[data-svn-page]'), function (btn) {
+                btn.addEventListener('click', function () {
+                    const dir = Number(btn.getAttribute('data-svn-page'));
+                    const next = local.page + dir;
+                    if (next < 0 || next >= Math.max(1, Math.ceil(local.total / local.size))) {
+                        return;
+                    }
+                    local.page = next;
+                    load();
+                });
+            });
+            const sortSelect = host.querySelector('#pjSvnSort');
+            if (sortSelect) {
+                sortSelect.addEventListener('change', function () {
+                    const parts = sortSelect.value.split(':');
+                    local.sort = parts[0];
+                    local.order = parts[1];
+                    local.page = 0;
+                    load();
+                });
+            }
+        }
+
+        async function load() {
+            local.loading = true;
+            local.error = '';
+            render();
+            try {
+                const data = await OB.api('/api/projects/' + project.id + '/svn-paths?path='
+                    + encodeURIComponent(local.path || '/') + '&page=' + local.page
+                    + '&size=' + local.size + '&sort=' + encodeURIComponent(local.sort)
+                    + '&order=' + encodeURIComponent(local.order));
+                local.items = data.items || [];
+                local.total = data.total || 0;
+                local.page = data.page || 0;
+            } catch (e) {
+                local.items = [];
+                local.total = 0;
+                local.error = e.message || 'SVN 路径加载失败';
+            } finally {
+                local.loading = false;
+                render();
+            }
+        }
+
+        load();
     }
 
     // -------------------------------------------------------------- 初始化
@@ -1959,6 +2277,7 @@
                 loadAvailability(state.project.id);
             }
         });
+        el('pjSvnBrowse').addEventListener('click', openSvnBrowser);
         el('pjProgressCard').addEventListener('click', function () {
             if (state.currentTaskId) {
                 nav('logs/' + state.currentTaskId);
@@ -1974,13 +2293,23 @@
         el('pjValidate').addEventListener('click', validateRepo);
         el('pjFRepoType').addEventListener('change', function () {
             const type = el('pjFRepoType').value;
-            if (type === 'GIT_SSH') {
+            const previousType = el('pjFBase').getAttribute('data-last-type') || '';
+            if (type === 'SVN') {
+                if (!el('pjFBase').value.trim() || el('pjFBase').value.trim() === 'master') {
+                    el('pjFBase').value = '/trunk';
+                }
+                el('pjValidateMsg').textContent = 'SVN 凭证可选：USERNAME_PASSWORD（svn://、http(s)://）或 SSH_KEY（svn+ssh://）；TOKEN 不适用；基准路径默认 /trunk';
+            } else if (type === 'GIT_SSH') {
                 el('pjValidateMsg').textContent = 'Git SSH 需绑定 SSH_KEY 凭证，地址为 ssh:// 或 user@host:path';
             } else if (type === 'GIT_HTTP') {
                 el('pjValidateMsg').textContent = 'Git HTTP 凭证可选：TOKEN（用户名默认 oauth2）/ USERNAME_PASSWORD';
             } else {
                 el('pjValidateMsg').textContent = '';
             }
+            if (previousType === 'SVN' && type !== 'SVN' && el('pjFBase').value.trim() === '/trunk') {
+                el('pjFBase').value = 'master';
+            }
+            el('pjFBase').setAttribute('data-last-type', type);
             applyFormState();
         });
         el('pjFormSubmit').addEventListener('click', submitForm);

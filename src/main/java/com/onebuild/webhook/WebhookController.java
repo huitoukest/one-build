@@ -1,5 +1,6 @@
 package com.onebuild.webhook;
 
+import com.onebuild.common.ApiException;
 import com.onebuild.common.ApiResponse;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpStatus;
@@ -15,15 +16,17 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Git 平台与通用 Webhook 入站（匿名放行 + 平台验签/令牌校验，CSRF 豁免）。 */
+/** Git 平台/通用 Webhook 入站 + SVN post-commit hook（匿名放行 + 平台验签/令牌校验，CSRF 豁免）。 */
 @RestController
 @RequestMapping("/api/webhooks")
 public class WebhookController {
 
     private final WebhookService service;
+    private final SvnTriggerService svnTriggerService;
 
-    public WebhookController(WebhookService service) {
+    public WebhookController(WebhookService service, SvnTriggerService svnTriggerService) {
         this.service = service;
+        this.svnTriggerService = svnTriggerService;
     }
 
     @PostMapping("/{provider}")
@@ -34,7 +37,15 @@ public class WebhookController {
         for (String name : Collections.list(request.getHeaderNames())) {
             headers.put(name, request.getHeader(name));
         }
-        Map<String, Object> result = service.handle(provider, headers, body);
+        Map<String, Object> result;
+        if ("svn".equalsIgnoreCase(provider)) {
+            if (svnTriggerService == null) {
+                throw ApiException.notFound("不支持的 Webhook 平台");
+            }
+            result = svnTriggerService.handleHook(headers, body);
+        } else {
+            result = service.handle(provider, headers, body);
+        }
         return ResponseEntity.status(HttpStatus.ACCEPTED).body(ApiResponse.ok(result));
     }
 }

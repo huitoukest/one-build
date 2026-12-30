@@ -7,6 +7,8 @@ import com.onebuild.common.OwnerService;
 import com.onebuild.common.SecretScrubber;
 import com.onebuild.environment.EnvironmentRepository;
 import com.onebuild.git.GitService;
+import com.onebuild.repo.RepoProvider;
+import com.onebuild.repo.RepoProviderRegistry;
 import com.onebuild.project.Project;
 import com.onebuild.project.ProjectRepository;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -30,6 +32,7 @@ public class CredentialService {
     private final ProjectRepository projectRepository;
     private final EnvironmentRepository environmentRepository;
     private final GitService gitService;
+    private final RepoProviderRegistry repoProviders;
     private final AuditService auditService;
     private final OwnerService ownerService;
 
@@ -37,25 +40,35 @@ public class CredentialService {
     public CredentialService(CredentialRepository repository, CryptoService cryptoService,
                              ProjectRepository projectRepository,
                              EnvironmentRepository environmentRepository) {
-        this(repository, cryptoService, projectRepository, environmentRepository, null, null, null);
+        this(repository, cryptoService, projectRepository, environmentRepository, null, null, null, null);
     }
 
     public CredentialService(CredentialRepository repository, CryptoService cryptoService,
                              ProjectRepository projectRepository,
                              EnvironmentRepository environmentRepository, GitService gitService) {
-        this(repository, cryptoService, projectRepository, environmentRepository, gitService, null, null);
+        this(repository, cryptoService, projectRepository, environmentRepository, gitService, null, null, null);
+    }
+
+    public CredentialService(CredentialRepository repository, CryptoService cryptoService,
+                             ProjectRepository projectRepository,
+                             EnvironmentRepository environmentRepository, GitService gitService,
+                             AuditService auditService, OwnerService ownerService) {
+        this(repository, cryptoService, projectRepository, environmentRepository, gitService,
+                null, auditService, ownerService);
     }
 
     @Autowired
     public CredentialService(CredentialRepository repository, CryptoService cryptoService,
                              ProjectRepository projectRepository,
                              EnvironmentRepository environmentRepository, GitService gitService,
+                             RepoProviderRegistry repoProviders,
                              AuditService auditService, OwnerService ownerService) {
         this.repository = repository;
         this.cryptoService = cryptoService;
         this.projectRepository = projectRepository;
         this.environmentRepository = environmentRepository;
         this.gitService = gitService;
+        this.repoProviders = repoProviders;
         this.auditService = auditService;
         this.ownerService = ownerService;
     }
@@ -160,14 +173,26 @@ public class CredentialService {
             result = "凭证失效：测试未通过（凭证不可解密或格式不正确）";
         } else {
             Context context = resolveContext(id, repoUrl, repoType);
-            if (context == null || "FILE_PATH".equals(context.type()) || gitService == null) {
+            if (context == null || "FILE_PATH".equals(context.type())
+                    || (gitService == null && repoProviders == null)) {
                 result = localMessage(credential.getAuthType());
             } else if (!compatible(credential.getAuthType(), context.type())) {
                 result = "凭证类型与仓库类型不匹配：测试未通过";
             } else {
                 try {
-                    gitService.lsRemote(context.url(), context.type(), id);
-                    result = "远程仓库认证成功，凭证有效（git ls-remote）";
+                    if ("SVN".equalsIgnoreCase(context.type())) {
+                        RepoProvider provider = repoProviders == null ? null
+                                : repoProviders.forType(com.onebuild.project.RepoType.SVN);
+                        if (provider == null) {
+                            result = localMessage(credential.getAuthType());
+                        } else {
+                            provider.testConnection(context.url(), com.onebuild.project.RepoType.SVN, id);
+                            result = "远程仓库认证成功，凭证有效（svn info）";
+                        }
+                    } else {
+                        gitService.lsRemote(context.url(), context.type(), id);
+                        result = "远程仓库认证成功，凭证有效（git ls-remote）";
+                    }
                 } catch (Exception e) {
                     result = "凭证失效：测试未通过（"
                             + SecretScrubber.scrub(String.valueOf(e.getMessage()), secrets) + "）";
@@ -202,6 +227,9 @@ public class CredentialService {
 
     private static String infer(String url) {
         String lower = url.toLowerCase();
+        if (lower.startsWith("svn://") || lower.startsWith("svn+ssh://")) {
+            return "SVN";
+        }
         if (lower.startsWith("http://") || lower.startsWith("https://")) {
             return "GIT_HTTP";
         }
@@ -218,6 +246,9 @@ public class CredentialService {
         }
         if ("GIT_HTTP".equalsIgnoreCase(repoType)) {
             return "TOKEN".equals(authType) || "USERNAME_PASSWORD".equals(authType);
+        }
+        if ("SVN".equalsIgnoreCase(repoType)) {
+            return "USERNAME_PASSWORD".equals(authType) || "SSH_KEY".equals(authType);
         }
         return false;
     }

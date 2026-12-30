@@ -127,6 +127,17 @@ public class ProjectController {
         return ApiResponse.ok(service.refreshBranches(id, page, size));
     }
 
+    @GetMapping("/{id}/svn-paths")
+    public ApiResponse<PageResult<Map<String, Object>>> svnPaths(
+            @PathVariable Long id,
+            @RequestParam(required = false) String path,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size,
+            @RequestParam(required = false) String sort,
+            @RequestParam(required = false) String order) {
+        return ApiResponse.ok(service.svnPaths(id, path, page, size, sort, order));
+    }
+
     @GetMapping("/{id}/actual-branch")
     public ApiResponse<Map<String, Object>> actualBranch(@PathVariable Long id) {
         return ApiResponse.ok(service.actualBranch(id));

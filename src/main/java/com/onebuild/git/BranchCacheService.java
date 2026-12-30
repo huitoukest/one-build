@@ -3,6 +3,8 @@ package com.onebuild.git;
 import com.onebuild.common.ApiException;
 import com.onebuild.common.Masking;
 import com.onebuild.project.Project;
+import com.onebuild.repo.RepoProviderRegistry;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
@@ -20,10 +22,28 @@ import java.util.concurrent.ConcurrentHashMap;
 public class BranchCacheService {
 
     private final GitService gitService;
+    private final RepoProviderRegistry repoProviders;
     private final ConcurrentHashMap<Long, CachedBranches> cache = new ConcurrentHashMap<>();
 
+    /** 兼容旧单测构造：仅 GitService。 */
     public BranchCacheService(GitService gitService) {
+        this(gitService, null);
+    }
+
+    @Autowired
+    public BranchCacheService(GitService gitService, RepoProviderRegistry repoProviders) {
         this.gitService = gitService;
+        this.repoProviders = repoProviders;
+    }
+
+    private boolean isRemote(Project project) {
+        return repoProviders != null ? repoProviders.forProject(project).isRemote(project)
+                : gitService.isRemote(project);
+    }
+
+    private List<BranchInfo> fetchBranches(Project project) {
+        return repoProviders != null ? repoProviders.forProject(project).listBranches(project)
+                : gitService.listBranches(project);
     }
 
     public record CachedBranches(List<BranchInfo> branches, LocalDateTime fetchedAt) {
@@ -37,8 +57,8 @@ public class BranchCacheService {
         if (project == null) {
             throw ApiException.badRequest("项目不存在");
         }
-        if (!gitService.isRemote(project)) {
-            return gitService.listBranches(project);
+        if (!isRemote(project)) {
+            return fetchBranches(project);
         }
         CachedBranches cached = project.getId() == null ? null : cache.get(project.getId());
         if (cached != null) {
@@ -55,7 +75,7 @@ public class BranchCacheService {
         Long projectId = project.getId();
         boolean hadOld = projectId != null && cache.containsKey(projectId);
         try {
-            List<BranchInfo> fresh = gitService.listBranches(project);
+            List<BranchInfo> fresh = fetchBranches(project);
             List<BranchInfo> copy = fresh == null ? List.of() : List.copyOf(fresh);
             if (projectId != null) {
                 cache.put(projectId, new CachedBranches(copy, LocalDateTime.now()));

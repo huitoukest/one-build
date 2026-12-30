@@ -38,6 +38,8 @@ public class Project {
     private Long deleteBatchId;
     private LocalDateTime lastActivityAt;
     private String lastCommitAuthor;
+    /** SVN 轮询最后已处理修订号（2.6）。 */
+    private Long svnLastRevision;
     /** 资源归属预留（2.4 仅写入，不启用过滤）。 */
     private Long ownerId;
     private LocalDateTime createdAt;

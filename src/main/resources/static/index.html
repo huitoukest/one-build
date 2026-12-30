@@ -72,9 +72,9 @@
                             <div class="pj-info-item"><span class="pj-k">仓库地址</span><span id="pjRepo" class="mono pj-v"></span></div>
                             <div class="pj-info-item"><span class="pj-k">地址类型</span><span id="pjRepoType" class="pj-v"></span></div>
                             <div class="pj-info-item"><span class="pj-k">自动推送</span><span id="pjAutoPush" class="pj-v"></span></div>
-                            <div class="pj-info-item"><span class="pj-k">基准分支</span><span id="pjBase" class="mono pj-v"></span></div>
+                            <div class="pj-info-item"><span class="pj-k" id="pjBaseLabel">基准分支</span><span id="pjBase" class="mono pj-v"></span></div>
                             <div class="pj-info-item"><span class="pj-k">项目锁</span><span id="pjLock" class="pj-v"></span></div>
-                            <div class="pj-info-item"><span class="pj-k">当前目标分支</span><span id="pjAutoBranch" class="mono pj-v"></span><span id="pjAutoBranchStatus" class="pj-branch-note"></span></div>
+                            <div class="pj-info-item"><span class="pj-k" id="pjAutoBranchLabel">当前目标分支</span><span id="pjAutoBranch" class="mono pj-v"></span><span id="pjAutoBranchStatus" class="pj-branch-note"></span></div>
                             <div class="pj-info-item"><span class="pj-k">最后更新</span><span id="pjUpdated" class="pj-v"></span></div>
                             <div class="pj-info-item"><span class="pj-k">最后提交人</span><span id="pjAuthor" class="pj-v"></span></div>
                             <div class="pj-info-item"><span class="pj-k">启用状态</span><span id="pjEnabled" class="pj-v"></span></div>
@@ -82,7 +82,7 @@
 
                         <div class="pj-section">
                             <div class="pj-section-head">
-                                <h3>来源分支（<span id="pjSourceCount">0</span>）</h3>
+                                <h3><span id="pjSourceTitleText">来源分支</span>（<span id="pjSourceCount">0</span>）</h3>
                                 <button id="pjConflictHelp" type="button" class="btn ob-btn">冲突怎么处理？</button>
                             </div>
                             <div id="pjSourceChips" class="pj-chips"></div>
@@ -113,13 +113,16 @@
 
                         <div class="pj-section">
                             <div class="pj-section-head">
-                                <h3>来源分支表</h3>
-                                <button id="pjRefreshBranches" type="button" class="btn ob-btn">手动刷新</button>
+                                <h3 id="pjBranchTableTitle">来源分支表</h3>
+                                <div>
+                                    <button id="pjSvnBrowse" type="button" class="btn ob-btn" style="display:none">路径浏览</button>
+                                    <button id="pjRefreshBranches" type="button" class="btn ob-btn">手动刷新</button>
+                                </div>
                             </div>
-                            <div class="hint pj-branch-cache-hint">分支列表来自服务端缓存，可手动刷新。</div>
+                            <div id="pjBranchCacheHint" class="hint pj-branch-cache-hint">分支列表来自服务端缓存，可手动刷新。</div>
                             <div class="pj-table-wrap">
                                 <table class="table pj-table">
-                                    <thead><tr><th>分支</th><th>最后提交时间</th><th>最后提交人</th><th style="width:120px">操作</th></tr></thead>
+                                    <thead><tr><th id="pjBranchColName">分支</th><th>最后提交时间</th><th>最后提交人</th><th style="width:120px">操作</th></tr></thead>
                                     <tbody id="pjBranchBody"><tr class="ob-loading-row"><td colspan="4"><span class="ob-loading" role="status"><span class="ob-loading-spinner" aria-hidden="true"></span><span>加载中…</span></span></td></tr></tbody>
                                 </table>
                             </div>
@@ -142,10 +145,11 @@
                         <option value="FILE_PATH">文件路径</option>
                         <option value="GIT_HTTP">Git HTTP（HTTPS/HTTP）</option>
                         <option value="GIT_SSH">Git SSH</option>
+                        <option value="SVN">SVN</option>
                     </select>
                 </div>
                 <div class="pj-field"><label for="pjFCredential">凭证</label><select id="pjFCredential"></select></div>
-                <div class="pj-field"><label for="pjFBase">基准分支</label><input id="pjFBase" type="text" value="master"></div>
+                <div class="pj-field"><label for="pjFBase" id="pjFBaseLabel">基准分支</label><input id="pjFBase" type="text" value="master"></div>
                 <div class="pj-field"><label for="pjFAutoPush">自动推送目标分支到远端</label>
                     <div><input id="pjFAutoPush" type="checkbox" checked>
                         <span id="pjFAutoPushHint" class="hint">默认开启；仅远程项目生效，文件路径（FILE_PATH）不适用。</span></div></div>
@@ -160,7 +164,8 @@
                     <li>名称 / repo_url 全局唯一（含禁用与回收站）。</li>
                     <li>所有类型保存前执行 git ls-remote 连通性校验（远程带凭证），失败不保存并脱敏展示原因。</li>
                     <li>Git HTTP 支持 TOKEN / USERNAME_PASSWORD（TOKEN 用户名默认 oauth2），Git SSH 必须绑定 SSH_KEY；地址禁止内嵌账号密码；不支持按账号远程检索。</li>
-                    <li>自动推送目标分支到远端（autoPush）默认开启：仅远程项目（GIT_HTTP/GIT_SSH）生效，映射内置自动步骤 AUTO3；关闭时目标提交仅保存本地 bare 缓存、不推送远端，仍执行准备/步骤/日志；忙碌或文件路径（FILE_PATH）时不可改。</li>
+                    <li>SVN：地址支持 svn:// / svn+ssh:// / http(s):// / file://（仓库根 URL，禁止内嵌账号密码）；凭证支持匿名、USERNAME_PASSWORD（svn://、http(s)://）或 SSH_KEY（svn+ssh://），TOKEN 不适用；基准路径默认 /trunk；来源路径上限 20，目标路径默认 /branches/auto_merge/&lt;slug&gt;_&lt;hash&gt;；SVN 不适用自动推送（始终提交），合并/冲突/处理指引与触发事件（SVN_COMMIT / hook / 轮询）见触发页说明。</li>
+                    <li>自动推送目标分支到远端（autoPush）默认开启：仅远程项目（GIT_HTTP/GIT_SSH）生效，映射内置自动步骤 AUTO3；关闭时目标提交仅保存本地 bare 缓存、不推送远端，仍执行准备/步骤/日志；忙碌、文件路径（FILE_PATH）或 SVN 时不可改。</li>
                     <li>工作空间：远程持久目录为 &lt;root&gt;/&lt;项目ID&gt;_&lt;清洗后项目名≤20字符&gt;，默认根 /home/one-build（one-build.workspace.root / ONE_BUILD_WORKSPACE_ROOT 可配，目录名固定，改名 best-effort 移动）。</li>
                     <li>文件路径（FILE_PATH）破坏性警告：直接以项目本地路径为工作空间，不创建 bare/副本；触发前对该源路径 checkout -f -B 目标分支 + reset --hard + clean -fd，丢弃未提交与未跟踪文件、保留 ignored、不 fetch；清理/彻底删除绝不删除源路径。</li>
                     <li>统一步骤模型：步骤分预处理/自动处理/自定义/结束前 4 类，排序值 0–1000、阶段优先；3 个内置自动步骤中 AUTO3 由本开关控制。忙碌时仓库地址 / 基准分支 / 凭证 / 自动推送开关置灰不可改；禁用项目只能查看。</li>

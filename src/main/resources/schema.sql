@@ -404,3 +404,14 @@ ALTER TABLE merge_task ADD COLUMN IF NOT EXISTS trigger_actor VARCHAR(128);
 ALTER TABLE merge_task ADD COLUMN IF NOT EXISTS trigger_mr_id VARCHAR(64);
 ALTER TABLE merge_task ADD COLUMN IF NOT EXISTS trigger_delivery_id VARCHAR(128);
 ALTER TABLE merge_task ADD COLUMN IF NOT EXISTS trigger_params CLOB;
+
+-- schema v6（Sprint 2.6）：SVN 全链路与 SVN_COMMIT 触发
+ALTER TABLE trigger_rule ADD COLUMN IF NOT EXISTS path_filter VARCHAR(256);
+ALTER TABLE project ADD COLUMN IF NOT EXISTS svn_last_revision BIGINT;
+ALTER TABLE merge_task ADD COLUMN IF NOT EXISTS trigger_revision BIGINT;
+ALTER TABLE merge_task ADD COLUMN IF NOT EXISTS trigger_changed_paths CLOB;
+ALTER TABLE merge_task ADD COLUMN IF NOT EXISTS base_revision BIGINT;
+ALTER TABLE merge_task ADD COLUMN IF NOT EXISTS target_revision BIGINT;
+ALTER TABLE merge_task ADD COLUMN IF NOT EXISTS conflict_source VARCHAR(512);
+ALTER TABLE merge_task ADD COLUMN IF NOT EXISTS conflict_files CLOB;
+CREATE INDEX IF NOT EXISTS idx_task_trigger_revision ON merge_task (trigger_revision);

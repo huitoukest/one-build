@@ -15,6 +15,9 @@ import com.onebuild.git.AutoBranchRepository;
 import com.onebuild.git.BranchCacheService;
 import com.onebuild.git.BranchInfo;
 import com.onebuild.git.GitService;
+import com.onebuild.repo.RepoProvider;
+import com.onebuild.repo.RepoProviderRegistry;
+import com.onebuild.svn.SvnPaths;
 import com.onebuild.task.MergeTask;
 import com.onebuild.task.MergeTaskRepository;
 import com.onebuild.task.ProjectLock;
@@ -62,6 +65,7 @@ public class ProjectService {
     private final CredentialRepository credentialRepository;
     private final EnvironmentRepository environmentRepository;
     private final GitService gitService;
+    private final RepoProviderRegistry repoProviders;
     private final ProjectLockRepository lockRepository;
     private final AutoBranchRepository autoBranchRepository;
     private final TriggerConfigRepository configRepository;
@@ -77,6 +81,7 @@ public class ProjectService {
 
     public ProjectService(ProjectRepository repository, CredentialRepository credentialRepository,
                           EnvironmentRepository environmentRepository, GitService gitService,
+                          RepoProviderRegistry repoProviders,
                           ProjectLockRepository lockRepository, AutoBranchRepository autoBranchRepository,
                           TriggerConfigRepository configRepository, TriggerStepRepository stepRepository,
                           StepCatalogService stepCatalogService,
@@ -89,6 +94,7 @@ public class ProjectService {
         this.credentialRepository = credentialRepository;
         this.environmentRepository = environmentRepository;
         this.gitService = gitService;
+        this.repoProviders = repoProviders;
         this.lockRepository = lockRepository;
         this.autoBranchRepository = autoBranchRepository;
         this.configRepository = configRepository;
@@ -149,15 +155,17 @@ public class ProjectService {
         }
         RepoType type = parseType(repoType);
         validateCredential(credentialId);
-        validateRemoteRules(repoUrl, type, credentialId);
-        validateRepoConnection(repoUrl, type, credentialId);
+        RepoProvider provider = repoProviders.forType(type);
+        provider.validateRules(repoUrl, type, credentialId);
+        String effectiveBase = normalizeBaseBranch(type, baseBranch);
+        provider.validateConnection(repoUrl, type, credentialId, type == RepoType.SVN ? effectiveBase : null);
         Project project = new Project();
         project.setName(name);
         project.setRepoUrl(repoUrl);
         project.setRepoType(type.name());
         project.setCredentialId(credentialId);
-        project.setBaseBranch(baseBranch == null || baseBranch.isBlank() ? "master" : baseBranch);
-        project.setAutoPush(autoPush == null || autoPush); // 缺省/null => true
+        project.setBaseBranch(effectiveBase);
+        project.setAutoPush(type == RepoType.SVN || autoPush == null || autoPush); // 缺省/null => true；SVN 始终开启语义
         project.setEnabled(true);
         project.setDeleteBatchId(ACTIVE_BATCH);
         project.setOwnerId(ownerService.currentOwnerId());
@@ -193,8 +201,13 @@ public class ProjectService {
             throw ApiException.badRequest("仓库地址不能为空");
         }
         RepoType type = parseType(repoType);
-        validateRemoteRules(repoUrl, type, credentialId);
-        validateRepoConnection(repoUrl, type, credentialId);
+        RepoProvider provider = repoProviders.forType(type);
+        provider.validateRules(repoUrl, type, credentialId);
+        if (type == RepoType.SVN) {
+            provider.validateConnection(repoUrl, type, credentialId, null);
+        } else {
+            provider.validateConnection(repoUrl, type, credentialId, null);
+        }
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("success", true);
         result.put("message", "仓库连接成功");
@@ -219,7 +232,7 @@ public class ProjectService {
             throw ApiException.badRequest("项目名称与仓库地址不能为空");
         }
         RepoType type = parseType(repoType);
-        String newBase = baseBranch == null || baseBranch.isBlank() ? "master" : baseBranch;
+        String newBase = normalizeBaseBranch(type, baseBranch);
         boolean changedUrl = !project.getRepoUrl().equals(repoUrl);
         boolean changedType = !type.name().equals(project.getRepoType());
         boolean changedRepo = changedUrl || changedType;
@@ -241,9 +254,11 @@ public class ProjectService {
         if (changedCredential) {
             validateCredential(credentialId);
         }
-        if (changedRepo || (type != RepoType.FILE_PATH && changedCredential)) {
-            validateRemoteRules(repoUrl, type, credentialId);
-            validateRepoConnection(repoUrl, type, credentialId);
+        if (changedRepo || (type != RepoType.FILE_PATH && changedCredential)
+                || (type == RepoType.SVN && changedBase)) {
+            RepoProvider provider = repoProviders.forType(type);
+            provider.validateRules(repoUrl, type, credentialId);
+            provider.validateConnection(repoUrl, type, credentialId, type == RepoType.SVN ? newBase : null);
         }
         Project before = copyOf(project);
         project.setName(name);
@@ -251,7 +266,9 @@ public class ProjectService {
         project.setRepoType(type.name());
         project.setCredentialId(credentialId);
         project.setBaseBranch(newBase);
-        if (autoPush != null) {
+        if (type == RepoType.SVN) {
+            project.setAutoPush(true); // SVN 不适用 autoPush：始终提交目标路径
+        } else if (autoPush != null) {
             project.setAutoPush(autoPush);
         } else if (project.getAutoPush() == null) {
             project.setAutoPush(true);
@@ -431,6 +448,56 @@ public class ProjectService {
         int from = Math.min(Math.max(0, page) * Math.max(1, size), filtered.size());
         int to = Math.min(from + Math.max(1, size), filtered.size());
         return new PageResult<>(filtered.size(), page, size, new ArrayList<>(filtered.subList(from, to)));
+    }
+
+    /**
+     * SVN 路径浏览（trunk/branches/tags 及子目录；分页/排序；仅 SVN 项目）。
+     */
+    public PageResult<Map<String, Object>> svnPaths(Long id, String path, int page, int size,
+                                                    String sort, String order) {
+        Project project = getActive(id);
+        if (RepoType.of(project.getRepoType()) != RepoType.SVN) {
+            throw ApiException.badRequest("仅 SVN 项目支持路径浏览");
+        }
+        String sortField = sort == null || sort.isBlank() ? "time" : sort.trim().toLowerCase();
+        if (!List.of("time", "name").contains(sortField)) {
+            throw ApiException.badRequest("排序字段仅支持 time / name");
+        }
+        String orderDir = order == null || order.isBlank()
+                ? ("name".equals(sortField) ? "asc" : "desc") : order.trim().toLowerCase();
+        if (!List.of("asc", "desc").contains(orderDir)) {
+            throw ApiException.badRequest("排序方向仅支持 asc / desc");
+        }
+        List<com.onebuild.svn.SvnPathEntry> all = new ArrayList<>(
+                repoProviders.forProject(project).browsePaths(project, path));
+        java.util.Comparator<com.onebuild.svn.SvnPathEntry> comparator;
+        if ("name".equals(sortField)) {
+            comparator = java.util.Comparator.comparing(com.onebuild.svn.SvnPathEntry::name,
+                    String.CASE_INSENSITIVE_ORDER);
+        } else {
+            comparator = java.util.Comparator.comparingLong(com.onebuild.svn.SvnPathEntry::epochSeconds);
+        }
+        if ("desc".equals(orderDir)) {
+            comparator = comparator.reversed();
+        }
+        all.sort(comparator);
+        int safePage = Math.max(0, page);
+        int safeSize = size < 1 ? 20 : Math.min(size, 200);
+        int from = Math.min(all.size(), safePage * safeSize);
+        int to = Math.min(all.size(), from + safeSize);
+        List<Map<String, Object>> items = new ArrayList<>();
+        for (com.onebuild.svn.SvnPathEntry e : all.subList(from, to)) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("path", e.path());
+            item.put("name", e.name());
+            item.put("kind", e.kind());
+            item.put("revision", e.revision());
+            item.put("author", e.author());
+            item.put("epochSeconds", e.epochSeconds());
+            item.put("commitTime", e.commitTime());
+            items.add(item);
+        }
+        return new PageResult<>(all.size(), safePage, safeSize, items);
     }
 
     /**
@@ -630,6 +697,14 @@ public class ProjectService {
         }
     }
 
+    private String normalizeBaseBranch(RepoType type, String raw) {
+        if (type == RepoType.SVN) {
+            String value = raw == null || raw.isBlank() ? "/trunk" : raw;
+            return SvnPaths.normalize(value);
+        }
+        return raw == null || raw.isBlank() ? "master" : raw;
+    }
+
     /**
      * 远程 URL 语法与凭证类型兼容校验（FILE_PATH 保持现状，不校验凭证类型）。
      */
@@ -769,12 +844,14 @@ public class ProjectService {
         }
     }
 
-    /** 项目磁盘清理：FILE_PATH 绝不删源路径；远程清 workspace/bare/{id}_* 与 init 目录。 */
+    /** 项目磁盘清理：FILE_PATH 绝不删源路径；远程清 workspace/bare/{id}_* 与 init 目录；SVN 无 bare。 */
     private void cleanupProjectPaths(Project project, boolean includeIdStar) {
         Path source = gitService.isRemote(project) ? null : gitService.repoPath(project);
-        Path bare = gitService.barePath(project.getId());
-        if (!samePath(bare, source)) {
-            gitService.deleteRecursively(bare);
+        if (RepoType.of(project.getRepoType()) != RepoType.SVN) {
+            Path bare = gitService.barePath(project.getId());
+            if (!samePath(bare, source)) {
+                gitService.deleteRecursively(bare);
+            }
         }
         if (gitService.isRemote(project)) {
             Path workspace = gitService.workspacePath(project);
@@ -788,13 +865,15 @@ public class ProjectService {
         gitService.deleteRecursively(initRoot().resolve(String.valueOf(project.getId())));
     }
 
-    /** URL/类型变更：清旧 bare/旧远程目录（按旧项目计算），防护不删新/旧 FILE_PATH 源路径。 */
+    /** URL/类型变更：清旧 bare/旧远程目录（按旧项目计算），防护不删新/旧 FILE_PATH 源路径；SVN 无 bare。 */
     private void cleanupOldPaths(Project current, Project before) {
         Path currentSource = gitService.isRemote(current) ? null : gitService.repoPath(current);
         Path oldSource = gitService.isRemote(before) ? null : gitService.repoPath(before);
-        Path oldBare = gitService.barePath(before.getId());
-        if (!samePath(oldBare, currentSource)) {
-            gitService.deleteRecursively(oldBare);
+        if (RepoType.of(before.getRepoType()) != RepoType.SVN) {
+            Path oldBare = gitService.barePath(before.getId());
+            if (!samePath(oldBare, currentSource)) {
+                gitService.deleteRecursively(oldBare);
+            }
         }
         if (gitService.isRemote(before)) {
             Path oldWorkspace = gitService.workspacePath(before);
@@ -875,6 +954,22 @@ public class ProjectService {
 
     private void refreshMetaQuietly(Project project) {
         try {
+            RepoProvider provider = repoProviders.forProject(project);
+            if (provider.isSvn()) {
+                BranchInfo meta = provider.latestMeta(project, project.getBaseBranch());
+                if (meta == null) {
+                    return;
+                }
+                ZoneId zone = ZoneId.of(props.getScheduler().getTimezone());
+                if (meta.epochSeconds() > 0) {
+                    project.setLastActivityAt(LocalDateTime.ofInstant(
+                            Instant.ofEpochSecond(meta.epochSeconds()), zone));
+                }
+                project.setLastCommitAuthor(meta.author());
+                project.setUpdatedAt(LocalDateTime.now());
+                repository.save(project);
+                return;
+            }
             List<BranchInfo> branches = branchCacheService == null
                     ? gitService.listBranches(project) : branchCacheService.refresh(project);
             if (branches.isEmpty()) {
@@ -903,7 +998,8 @@ public class ProjectService {
         map.put("repoType", project.getRepoType());
         map.put("credentialId", project.getCredentialId());
         map.put("baseBranch", project.getBaseBranch());
-        map.put("autoPush", project.getAutoPush() == null || project.getAutoPush());
+        map.put("autoPush", RepoType.SVN.name().equals(project.getRepoType())
+                || project.getAutoPush() == null || project.getAutoPush());
         map.put("enabled", project.getEnabled());
         map.put("deletedAt", project.getDeletedAt());
         map.put("lastActivityAt", project.getLastActivityAt());

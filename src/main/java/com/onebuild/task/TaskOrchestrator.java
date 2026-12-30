@@ -352,6 +352,10 @@ public class TaskOrchestrator {
                 personalEnv, task.getAutoBranch(), task.getSourceBranches(),
                 task.getId(), root, task.getAutoCommitSha(), "1");
         env.put("OB_INIT_DIR", initDir(task).toString());
+        env.put("OB_BASE_REVISION", task.getBaseRevision() == null ? ""
+                : String.valueOf(task.getBaseRevision()));
+        env.put("OB_TARGET_REVISION", task.getTargetRevision() == null ? ""
+                : String.valueOf(task.getTargetRevision()));
         injectTriggerVars(env, task);
         injectStepResults(env, priorSteps);
         env.putAll(parseEnv(step.getEnvJson()));
@@ -759,8 +763,14 @@ public class TaskOrchestrator {
     }
 
     private boolean gitServiceRemote(Project project) {
+        com.onebuild.project.RepoType type = com.onebuild.project.RepoType.of(project.getRepoType());
+        return type == com.onebuild.project.RepoType.GIT_HTTP
+                || type == com.onebuild.project.RepoType.GIT_SSH;
+    }
+
+    private boolean isSvn(Project project) {
         return com.onebuild.project.RepoType.of(project.getRepoType())
-                != com.onebuild.project.RepoType.FILE_PATH;
+                == com.onebuild.project.RepoType.SVN;
     }
 
     private Path gitServiceWorkspace(Project project) {
@@ -771,13 +781,19 @@ public class TaskOrchestrator {
                                     List<StepCatalogService.PlannedStep> plans, boolean emptySources) {
         if (emptySources) {
             logWriter.log(task.getId(), null, "MERGE", "INFO",
-                    "无来源分支，使用基分支 " + project.getBaseBranch());
+                    (isSvn(project) ? "无来源路径，使用基准路径 " : "无来源分支，使用基分支 ")
+                            + project.getBaseBranch());
         }
         boolean hasAuto3 = plans.stream().anyMatch(p -> BuiltinStepKeys.AUTO_PUSH_REMOTE.equals(p.builtinKey()));
         if (!hasAuto3) {
-            String reason = gitServiceRemote(project)
-                    ? "自动推送关闭：目标分支仅保存于本地 bare 缓存，未推送远端"
-                    : "FILE_PATH 不适用远程自动推送";
+            String reason;
+            if (isSvn(project)) {
+                reason = "SVN 无独立远端推送步骤，已随合并提交";
+            } else if (gitServiceRemote(project)) {
+                reason = "自动推送关闭：目标分支仅保存于本地 bare 缓存，未推送远端";
+            } else {
+                reason = "FILE_PATH 不适用远程自动推送";
+            }
             logWriter.log(task.getId(), null, "PUSH", "INFO", reason);
         }
     }
@@ -1032,6 +1048,9 @@ public class TaskOrchestrator {
         env.put("OB_TRIGGER_MR_ID", nullToEmpty(task.getTriggerMrId()));
         env.put("OB_TRIGGER_DELIVERY_ID", nullToEmpty(task.getTriggerDeliveryId()));
         env.put("OB_TRIGGER_PARAMS", nullToEmpty(task.getTriggerParams()));
+        env.put("OB_TRIGGER_REVISION",
+                task.getTriggerRevision() == null ? "" : String.valueOf(task.getTriggerRevision()));
+        env.put("OB_TRIGGER_CHANGED_PATHS", nullToEmpty(task.getTriggerChangedPaths()));
     }
 
     private void injectStepResults(Map<String, String> env, List<StepResultView> priorSteps) {

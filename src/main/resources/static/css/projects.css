@@ -222,3 +222,12 @@
     .pj-info-grid, .pj-step-grid, .pj-field { grid-template-columns: minmax(0, 1fr); }
     .pj-title-actions { margin-left: 0; }
 }
+
+/* Sprint 2.6 SVN 路径浏览器 */
+.pj-svn-toolbar { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+.pj-svn-crumbs, .pj-svn-quick { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.pj-svn-sep { color: var(--ob-muted, #6C757D); }
+.pj-svn-browser .pj-table-wrap { max-height: 52vh; overflow: auto; }
+.pj-svn-browser .pj-table td { word-break: break-word; overflow-wrap: anywhere; vertical-align: middle; }
+.pj-svn-browser .pj-pager { margin-top: 8px; }
+.pj-svn-quick .form-select { width: auto; min-width: 160px; }

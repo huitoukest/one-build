@@ -9,8 +9,27 @@
         MANUAL: '手动',
         WEBHOOK: 'Webhook',
         CRON: '定时（Cron）',
-        OPEN_API: '开放 API'
+        OPEN_API: '开放 API',
+        SVN_POLL: 'SVN 修订轮询'
     };
+
+    function isSvnTask(task) {
+        return !!task && task.projectRepoType === 'SVN';
+    }
+
+    function svnUrlFor(repoUrl, path) {
+        const base = String(repoUrl || '').replace(/\/+$/, '');
+        const p = String(path || '').trim();
+        if (!p || p === '/') {
+            return base;
+        }
+        return base + (p.startsWith('/') ? p : '/' + p);
+    }
+
+    function shortenPaths(value) {
+        const text = String(value || '');
+        return text.length > 120 ? text.slice(0, 120) + '…' : text;
+    }
 
     const state = {
         page: 0,
@@ -61,7 +80,7 @@
         if (task.conflictBranch) {
             return task.conflictBranch;
         }
-        const match = /合并冲突[:：]\s*(?:冲突分支\s*)?([^\s]+)/.exec(task.errorMsg || '');
+        const match = /合并冲突[:：]\s*(?:冲突(?:分支|来源路径)\s*)?([^\s]+)/.exec(task.errorMsg || '');
         return match ? match[1] : '';
     }
 
@@ -216,7 +235,8 @@
                     + '<td>' + esc(task.environmentName || '—') + '</td>'
                     + '<td>' + OB.badge(resultGroup(task.status))
                     + (conflictBranch
-                        ? '<div class="tk-conflict-branch">冲突分支：' + esc(conflictBranch) + '</div>'
+                        ? '<div class="tk-conflict-branch">冲突' + (isSvnTask(task) ? '来源路径' : '分支')
+                            + '：' + esc(conflictBranch) + '</div>'
                         : '')
                     + '</td>'
                     + '<td>' + esc(duration(task)) + '</td>'
@@ -297,11 +317,17 @@
         if (task.triggerEventType) {
             parts.push('事件 ' + task.triggerEventType);
         }
-        if (task.triggerBranch) { parts.push('分支 ' + task.triggerBranch); }
+        if (task.triggerRevision !== null && task.triggerRevision !== undefined) {
+            parts.push('修订 r' + task.triggerRevision);
+        }
+        if (task.triggerBranch) {
+            parts.push((isSvnTask(task) ? '路径 ' : '分支 ') + task.triggerBranch);
+        }
         if (task.triggerTag) { parts.push('Tag ' + task.triggerTag); }
         if (task.triggerCommitSha) { parts.push('commit ' + task.triggerCommitSha); }
         if (task.triggerMrId) { parts.push('MR ' + task.triggerMrId); }
         if (task.triggerActor) { parts.push('触发者 ' + task.triggerActor); }
+        if (task.triggerChangedPaths) { parts.push('变更路径 ' + shortenPaths(task.triggerChangedPaths)); }
         return parts.join(' · ');
     }
 
@@ -310,6 +336,8 @@
         el('tkDetailBadge').innerHTML = OB.badge(resultGroup(task.status))
             + (task.forceCancelled ? '<span class="ob-badge bad">强制取消</span>' : '');
         const conflictBranch = conflictBranchOf(task);
+        const svn = isSvnTask(task);
+        const noun = svn ? '路径' : '分支';
         const done = (task.stepCurrent === null || task.stepCurrent === undefined)
             ? steps.filter(function (s) { return s.status === 'SUCCESS'; }).length : task.stepCurrent;
         const total = (task.stepTotal === null || task.stepTotal === undefined) ? steps.length : task.stepTotal;
@@ -319,9 +347,16 @@
             ['项目', state.projects[task.projectId] || ('#' + task.projectId)],
             ['类型', task.taskType || '-'],
             ['环境', task.environmentName || '—'],
-            ['目标分支', task.autoBranch || '-'],
-            ['来源分支', task.sourceBranches || '-']
+            ['目标' + noun, task.autoBranch || '-'],
+            ['基准' + noun, task.baseBranch || '-'],
+            ['来源' + noun, task.sourceBranches || '-']
         ];
+        if (svn && (task.baseRevision !== null && task.baseRevision !== undefined
+            || task.targetRevision !== null && task.targetRevision !== undefined)) {
+            rows.push(['基准/目标修订', 'r' + (task.baseRevision !== null && task.baseRevision !== undefined
+                ? task.baseRevision : '-') + ' → r' + (task.targetRevision !== null
+                && task.targetRevision !== undefined ? task.targetRevision : '-')]);
+        }
         const triggerText = triggerSourceText(task);
         if (triggerText) {
             rows.push(['触发来源', triggerText]);
@@ -341,7 +376,14 @@
                 + (task.lastVerifyMessage ? ' · ' + task.lastVerifyMessage : '')]);
         }
         if (task.status === 'CONFLICT' || conflictBranch) {
-            rows.push(['冲突分支', conflictBranch || '-']);
+            if (svn) {
+                rows.push(['冲突来源路径', conflictBranch || '-']);
+            } else {
+                rows.push(['冲突分支', conflictBranch || '-']);
+            }
+        }
+        if (svn && task.conflictFiles) {
+            rows.push(['冲突文件', task.conflictFiles]);
         }
         if (task.errorMsg) {
             rows.push(['错误信息', task.errorMsg]);
@@ -362,11 +404,32 @@
         const sortedSteps = steps.slice().sort(function (a, b) {
             return a.stepIndex - b.stepIndex;
         });
-        const conflictBanner = task.status === 'CONFLICT'
-            ? '<div class="tk-conflict-banner">合并冲突：冲突分支 <b>' + esc(conflictBranch || '-') + '</b>'
-                + '；目标分支 <span class="mono">' + esc(task.autoBranch || '-') + '</span> '
-                + '已在本地与远端保留冲突分支之前已合入的版本，停在合并该分支之前</div>'
-            : '';
+        let conflictBanner = '';
+        if (task.status === 'CONFLICT') {
+            if (svn) {
+                const target = task.autoBranch || '<目标路径>';
+                const source = conflictBranch || '<冲突来源路径>';
+                const commands = [
+                    'svn checkout ' + svnUrlFor(task.projectRepoUrl, target) + ' svn-work',
+                    'cd svn-work',
+                    'svn merge --accept postpone ' + svnUrlFor(task.projectRepoUrl, source),
+                    '# 手动解决冲突后',
+                    'svn resolve --accept working <冲突文件>',
+                    'svn commit -m "resolve merge conflict for ' + target + '"'
+                ].join('\n');
+                conflictBanner = '<div class="tk-conflict-banner">合并冲突：冲突来源路径 <b>'
+                    + esc(source) + '</b>；目标路径 <span class="mono">'
+                    + esc(task.autoBranch || '-') + '</span> 保留冲突前已提交前缀，'
+                    + '已回退未提交合并，不提交冲突内容/冲突标记；解决冲突并提交后请在项目页重试'
+                    + '<details class="tk-svn-cmds"><summary>SVN 处理命令</summary><pre>'
+                    + esc(commands) + '</pre></details></div>';
+            } else {
+                conflictBanner = '<div class="tk-conflict-banner">合并冲突：冲突分支 <b>'
+                    + esc(conflictBranch || '-') + '</b>；目标分支 <span class="mono">'
+                    + esc(task.autoBranch || '-') + '</span> 已在本地与远端保留冲突分支之前已合入的版本，'
+                    + '停在合并该分支之前</div>';
+            }
+        }
         const gridHtml = '<div class="tk-step-grid">' + sortedSteps.map(function (step) {
             const status = String(step.status || '');
             let cls = 'tk-step-card';

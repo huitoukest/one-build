@@ -155,12 +155,12 @@ public class ProjectDeploymentService {
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> putSelection(Long projectId, Long environmentId,
                                             List<String> sourceBranches) {
-        requireActive(projectId);
+        Project project = requireActive(projectId);
         if (environmentId == null) {
             throw ApiException.badRequest("环境ID不能为空");
         }
         requireDeploymentEnvironment(projectId, environmentId);
-        List<String> normalized = normalize(sourceBranches);
+        List<String> normalized = normalize(project, sourceBranches);
         ProjectEnvironmentSelection selection = selectionRepository
                 .findByProjectIdAndEnvironmentId(projectId, environmentId)
                 .orElseGet(ProjectEnvironmentSelection::new);
@@ -252,6 +252,12 @@ public class ProjectDeploymentService {
         result.put("message", task == null ? null : task.getMessage());
         result.put("errorMsg", task == null ? null : task.getErrorMsg());
         result.put("conflictBranch", task == null ? null : task.resolvedConflictBranch());
+        result.put("conflictSource", task == null ? null : task.getConflictSource());
+        result.put("conflictFiles", task == null ? null : task.getConflictFiles());
+        result.put("baseRevision", task == null ? null : task.getBaseRevision());
+        result.put("targetRevision", task == null ? null : task.getTargetRevision());
+        result.put("triggerRevision", task == null ? null : task.getTriggerRevision());
+        result.put("triggerEventType", task == null ? null : task.getTriggerEventType());
         result.put("forceCancelled", task != null && Boolean.TRUE.equals(task.getForceCancelled()));
         result.put("verifyAttempts", task == null ? null : task.getVerifyAttempts());
         result.put("lastVerifyStatus", task == null ? null : task.getLastVerifyStatus());
@@ -271,21 +277,29 @@ public class ProjectDeploymentService {
         return result;
     }
 
-    private List<String> normalize(List<String> raw) {
+    private List<String> normalize(Project project, List<String> raw) {
         if (raw == null) {
             return List.of();
         }
+        boolean svn = com.onebuild.project.RepoType.of(project.getRepoType())
+                == com.onebuild.project.RepoType.SVN;
         Set<String> distinct = new LinkedHashSet<>();
         for (String branch : raw) {
             if (branch != null && !branch.isBlank()) {
-                distinct.add(branch.trim());
+                distinct.add(svn ? com.onebuild.svn.SvnPaths.normalize(branch) : branch.trim());
             }
         }
         List<String> sorted = new ArrayList<>(distinct);
         Collections.sort(sorted);
         int max = props.getMerge().getMaxBranches();
         if (sorted.size() > max) {
-            throw ApiException.badRequest("来源分支最多 " + max + " 个");
+            throw ApiException.badRequest((svn ? "来源路径" : "来源分支") + "最多 " + max + " 个");
+        }
+        if (svn) {
+            String base = com.onebuild.svn.SvnPaths.normalize(project.getBaseBranch());
+            if (sorted.contains(base)) {
+                throw ApiException.badRequest("基准路径不能作为来源路径");
+            }
         }
         return sorted;
     }
@@ -374,7 +388,7 @@ public class ProjectDeploymentService {
         }
     }
 
-    private void requireActive(Long projectId) {
+    private Project requireActive(Long projectId) {
         Project project = projectRepository.findById(projectId)
                 .orElseThrow(() -> ApiException.notFound("项目不存在"));
         if (project.getDeletedAt() != null) {
@@ -383,5 +397,6 @@ public class ProjectDeploymentService {
         if (!Boolean.TRUE.equals(project.getEnabled())) {
             throw ApiException.badRequest("项目已禁用");
         }
+        return project;
     }
 }

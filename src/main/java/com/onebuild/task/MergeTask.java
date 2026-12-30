@@ -59,8 +59,14 @@ public class MergeTask {
     private String triggerMrId;
     private String triggerDeliveryId;
     private String triggerParams;
+    private Long triggerRevision;
+    private String triggerChangedPaths;
+    private Long baseRevision;
+    private Long targetRevision;
     private String errorMsg;
     private String conflictBranch;
+    private String conflictSource;
+    private String conflictFiles;
     private Long createdBy;
     private String createdByName;
     private LocalDateTime createdAt;
@@ -69,10 +75,13 @@ public class MergeTask {
     private LocalDateTime finishedAt;
 
     private static final Pattern CONFLICT_BRANCH_PATTERN =
-            Pattern.compile("合并冲突[:：]\\s*(?:冲突分支\\s*)?([^\\s]+)");
+            Pattern.compile("合并冲突[:：]\\s*(?:冲突(?:分支|来源路径)\\s*)?([^\\s]+)");
 
-    /** 冲突分支：优先取结构化字段，兼容旧任务从 error_msg 解析。 */
+    /** 冲突分支/来源路径：优先取结构化字段（SVN 用 conflictSource），兼容旧任务从 error_msg 解析。 */
     public String resolvedConflictBranch() {
+        if (conflictSource != null && !conflictSource.isBlank()) {
+            return conflictSource;
+        }
         if (conflictBranch != null && !conflictBranch.isBlank()) {
             return conflictBranch;
         }

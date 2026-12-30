@@ -67,6 +67,7 @@
                             <option value="TAG">TAG</option>
                             <option value="MR_MERGED">MR_MERGED</option>
                             <option value="CRON">CRON</option>
+                            <option value="SVN_COMMIT">SVN_COMMIT</option>
                         </select>
                     </label>
                     <label class="trg-field"><span class="form-label">状态</span>
@@ -78,7 +79,7 @@
                     </label>
                     <label class="trg-field trg-field-grow"><span class="form-label">关键字</span>
                         <input id="trgKeyword" class="form-control" type="text" autocomplete="off"
-                               placeholder="规则名 / 过滤表达式 / 来源分支">
+                               placeholder="规则名 / 过滤表达式 / 来源分支或路径">
                     </label>
                     <div class="trg-filter-actions">
                         <button id="trgSearch" type="button" class="btn ob-btn primary">查询</button>
@@ -91,7 +92,7 @@
                             <th style="width:150px">规则名 / ID</th>
                             <th style="width:88px">环境</th>
                             <th style="width:96px">项目</th>
-                            <th style="width:130px">来源分支集合</th>
+                            <th style="width:130px">来源分支 / 路径集合</th>
                             <th style="width:86px">事件类型</th>
                             <th>过滤参数 / 表达式</th>
                             <th style="width:76px">状态</th>
@@ -118,6 +119,7 @@
                             <option value="CRON">CRON</option>
                             <option value="OPEN_API">OPEN_API</option>
                             <option value="MANUAL">MANUAL</option>
+                            <option value="SVN_POLL">SVN_POLL</option>
                         </select>
                     </label>
                     <label class="trg-field"><span class="form-label">事件类型</span>
@@ -127,6 +129,7 @@
                             <option value="TAG">TAG</option>
                             <option value="MR_MERGED">MR_MERGED</option>
                             <option value="CRON">CRON</option>
+                            <option value="SVN_COMMIT">SVN_COMMIT</option>
                         </select>
                     </label>
                     <label class="trg-field"><span class="form-label">处理结果</span>
@@ -269,6 +272,37 @@
                             <li>成功后快速响应并异步创建任务，历史记 TASK_CREATED；异常记 ERROR。</li>
                             <li>所有日志、错误、审计与历史均不记录令牌明文。</li>
                         </ul>
+                    </div>
+                </div>
+                <div class="trg-doc-grid trg-svn-hook">
+                    <div>
+                        <h4>SVN post-commit hook 接入</h4>
+                        <p class="hint">SVN 无平台 Webhook，可在服务端仓库 hooks/post-commit 模板中回调本端点；令牌仅通过 Authorization: Bearer 请求头传递，不放入 URL。</p>
+                        <div class="trg-endpoint">
+                            <span class="trg-endpoint-label">POST</span>
+                            <code id="trgSvnHookUrl" class="trg-code">&lt;origin&gt;/api/webhooks/svn</code>
+                            <button id="trgSvnHookUrlCopy" type="button" class="btn ob-btn">复制端点</button>
+                        </div>
+                        <ul>
+                            <li>POST JSON：<code>{"projectId": &lt;项目ID&gt;, "repository": "$1", "revision": $2}</code>；服务端按项目凭证执行 svn log 读取提交人/变更路径。</li>
+                            <li>鉴权：Authorization: Bearer &lt;触发令牌&gt;；按规则目标执行 环境 &gt; 项目 &gt; 全局 多级令牌校验，失败 401/403 记触发历史。</li>
+                            <li>去重键 <code>(svn, &lt;projectId&gt;:&lt;revision&gt;)</code>；重复投递记 DEDUP_SKIPPED；自动目标路径下的变更被忽略（防自触发）。</li>
+                            <li>未配置 hook 时由修订轮询兜底（默认启用，间隔 60 秒可配；首次建立基线不回放历史）；hook 与轮询共用去重。</li>
+                        </ul>
+                    </div>
+                    <div>
+                        <h4>post-commit hook 模板（POSIX shell）</h4>
+                        <pre id="trgSvnHookTemplate" class="trg-code-block">#!/bin/sh
+REPOS="$1"
+REV="$2"
+TOKEN="&lt;触发令牌&gt;"
+curl -sS --max-time 10 -o /dev/null -X POST \
+  "http://&lt;one-build-host&gt;:8088/api/webhooks/svn" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d "{\"projectId\":&lt;项目ID&gt;,\"repository\":\"$REPOS\",\"revision\":${REV}}" \
+  || true</pre>
+                        <p class="hint">脚本权限建议 700；失败不得阻塞/回滚提交；令牌由管理员填入脚本，不写入文档明文；Windows SVN 服务端可使用等价脚本。SVN 项目需服务器安装 svn CLI（建议 ≥1.10）与 SUBVERSION 路径可执行。</p>
                     </div>
                 </div>
             </div>

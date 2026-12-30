@@ -883,4 +883,68 @@ class FrontendContractTest {
             }
         }
     }
+
+    /** Sprint 2.6 SVN 全链路前端契约：SVN 类型/路径浏览/任务冲突/触发规则/Token hook/文档。 */
+    @Test
+    void sprint26SvnFrontendContract() throws IOException {
+        String index = page("index.html");
+        contains(index, "<option value=\"SVN\">SVN</option>", "index.html SVN 类型");
+        hasIds(index, "index.html SVN 前端锚点", "pjSvnBrowse", "pjBaseLabel", "pjAutoBranchLabel",
+                "pjFBaseLabel", "pjSourceTitleText", "pjBranchTableTitle", "pjBranchColName");
+
+        String projects = js("projects.js");
+        contains(projects, "SVN: 'SVN'", "projects.js repoTypeLabel SVN");
+        contains(projects, "openSvnBrowser", "projects.js SVN 路径浏览");
+        contains(projects, "/svn-paths", "projects.js SVN 路径接口");
+        contains(projects, "SVN 不适用", "projects.js autoPush SVN 不适用提示");
+        contains(projects, "svn checkout", "projects.js SVN 冲突处理命令");
+        contains(projects, "svn merge --accept postpone", "projects.js SVN 合并命令");
+        contains(projects, "svn resolve --accept working", "projects.js SVN resolve 命令");
+        contains(projects, "svn:mergeinfo", "projects.js SVN mergeinfo 提示");
+        contains(projects, "冲突来源路径", "projects.js SVN 冲突来源路径");
+        contains(projects, "路径浏览", "projects.js 路径浏览入口");
+        contains(projects, "禁止 --force", "projects.js SVN 冲突指引禁止 force");
+        contains(projects, "getAttribute('data-event')", "projects.js 清理触发事件取值");
+
+        String tasks = js("tasks.js");
+        contains(tasks, "SVN_POLL", "tasks.js SVN 轮询来源");
+        contains(tasks, "冲突来源路径", "tasks.js 任务冲突来源路径");
+        contains(tasks, "svn checkout", "tasks.js SVN 冲突命令");
+        contains(tasks, "svn merge --accept postpone", "tasks.js SVN 合并命令");
+        contains(tasks, "svn resolve --accept working", "tasks.js SVN resolve 命令");
+        contains(tasks, "triggerRevision", "tasks.js 事件修订号");
+        contains(tasks, "triggerChangedPaths", "tasks.js 变更路径");
+        contains(tasks, "baseRevision", "tasks.js 基准修订号");
+
+        String triggersHtml = page("triggers.html");
+        contains(triggersHtml, "<option value=\"SVN_COMMIT\">SVN_COMMIT</option>", "triggers.html SVN_COMMIT 事件选项");
+        contains(triggersHtml, "<option value=\"SVN_POLL\">SVN_POLL</option>", "triggers.html SVN_POLL 来源选项");
+        contains(triggersHtml, "/api/webhooks/svn", "triggers.html SVN hook 端点说明");
+        contains(triggersHtml, "trgSvnHookTemplate", "triggers.html SVN hook 模板");
+        contains(triggersHtml, "trgSvnHookUrl", "triggers.html SVN hook URL");
+        hasIds(triggersHtml, "triggers.html SVN hook 锚点", "trgSvnHookUrl", "trgSvnHookUrlCopy", "trgSvnHookTemplate");
+
+        String triggers = js("triggers.js");
+        contains(triggers, "SVN_COMMIT", "triggers.js SVN_COMMIT 事件");
+        contains(triggers, "SVN_POLL", "triggers.js SVN_POLL 来源");
+        contains(triggers, "pathFilter", "triggers.js 路径过滤字段");
+        contains(triggers, "trgFPathFilter", "triggers.js 路径过滤输入");
+        contains(triggers, "trgSvnHookUrl", "triggers.js SVN hook URL 绑定");
+        contains(triggers, "trgSvnHookTemplate", "triggers.js SVN hook 模板绑定");
+        contains(triggers, "--max-time 10", "triggers.js SVN hook 短超时模板");
+
+        String requirements = read("doc/需求文档.md");
+        contains(requirements, "> 版本：v1.17", "doc/需求文档.md 版本 v1.17");
+        for (String needle : List.of("SVN_COMMIT", "/api/webhooks/svn", "/branches/auto_merge/",
+                "--password-from-stdin", "svn status --xml", "svn revert -R", "SVN_POLL", "Schema v6")) {
+            contains(requirements, needle, "doc/需求文档.md SVN 口径: " + needle);
+        }
+        String sprint26 = read("doc/sprint2.6.md");
+        contains(sprint26, "需求已对齐", "doc/sprint2.6.md 需求对齐");
+        contains(sprint26, "SVN_COMMIT", "doc/sprint2.6.md SVN 触发事件");
+        contains(sprint26, "/api/webhooks/svn", "doc/sprint2.6.md hook 端点");
+        String devSpec = read("doc/开发规范.md");
+        contains(devSpec, "Sprint 2.6 SVN 固定口径", "doc/开发规范.md SVN 固定口径");
+        contains(devSpec, "--password-from-stdin", "doc/开发规范.md SVN 安全注入");
+    }
 }

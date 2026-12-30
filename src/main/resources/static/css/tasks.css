@@ -128,3 +128,8 @@
 @media (max-width: 760px) {
     .tk-summary, .tk-step-grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Sprint 2.6 SVN 任务详情冲突命令 */
+.tk-svn-cmds { margin-top: 6px; }
+.tk-svn-cmds summary { cursor: pointer; font-weight: 600; }
+.tk-svn-cmds pre { margin: 6px 0 0; padding: 8px 10px; background: #F8F9FA; border: 1px solid var(--ob-border, #DEE2E6); border-radius: 4px; white-space: pre-wrap; word-break: break-word; font-size: var(--fs-sm); }

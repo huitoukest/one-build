@@ -89,6 +89,18 @@ class LegacySchemaBootTest {
                 "select count(*) from schema_version where version = 3", Integer.class));
         assertEquals(1, jdbc.queryForObject(
                 "select count(*) from schema_version where version = 4", Integer.class));
+        assertEquals(1, jdbc.queryForObject(
+                "select count(*) from schema_version where version = 5", Integer.class));
+        assertEquals(1, jdbc.queryForObject(
+                "select count(*) from schema_version where version = 6", Integer.class));
+        assertTrue(columnExists("TRIGGER_RULE", "PATH_FILTER"));
+        assertTrue(columnExists("PROJECT", "SVN_LAST_REVISION"));
+        assertTrue(columnExists("MERGE_TASK", "TRIGGER_REVISION"));
+        assertTrue(columnExists("MERGE_TASK", "TRIGGER_CHANGED_PATHS"));
+        assertTrue(columnExists("MERGE_TASK", "BASE_REVISION"));
+        assertTrue(columnExists("MERGE_TASK", "TARGET_REVISION"));
+        assertTrue(columnExists("MERGE_TASK", "CONFLICT_SOURCE"));
+        assertTrue(columnExists("MERGE_TASK", "CONFLICT_FILES"));
         assertTrue(tableExists("branch_cleanup_policy"));
         assertTrue(columnExists("PROJECT", "OWNER_ID"));
         assertTrue(columnExists("PROJECT_VERIFY_CONFIG", "OWNER_ID"));

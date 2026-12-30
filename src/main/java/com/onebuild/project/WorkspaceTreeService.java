@@ -68,7 +68,7 @@ public class WorkspaceTreeService {
         try (DirectoryStream<Path> stream = Files.newDirectoryStream(dir)) {
             for (Path path : stream) {
                 String name = path.getFileName().toString();
-                if (".git".equals(name)) {
+                if (".git".equals(name) || ".svn".equals(name)) {
                     continue;
                 }
                 if (entries.size() >= MAX_ENTRIES) {

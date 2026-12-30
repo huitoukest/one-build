@@ -6,16 +6,18 @@ import com.onebuild.config.AppProperties;
 import com.onebuild.git.GitCommandRunner;
 import com.onebuild.git.GitErrorMapper;
 import com.onebuild.git.GitResult;
-import com.onebuild.git.MergeOutcome;
-import com.onebuild.git.MergeService;
-import com.onebuild.git.WorkspaceService;
 import com.onebuild.project.Project;
+import com.onebuild.repo.RepoCheckResult;
+import com.onebuild.repo.RepoMergeOutcome;
+import com.onebuild.repo.RepoProvider;
+import com.onebuild.repo.RepoProviderRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.nio.file.Path;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.function.BooleanSupplier;
 
@@ -25,8 +27,7 @@ public class AutoStepExecutor {
 
     private static final Logger log = LoggerFactory.getLogger(AutoStepExecutor.class);
 
-    private final WorkspaceService workspaceService;
-    private final MergeService mergeService;
+    private final RepoProviderRegistry repoProviders;
     private final TaskStepRepository taskStepRepository;
     private final TaskLogWriter logWriter;
     private final AppProperties props;
@@ -34,13 +35,12 @@ public class AutoStepExecutor {
     private final com.onebuild.git.AutoBranchRepository autoBranchRepository;
     private final TaskStateGuard stateGuard;
 
-    public AutoStepExecutor(WorkspaceService workspaceService, MergeService mergeService,
+    public AutoStepExecutor(RepoProviderRegistry repoProviders,
                             TaskStepRepository taskStepRepository, TaskLogWriter logWriter,
                             AppProperties props, MergeTaskRepository taskRepository,
                             com.onebuild.git.AutoBranchRepository autoBranchRepository,
                             TaskStateGuard stateGuard) {
-        this.workspaceService = workspaceService;
-        this.mergeService = mergeService;
+        this.repoProviders = repoProviders;
         this.taskStepRepository = taskStepRepository;
         this.logWriter = logWriter;
         this.props = props;
@@ -85,7 +85,7 @@ public class AutoStepExecutor {
                 default -> new AutoStepOutcome(TaskEnums.StepStatus.FAILED.name(), null,
                         "未知内置步骤: " + builtinKey, null, null, null, null, null);
             };
-            // 步骤内（git/准备）耗尽整体预算或被取消：写当前自动步骤对应的阶段，不用下一步阶段
+            // 步骤内（git/svn/准备）耗尽整体预算或被取消：写当前自动步骤对应的阶段，不用下一步阶段
             if (GitCommandRunner.shouldAbort(cancelCheck, deadlineMillis)) {
                 boolean cancelled = cancelCheck != null && cancelCheck.getAsBoolean();
                 String stage = switch (builtinKey) {
@@ -116,29 +116,43 @@ public class AutoStepExecutor {
 
     private AutoStepOutcome runCheckOrPull(MergeTask task, Project project, TaskStep taskStep,
                                            int stepIndex, BooleanSupplier cancelCheck, long deadlineMillis) {
+        RepoProvider provider = repoProviders.forProject(project);
         task.setStatus(TaskEnums.TaskStatus.PREPARING.name());
         task.setStage(TaskEnums.TaskStage.PREPARE.name());
         saveTask(task);
-        logWriter.log(task.getId(), stepIndex, taskStep.getName(), "INFO", "检查工作空间/拉取最新数据");
-        Path workspace = workspaceService.checkOrPull(project, task.getId(), cancelCheck, deadlineMillis);
-        String excerpt = "工作空间就绪: " + workspace;
+        logWriter.log(task.getId(), stepIndex, taskStep.getName(), "INFO",
+                provider.isSvn() ? "检查 SVN 仓库/基准路径/修订" : "检查工作空间/拉取最新数据");
+        RepoCheckResult result = provider.checkOrPull(project, task.getId(), cancelCheck, deadlineMillis);
+        String excerpt = result.excerpt() == null ? "" : result.excerpt();
         logWriter.log(task.getId(), stepIndex, taskStep.getName(), "INFO", excerpt);
-        return AutoStepOutcome.success(excerpt, workspace, null, null, null);
+        return AutoStepOutcome.success(excerpt, result.workspace(), null, null, null);
     }
 
     private AutoStepOutcome runMergeLocal(MergeTask task, Project project, TaskStep taskStep,
                                           int stepIndex, boolean emptySources, boolean trigger,
                                           BooleanSupplier cancelCheck, long deadlineMillis) {
+        RepoProvider provider = repoProviders.forProject(project);
         List<String> sources = task.getSourceBranches() == null || task.getSourceBranches().isBlank()
-                ? List.of() : List.of(task.getSourceBranches().split(","));
+                ? List.of() : new ArrayList<>(List.of(task.getSourceBranches().split(",")));
         String target = task.getAutoBranch();
-        String baseSha = null;
-        String autoSha = null;
         if (emptySources) {
-            // 空来源：跳过合并、不写本地目标缓存；日志说明
             task.setMergeFinishedAt(LocalDateTime.now());
+            if (provider.isSvn()) {
+                try {
+                    Long rev = provider.resolveRevision(project, target);
+                    task.setBaseRevision(rev);
+                    task.setTargetRevision(rev);
+                    if (rev != null) {
+                        task.setBaseCommitSha(String.valueOf(rev));
+                        task.setAutoCommitSha(String.valueOf(rev));
+                    }
+                } catch (Exception e) {
+                    log.debug("解析 SVN 空来源基准修订失败: task={}", task.getId());
+                }
+            }
             logWriter.log(task.getId(), stepIndex, taskStep.getName(), "INFO",
-                    "无来源分支，使用基分支 " + project.getBaseBranch());
+                    provider.isSvn() ? "无来源路径，使用基准路径 " + project.getBaseBranch()
+                            : "无来源分支，使用基分支 " + project.getBaseBranch());
         } else {
             task.setStatus(TaskEnums.TaskStatus.MERGING.name());
             task.setStage(TaskEnums.TaskStage.MERGE.name());
@@ -147,44 +161,53 @@ public class AutoStepExecutor {
             }
             saveTask(task);
             logWriter.log(task.getId(), stepIndex, taskStep.getName(), "INFO",
-                    "开始合并 " + project.getBaseBranch() + " + " + task.getSourceBranches());
-            MergeOutcome outcome = mergeService.mergeLocal(task.getId(), project, sources, target,
+                    (provider.isSvn() ? "开始合并 " : "开始合并 ") + project.getBaseBranch() + " + "
+                            + task.getSourceBranches());
+            RepoMergeOutcome outcome = provider.mergeLocal(task, project, sources, target,
                     cancelCheck, deadlineMillis);
             task.setMergeFinishedAt(LocalDateTime.now());
             logWriter.log(task.getId(), stepIndex, taskStep.getName(),
                     outcome.success() ? "INFO" : "ERROR", outcome.log());
             if (!outcome.success()) {
+                boolean conflict = outcome.outcome() == RepoMergeOutcome.Outcome.CONFLICT;
                 String stage = TaskEnums.TaskStage.MERGE.name();
-                boolean conflict = outcome.outcome() == MergeOutcome.Outcome.CONFLICT;
                 String message;
                 if (conflict) {
                     String files = outcome.conflictFiles() == null || outcome.conflictFiles().isEmpty()
                             ? "" : " 文件: " + String.join(", ", outcome.conflictFiles());
-                    message = "合并冲突: 冲突分支 " + outcome.conflictBranch() + files;
+                    message = "合并冲突: " + (provider.isSvn() ? "冲突来源路径 " : "冲突分支 ")
+                            + outcome.conflictBranch() + files;
                     if (outcome.autoBranch() != null) {
                         task.setAutoBranch(outcome.autoBranch());
                     }
                     task.setConflictBranch(outcome.conflictBranch());
-                    task.setBaseCommitSha(outcome.baseCommitSha());
-                    task.setAutoCommitSha(outcome.autoCommitSha());
+                    task.setConflictSource(outcome.conflictBranch());
+                    task.setConflictFiles(outcome.conflictFiles() == null
+                            ? null : String.join(", ", outcome.conflictFiles()));
+                    applyOutcomeRevisions(task, outcome, provider.isSvn());
                     saveTask(task);
                     upsertAutoBranch(task, project, emptySources);
                 } else {
-                    message = Masking.mask(tail(outcome.log()));
+                    boolean commitFailure = provider.isSvn() && isCommitFailure(outcome.log());
+                    stage = commitFailure ? TaskEnums.TaskStage.PUSH.name() : TaskEnums.TaskStage.MERGE.name();
+                    message = Masking.mask(outcome.log() == null ? "合并失败" : tail(outcome.log()));
+                    applyOutcomeRevisions(task, outcome, provider.isSvn());
+                    if (task.getAutoBranch() == null && outcome.autoBranch() != null) {
+                        task.setAutoBranch(outcome.autoBranch());
+                    }
+                    saveTask(task);
                 }
                 return new AutoStepOutcome(
                         conflict ? TaskEnums.TaskStatus.CONFLICT.name()
                                 : TaskEnums.StepStatus.FAILED.name(),
-                        stage, message, outcome.log(), null, target, outcome.baseCommitSha(),
-                        outcome.autoCommitSha());
+                        stage, message, outcome.log(), null,
+                        outcome.autoBranch() == null ? target : outcome.autoBranch(),
+                        outcome.baseCommitSha(), outcome.autoCommitSha());
             }
             if (outcome.autoBranch() != null) {
                 task.setAutoBranch(outcome.autoBranch());
             }
-            baseSha = outcome.baseCommitSha();
-            autoSha = outcome.autoCommitSha();
-            task.setBaseCommitSha(baseSha);
-            task.setAutoCommitSha(autoSha);
+            applyOutcomeRevisions(task, outcome, provider.isSvn());
             saveTask(task);
             upsertAutoBranch(task, project, emptySources);
         }
@@ -193,28 +216,72 @@ public class AutoStepExecutor {
             task.setStatus(TaskEnums.TaskStatus.PREPARING.name());
             task.setStage(TaskEnums.TaskStage.PREPARE.name());
             saveTask(task);
-            workspace = workspaceService.prepare(project, target, task.getId(), cancelCheck, deadlineMillis);
-            logWriter.log(task.getId(), stepIndex, taskStep.getName(), "INFO", "工作空间就绪: " + workspace);
+            try {
+                workspace = provider.prepareWorkspace(project, task, target,
+                        task.getTargetRevision(), task.getId(), cancelCheck, deadlineMillis);
+                logWriter.log(task.getId(), stepIndex, taskStep.getName(), "INFO",
+                        "工作空间就绪: " + workspace);
+            } catch (ApiException e) {
+                if (GitCommandRunner.shouldAbort(cancelCheck, deadlineMillis)) {
+                    return new AutoStepOutcome(TaskEnums.StepStatus.FAILED.name(),
+                            TaskEnums.TaskStage.PREPARE.name(), e.getMessage(), null, null,
+                            target, null, null);
+                }
+                return new AutoStepOutcome(TaskEnums.StepStatus.FAILED.name(),
+                        TaskEnums.TaskStage.PREPARE.name(), e.getMessage(), null, null,
+                        target, null, null);
+            }
         }
-        String excerpt = (emptySources ? "无来源，基准 " + project.getBaseBranch() : "合并完成") +
-                (workspace == null ? "" : "；工作空间: " + workspace);
-        return AutoStepOutcome.success(excerpt, workspace, target, baseSha, autoSha);
+        String excerpt = (emptySources
+                ? (provider.isSvn() ? "无来源，基准路径 " + project.getBaseBranch()
+                : "无来源，基准 " + project.getBaseBranch())
+                : "合并完成") + (workspace == null ? "" : "；工作空间: " + workspace);
+        return AutoStepOutcome.success(excerpt, workspace, target,
+                task.getBaseCommitSha(), task.getAutoCommitSha());
+    }
+
+    private void applyOutcomeRevisions(MergeTask task, RepoMergeOutcome outcome, boolean svn) {
+        if (outcome.baseCommitSha() != null) {
+            task.setBaseCommitSha(outcome.baseCommitSha());
+        }
+        if (outcome.autoCommitSha() != null) {
+            task.setAutoCommitSha(outcome.autoCommitSha());
+        }
+        if (outcome.baseRevision() != null) {
+            task.setBaseRevision(outcome.baseRevision());
+            if (svn) {
+                task.setBaseCommitSha(String.valueOf(outcome.baseRevision()));
+            }
+        }
+        if (outcome.targetRevision() != null) {
+            task.setTargetRevision(outcome.targetRevision());
+            if (svn) {
+                task.setAutoCommitSha(String.valueOf(outcome.targetRevision()));
+            }
+        }
+    }
+
+    private boolean isCommitFailure(String log) {
+        return log != null && (log.contains("提交失败") || log.contains("提交目标路径失败")
+                || log.contains("提交被拒绝"));
     }
 
     private AutoStepOutcome runPushRemote(MergeTask task, Project project, TaskStep taskStep,
                                           int stepIndex, BooleanSupplier cancelCheck, long deadlineMillis) {
+        RepoProvider provider = repoProviders.forProject(project);
         task.setStatus(TaskEnums.TaskStatus.PUSHING.name());
         task.setStage(TaskEnums.TaskStage.PUSH.name());
         saveTask(task);
         String target = task.getAutoBranch();
-        logWriter.log(task.getId(), stepIndex, taskStep.getName(), "INFO", "推送目标分支到远端: " + target);
-        GitResult result = mergeService.pushRemote(task.getId(), project, target, cancelCheck, deadlineMillis);
+        logWriter.log(task.getId(), stepIndex, taskStep.getName(), "INFO",
+                "推送目标分支到远端: " + target);
+        GitResult result = provider.pushRemote(task.getId(), project, target, cancelCheck, deadlineMillis);
         if (!result.ok()) {
             return new AutoStepOutcome(TaskEnums.StepStatus.FAILED.name(),
                     TaskEnums.TaskStage.PUSH.name(), "推送失败: " + GitErrorMapper.trim(result.output()),
                     result.output(), null, target, null, null);
         }
-        String excerpt = MergeService.isPushSkipped(result)
+        String excerpt = com.onebuild.git.MergeService.isPushSkipped(result)
                 ? firstNonBlankLine(result.output())
                 : "已推送目标分支: " + target;
         logWriter.log(task.getId(), stepIndex, taskStep.getName(), "INFO", excerpt);
@@ -240,7 +307,6 @@ public class AutoStepExecutor {
     private void finish(TaskStep taskStep, AutoStepOutcome outcome, long started) {
         boolean success = TaskEnums.StepStatus.SUCCESS.name().equals(outcome.status());
         // 冲突是任务终态（CONFLICT），但 task_step.step_status 无 CONFLICT 值，按规格仍记 FAILED
-        // （design §4.2 行193 / req §REQ-5：task_step.step_status ∈ PENDING..TIMEOUT）。
         boolean conflict = TaskEnums.TaskStatus.CONFLICT.name().equals(outcome.status());
         taskStep.setStatus(conflict ? TaskEnums.StepStatus.FAILED.name() : outcome.status());
         taskStep.setResultCode(success ? 0 : null);

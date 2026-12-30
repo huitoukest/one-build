@@ -25,12 +25,16 @@ class TriggerEnvInjectionTest {
         task.setTriggerMrId("42");
         task.setTriggerDeliveryId("delivery-1");
         task.setTriggerParams("{\"changeId\":\"CHG-1\"}");
+        task.setTriggerRevision(42L);
+        task.setTriggerChangedPaths("[\"/branches/a1/x.md\"]");
 
         Map<String, String> env = new HashMap<>();
         orchestrator.injectTriggerVars(env, task);
 
         assertEquals("WEBHOOK", env.get("OB_TRIGGER_SOURCE"));
         assertEquals("PUSH", env.get("OB_TRIGGER_EVENT"));
+        assertEquals("42", env.get("OB_TRIGGER_REVISION"));
+        assertEquals("[\"/branches/a1/x.md\"]", env.get("OB_TRIGGER_CHANGED_PATHS"));
         assertEquals("123456789012345678", env.get("OB_TRIGGER_RULE_ID"));
         assertEquals("push-feature", env.get("OB_TRIGGER_RULE_NAME"));
         assertEquals("feature/login", env.get("OB_TRIGGER_BRANCH"));
@@ -60,5 +64,7 @@ class TriggerEnvInjectionTest {
         assertEquals("", env.get("OB_TRIGGER_MR_ID"));
         assertEquals("", env.get("OB_TRIGGER_DELIVERY_ID"));
         assertEquals("", env.get("OB_TRIGGER_PARAMS"));
+        assertEquals("", env.get("OB_TRIGGER_REVISION"));
+        assertEquals("", env.get("OB_TRIGGER_CHANGED_PATHS"));
     }
 }

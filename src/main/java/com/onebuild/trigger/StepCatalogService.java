@@ -201,7 +201,10 @@ public class StepCatalogService {
             return !Boolean.FALSE.equals(step.getEnabled());
         }
         if (BuiltinStepKeys.AUTO_PUSH_REMOTE.equals(step.getBuiltinKey())) {
-            return gitService.isRemote(project) && !Boolean.FALSE.equals(project.getAutoPush());
+            com.onebuild.project.RepoType type = com.onebuild.project.RepoType.of(project.getRepoType());
+            boolean remoteGit = type == com.onebuild.project.RepoType.GIT_HTTP
+                    || type == com.onebuild.project.RepoType.GIT_SSH;
+            return remoteGit && !Boolean.FALSE.equals(project.getAutoPush());
         }
         return true;
     }
