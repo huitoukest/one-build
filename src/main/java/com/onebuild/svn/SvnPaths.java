@@ -114,12 +114,30 @@ public final class SvnPaths {
         if (changedPath == null || sourcePath == null) {
             return false;
         }
-        String changed = normalizeBrowse(changedPath);
-        String source = normalizeBrowse(sourcePath);
+        String changed = looseComparePath(changedPath);
+        String source = looseComparePath(sourcePath);
         if ("/".equals(source)) {
             return true;
         }
         return changed.equals(source) || changed.startsWith(source + "/");
+    }
+
+    /**
+     * 宽松比较用规范化：仅做格式归一（trim、反斜杠、压缩斜杠、前导/末尾斜杠），
+     * 不做非法字符校验、不抛异常；合法 SVN 路径包含 , ? ; 等字符时仍可正确匹配。
+     */
+    private static String looseComparePath(String raw) {
+        String value = raw.trim().replace('\\', '/');
+        while (value.contains("//")) {
+            value = value.replace("//", "/");
+        }
+        if (!value.startsWith("/")) {
+            value = "/" + value;
+        }
+        while (value.length() > 1 && value.endsWith("/")) {
+            value = value.substring(0, value.length() - 1);
+        }
+        return value;
     }
 
     /** 规范化 branches-root（默认 /branches）。 */

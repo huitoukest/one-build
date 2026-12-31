@@ -22,6 +22,10 @@
         environmentId: null,
         envSwitching: false,
         busy: false,
+        running: false,
+        queued: [],
+        queuedCount: 0,
+        paramsOpen: false,
         currentTaskId: null,
         pollTimer: null,
         progressInfo: null,
@@ -193,6 +197,7 @@
             clearTimeout(state.pollTimer);
             state.pollTimer = null;
         }
+        renderQueueInfo();
     }
 
     // ---------------------------------------------------------------- 路由
@@ -329,10 +334,15 @@
         state.project = null;
         state.selected.clear();
         state.busy = false;
+        state.running = false;
+        state.queued = [];
+        state.queuedCount = 0;
         state.currentTaskId = null;
         state.progressInfo = null;
         state.lastSuccess = null;
         state.lastTask = null;
+        resetTriggerParams();
+        renderQueueInfo();
         clearConflict();
         el('pjEmpty').style.display = '';
         el('pjDetail').style.display = 'none';
@@ -348,12 +358,17 @@
             OB.toast(e.message, true);
             return;
         }
-        // 切换项目：清空上一项目上下文，不继承选入 / 环境 / 最近成功
+        // 切换项目：清空上一项目上下文，不继承选入 / 环境 / 最近成功 / 触发参数
         clearTimeout(state.selectionTimer);
         state.selectionTimer = null;
         state.pendingSelection = null;
         state.selected.clear();
         state.environmentId = null;
+        state.queued = [];
+        state.queuedCount = 0;
+        state.running = false;
+        resetTriggerParams();
+        renderQueueInfo();
         state.lastSuccess = null;
         state.lastTask = null;
         state.branches = [];
@@ -458,8 +473,13 @@
         if (browseBtn) {
             browseBtn.style.display = svn ? '' : 'none';
         }
-        el('pjLock').innerHTML = (project.busy || state.busy)
-            ? '<span class="ob-badge busy">忙碌 · 任务 #' + esc(state.currentTaskId || '-') + '</span>'
+        const queuedCount = state.queuedCount || (state.queued || []).length;
+        const locked = project.busy || state.busy;
+        const running = project.busy || state.running;
+        el('pjLock').innerHTML = locked
+            ? '<span class="ob-badge busy">' + (running ? '忙碌' : '排队')
+                + ' · 任务 #' + esc(state.currentTaskId || '-') + '</span>'
+                + (queuedCount > 0 ? ' · 排队 ' + esc(queuedCount) : '')
             : '<span class="ob-badge ok">空闲</span>';
         el('pjUpdated').textContent = time(project.updatedAt || project.lastActivityAt);
         el('pjAuthor').textContent = project.lastCommitAuthor || '-';
@@ -498,6 +518,7 @@
         const label = {
             SUCCESS: '部署成功',
             MERGED: '合并完成',
+            QUEUED: '排队中',
             VERIFYING: '部署后验证',
             FAILED: '部署失败',
             TIMEOUT: '部署超时',
@@ -516,17 +537,80 @@
                 + (isSvnProject(state.project) ? '目标路径' : '目标分支') + '，不代表已部署成功');
     }
 
+    /** 切换项目/清空选区时清空触发参数面板、输入与错误，避免跨项目串用。 */
+    function resetTriggerParams() {
+        state.paramsOpen = false;
+        const panel = el('pjParamsPanel');
+        const input = el('pjTriggerParams');
+        const err = el('pjParamsError');
+        const toggle = el('pjParamsToggle');
+        if (panel) { panel.hidden = true; }
+        if (input) { input.value = ''; }
+        if (err) { err.textContent = ''; }
+        if (toggle) { toggle.setAttribute('aria-expanded', 'false'); }
+    }
+
+    function setParamsError(message) {
+        el('pjParamsError').textContent = message || '';
+        if (message) {
+            OB.toast(message, true);
+        }
+    }
+
+    function toggleParamsPanel() {
+        const panel = el('pjParamsPanel');
+        state.paramsOpen = !state.paramsOpen;
+        panel.hidden = !state.paramsOpen;
+        el('pjParamsToggle').setAttribute('aria-expanded', state.paramsOpen ? 'true' : 'false');
+        if (state.paramsOpen) {
+            el('pjTriggerParams').focus();
+        }
+    }
+
+    /** 项目排队列表：每项展示第 N 位、环境、任务号与操作人；无排队时隐藏。 */
+    function renderQueueInfo() {
+        const box = el('pjQueueInfo');
+        if (!box) {
+            return;
+        }
+        const items = Array.isArray(state.queued) ? state.queued : [];
+        if (!items.length) {
+            box.innerHTML = '';
+            box.hidden = true;
+            return;
+        }
+        const rows = items.map(function (item, index) {
+            const pos = item.queuePosition !== null && item.queuePosition !== undefined
+                ? item.queuePosition : (index + 1);
+            const env = item.environmentName || ('环境 #' + (item.environmentId || '-'));
+            return '<li><span class="pj-queue-pos">第 ' + esc(pos) + ' 位</span>'
+                + '<span>' + esc(env) + '</span>'
+                + '<span>任务 #' + esc(item.taskId || '-') + '</span>'
+                + '<span>操作人 ' + esc(item.createdByName || '系统') + '</span>'
+                + (item.status ? '<span>' + OB.badge(item.status) + '</span>' : '')
+                + '</li>';
+        }).join('');
+        box.innerHTML = '<div class="pj-queue-title">排队队列 · 共 '
+            + esc(state.queuedCount || items.length) + ' 个任务</div>'
+            + '<ul class="pj-queue-list">' + rows + '</ul>';
+        box.hidden = false;
+    }
+
     async function loadAvailability(id) {
         try {
             const info = await OB.api('/api/projects/' + id + '/availability');
-            state.busy = !!info.busy;
+            state.running = !!info.busy;
+            state.queued = Array.isArray(info.queued) ? info.queued : [];
+            state.queuedCount = Number(info.queuedCount) || state.queued.length;
+            state.busy = state.running || state.queued.length > 0;
             // 同一任务已在轮询时不要重启，避免终态刷新遇到锁滞后造成回环
-            if (info.busy && info.taskId
+            if (info.taskId
                 && Number(info.taskId) !== Number(state.currentTaskId)) {
                 state.currentTaskId = info.taskId;
                 pollTask(info.taskId);
             }
             renderDetail();
+            renderQueueInfo();
             updateButtons();
         } catch (e) {
             // 锁状态加载失败时保留当前视图
@@ -747,7 +831,7 @@
             const current = state.environments.find(function (item) {
                 return item.environmentId === state.environmentId;
             });
-            if (!current || !current.selectable) {
+            if (!current || !current.selectable || (current.adminOnly && !OB.isAdmin())) {
                 state.environmentId = null;
             }
         }
@@ -761,12 +845,19 @@
             updateButtons();
             return;
         }
+        const admin = OB.isAdmin();
         box.innerHTML = state.environments.map(function (env) {
+            // 后端已对普通用户过滤 adminOnly 环境，此处防御性跳过
+            if (env.adminOnly && !admin) {
+                return '';
+            }
             const active = state.environmentId === env.environmentId;
             const disabled = !env.selectable;
             return '<button type="button" class="pj-chip env' + (active ? ' active' : '')
-                + (disabled ? ' disabled' : '') + '" data-env="' + env.environmentId + '"'
+                + (disabled ? ' disabled' : '') + (env.adminOnly ? ' admin-only' : '')
+                + '" data-env="' + env.environmentId + '"'
                 + (disabled ? ' disabled' : '') + '>' + esc(env.name)
+                + (env.adminOnly ? '（仅管理员）' : '')
                 + (env.stepCount === 0 ? '（无启用步骤）' : '') + '</button>';
         }).join('');
         Array.prototype.forEach.call(box.querySelectorAll('button[data-env]'), function (button) {
@@ -828,7 +919,7 @@
         });
         if (!state.environmentId) {
             const first = state.environments.find(function (env) {
-                return env.selectable;
+                return env.selectable && !(env.adminOnly && !admin);
             });
             if (first) {
                 state.environmentId = first.environmentId;
@@ -855,7 +946,9 @@
         if (disabledProject) {
             hint = '项目已禁用，只能查看';
         } else if (state.busy) {
-            hint = '项目存在运行中任务';
+            hint = state.running
+                ? '项目存在运行中任务，当前环境将排队'
+                : '项目存在排队任务，当前环境将排队';
         } else if (!state.environmentId) {
             hint = '请选择部署环境';
         } else if (!envOk) {
@@ -870,11 +963,43 @@
 
     // ------------------------------------------------------ 部署 / 进度
 
+    /** 校验可选触发参数：空则不发送；非空必须是 JSON 普通对象（非 null / 数组）。 */
+    function parseTriggerParams() {
+        const raw = el('pjTriggerParams').value.trim();
+        if (!raw) {
+            return { ok: true, params: null };
+        }
+        let parsed;
+        try {
+            parsed = JSON.parse(raw);
+        } catch (e) {
+            return { ok: false, message: '触发参数不是合法 JSON：' + (e.message || '格式错误') };
+        }
+        if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            return { ok: false, message: '触发参数必须为 JSON 对象（不含分支）' };
+        }
+        return { ok: true, params: parsed };
+    }
+
+    function queueLabel(task) {
+        const pos = task && task.queuePosition !== null && task.queuePosition !== undefined
+            ? Number(task.queuePosition) : null;
+        return Number.isInteger(pos) && pos > 0
+            ? '排队中（第 ' + pos + ' 位，等待当前任务完成）'
+            : '排队中（等待当前任务完成）';
+    }
+
     async function submitTask() {
         // 来源为空是合法输入：直接部署基分支（master）
         if (!state.project || !state.environmentId) {
             return;
         }
+        const parsed = parseTriggerParams();
+        if (!parsed.ok) {
+            setParamsError(parsed.message);
+            return;
+        }
+        setParamsError('');
         // 部署前强制落库去抖中的选入；触发体仍以当前 selected 为准
         await flushSelection();
         const body = {
@@ -882,18 +1007,33 @@
             environmentId: state.environmentId,
             sourceBranches: selectedArray()
         };
+        if (parsed.params) {
+            body.params = parsed.params;
+        }
         try {
             const task = await OB.api('/api/trigger-tasks', { method: 'POST', body: JSON.stringify(body) });
             state.busy = true;
+            state.running = task.status !== 'QUEUED';
             state.currentTaskId = task.id;
             clearConflict();
             updateButtons();
-            openProgress();
+            if (task.status === 'QUEUED') {
+                state.progressInfo = {
+                    done: 0, total: 1, label: queueLabel(task),
+                    taskId: task.id, terminal: false, queued: true,
+                    queuePosition: task.queuePosition
+                };
+                renderProgress();
+            } else {
+                openProgress();
+            }
             pollTask(task.id);
+            loadAvailability(state.project.id);
         } catch (e) {
             if (e.code === 4001 || (e.data && e.data.taskId)) {
                 const data = e.data || {};
-                OB.toast('项目忙碌：任务 #' + (data.taskId || '-'), true);
+                OB.toast((e.message || '项目正在部署，请勿重复触发')
+                    + (data.taskId ? ' · 任务 #' + data.taskId : ''), true);
                 if (data.taskId) {
                     state.busy = true;
                     state.currentTaskId = data.taskId;
@@ -902,6 +1042,7 @@
                     openProgress();
                     pollTask(data.taskId);
                 }
+                loadAvailability(state.project.id);
             } else {
                 OB.toast(e.message, true);
             }
@@ -914,10 +1055,13 @@
         renderProgress();
     }
 
-    /** 进度标签：阶段兼容文案 + 统一步骤（含预处理与内置）当前步骤 / 完成。 */
+    /** 进度标签：排队位置 + 阶段兼容文案 + 统一步骤（含预处理与内置）当前步骤 / 完成。 */
     function progressLabel(task, steps) {
         if (!task) {
             return '准备中…';
+        }
+        if (task.status === 'QUEUED') {
+            return queueLabel(task);
         }
         if (task.status === 'INITIALIZING') {
             return '预处理步骤';
@@ -980,10 +1124,12 @@
         const done = (task.stepCurrent === null || task.stepCurrent === undefined)
             ? completed : task.stepCurrent;
         const terminal = TERMINAL.indexOf(task.status) >= 0;
+        const queued = task.status === 'QUEUED';
         const label = terminal ? terminalLabel(task) : progressLabel(task, steps);
         state.progressInfo = {
             done: Math.min(done, total), total: total, label: label,
-            taskId: task.id, terminal: terminal
+            taskId: task.id, terminal: terminal, queued: queued,
+            queuePosition: task.queuePosition
         };
         renderProgress();
     }
@@ -996,8 +1142,11 @@
             return;
         }
         card.style.display = '';
-        el('pjProgressText').textContent = (info.terminal ? '结果 ' : '部署中 ')
-            + info.done + '/' + info.total + ' · ' + info.label;
+        // QUEUED 是非终态但尚未部署，不显示误导性的「部署中」前缀，直接展示排队位置文案
+        el('pjProgressText').textContent = info.queued
+            ? info.label
+            : (info.terminal ? '结果 ' : '部署中 ')
+                + info.done + '/' + info.total + ' · ' + info.label;
         const percent = info.total > 0 ? Math.round(info.done * 100 / info.total) : 0;
         el('pjProgressBar').style.width = Math.max(0, Math.min(100, percent)) + '%';
     }
@@ -1129,11 +1278,15 @@
                 const detail = await OB.api('/api/tasks/' + taskId);
                 const task = detail.task;
                 const steps = detail.steps || [];
+                state.running = task.status !== 'QUEUED';
+                state.busy = state.running || state.queued.length > 0;
                 updateProgress(task, steps);
                 renderTaskNotice(task);
                 renderDetail();
+                updateButtons();
                 if (TERMINAL.indexOf(task.status) >= 0) {
                     state.busy = false;
+                    state.running = false;
                     if (state.project) {
                         state.project.busy = false;
                     }
@@ -2296,6 +2449,17 @@
             }, project.ownerId);
         });
         el('pjConflictHelp').addEventListener('click', showConflictHelp);
+        el('pjParamsToggle').addEventListener('click', toggleParamsPanel);
+        el('pjParamsClear').addEventListener('click', function () {
+            el('pjTriggerParams').value = '';
+            setParamsError('');
+            el('pjTriggerParams').focus();
+        });
+        el('pjTriggerParams').addEventListener('input', function () {
+            if (el('pjParamsError').textContent) {
+                setParamsError('');
+            }
+        });
         el('pjDeploy').addEventListener('click', submitTask);
         el('pjRefreshBranches').addEventListener('click', function () {
             loadBranches(state.branchPage, true);

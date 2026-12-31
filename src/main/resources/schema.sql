@@ -63,6 +63,7 @@ CREATE TABLE IF NOT EXISTS environment (
     env_json CLOB,
     sort_no INT DEFAULT 0,
     enabled BOOLEAN DEFAULT TRUE,
+    admin_only BOOLEAN DEFAULT FALSE NOT NULL,
     target_host VARCHAR(255),
     target_port INT,
     target_user VARCHAR(64),
@@ -432,3 +433,6 @@ CREATE INDEX IF NOT EXISTS idx_verify_config_owner ON project_verify_config (own
 CREATE INDEX IF NOT EXISTS idx_cleanup_policy_owner ON branch_cleanup_policy (owner_id);
 CREATE INDEX IF NOT EXISTS idx_trigger_token_owner ON trigger_token (owner_id);
 CREATE INDEX IF NOT EXISTS idx_trigger_rule_owner ON trigger_rule (owner_id);
+
+-- schema v8（Sprint 2.8）：环境仅管理员可见/可部署（默认关闭，旧库升级幂等补列）
+ALTER TABLE environment ADD COLUMN IF NOT EXISTS admin_only BOOLEAN DEFAULT FALSE NOT NULL;

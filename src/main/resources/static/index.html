@@ -103,13 +103,26 @@
                             <div id="pjEnvChips" class="pj-chips"></div>
                             <div class="pj-deploy-row">
                                 <button id="pjDeploy" type="button" class="btn ob-btn primary">部署 / 触发</button>
+                                <button id="pjParamsToggle" type="button" class="btn ob-btn" aria-expanded="false"
+                                        aria-controls="pjParamsPanel">触发参数</button>
                                 <span id="pjDeployHint" class="hint"></span>
+                            </div>
+                            <div id="pjParamsPanel" class="pj-params-panel" hidden>
+                                <div class="pj-params-head">
+                                    <label for="pjTriggerParams">触发参数（可选 JSON 对象）</label>
+                                    <button id="pjParamsClear" type="button" class="btn ob-btn">清空</button>
+                                </div>
+                                <textarea id="pjTriggerParams" class="form-control" rows="3"
+                                          placeholder='{"version":"1.2.3"}'></textarea>
+                                <div id="pjParamsError" class="pj-params-error" role="alert"></div>
+                                <div class="hint pj-params-hint">可选 JSON 对象（不含分支），脚本通过 OB_TRIGGER_PARAMS 读取；敏感键在接口回显时脱敏。</div>
                             </div>
                             <div id="pjProgressCard" class="pj-progress-card" style="display:none"
                                  role="button" tabindex="0" title="点击查看日志详情">
                                 <div id="pjProgressText" class="pj-progress-text"></div>
                                 <div class="pj-progress-track"><div id="pjProgressBar" class="pj-progress-bar"></div></div>
                             </div>
+                            <div id="pjQueueInfo" class="pj-queue-info" hidden></div>
                             <div id="pjConflictBox" class="pj-conflict-box" style="display:none"></div>
                         </div>
 

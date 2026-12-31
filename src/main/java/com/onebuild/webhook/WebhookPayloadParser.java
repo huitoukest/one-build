@@ -3,6 +3,7 @@ package com.onebuild.webhook;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import com.onebuild.common.ApiException;
+import com.onebuild.task.TriggerParamsService;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -13,6 +14,12 @@ import java.util.Map;
 /** 解析 GitHub / GitLab / Gitee / Gitea / 通用 HTTP Webhook payload 为统一 WebhookEvent。 */
 @Component
 public class WebhookPayloadParser {
+
+    private final TriggerParamsService triggerParamsService;
+
+    public WebhookPayloadParser(TriggerParamsService triggerParamsService) {
+        this.triggerParamsService = triggerParamsService;
+    }
 
     public WebhookEvent parse(String provider, Map<String, String> headers, String body) {
         JSONObject root;
@@ -266,8 +273,7 @@ public class WebhookPayloadParser {
         if (repoName == null && projectId == null) {
             repoName = text(root, "project");
         }
-        Object params = root.get("params");
-        String paramsJson = params == null ? null : JSONUtil.toJsonStr(params);
+        String paramsJson = triggerParamsService.normalize(root.get("params"));
         List<String> parts = new ArrayList<>();
         if (type != null) {
             parts.add(type);

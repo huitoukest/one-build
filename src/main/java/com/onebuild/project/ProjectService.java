@@ -10,6 +10,7 @@ import com.onebuild.config.AppProperties;
 import com.onebuild.credential.Credential;
 import com.onebuild.credential.CredentialRepository;
 import com.onebuild.environment.Environment;
+import com.onebuild.environment.EnvironmentAccess;
 import com.onebuild.environment.EnvironmentRepository;
 import com.onebuild.git.AutoBranch;
 import com.onebuild.git.AutoBranchRepository;
@@ -23,6 +24,7 @@ import com.onebuild.task.MergeTask;
 import com.onebuild.task.MergeTaskRepository;
 import com.onebuild.task.ProjectLock;
 import com.onebuild.task.ProjectLockRepository;
+import com.onebuild.task.TaskEnums;
 import com.onebuild.trigger.StepCatalogService;
 import com.onebuild.trigger.TriggerConfig;
 import com.onebuild.trigger.TriggerConfigRepository;
@@ -256,7 +258,7 @@ public class ProjectService {
         boolean changedAutoPush = autoPush != null
                 && !Boolean.valueOf(project.getAutoPush() == null || project.getAutoPush()).equals(autoPush);
         boolean changedTarget = changedRepo || changedBase || changedCredential || changedAutoPush;
-        if (changedTarget && lockRepository.findById(id).isPresent()) {
+        if (changedTarget && isBusy(id)) {
             throw ApiException.conflict("PROJECT_BUSY",
                     "项目忙碌，禁止修改仓库/基准分支/凭证/自动推送开关", null);
         }
@@ -291,7 +293,7 @@ public class ProjectService {
         project.setUpdatedAt(LocalDateTime.now());
         project = repository.save(project);
         branchCacheService.invalidate(id);
-        boolean busy = lockRepository.findById(id).isPresent();
+        boolean busy = isBusy(id);
         if (changedUrl || changedType) {
             cleanupOldPaths(project, before);
         } else if (!busy && !before.getName().equals(name) && type != RepoType.FILE_PATH) {
@@ -333,7 +335,7 @@ public class ProjectService {
     @Transactional(rollbackFor = Exception.class)
     public void delete(Long id) {
         Project project = getActive(id);
-        if (lockRepository.findById(id).isPresent()) {
+        if (isBusy(id)) {
             throw ApiException.conflict("PROJECT_BUSY", "项目忙碌，禁止删除", null);
         }
         long batch = System.currentTimeMillis();
@@ -560,15 +562,60 @@ public class ProjectService {
         getActive(id);
         Map<String, Object> result = new LinkedHashMap<>();
         ProjectLock lock = lockRepository.findById(id).orElse(null);
-        result.put("busy", lock != null);
-        if (lock != null) {
-            result.put("taskId", lock.getTaskId());
-            result.put("operator", lock.getTaskId() == null ? "system"
-                    : taskRepository.findById(lock.getTaskId())
-                            .map(MergeTask::getCreatedByName).orElse("system"));
-            result.put("startedAt", lock.getAcquiredAt());
+        List<MergeTask> activeAll = taskRepository.findByProjectIdAndStatusInOrderByIdAsc(
+                id, TaskEnums.ACTIVE_STATUSES);
+        List<MergeTask> active = activeAll.stream()
+                .filter(t -> canAccessTaskEnvironment(t.getEnvironmentId())).toList();
+        List<MergeTask> queued = active.stream()
+                .filter(t -> TaskEnums.TaskStatus.QUEUED.name().equals(t.getStatus())).toList();
+        MergeTask running = active.stream()
+                .filter(t -> TaskEnums.RUNNING_STATUSES.contains(t.getStatus()))
+                .findFirst().orElse(null);
+        MergeTask occupying = running != null ? running
+                : (queued.isEmpty() ? null : queued.get(0));
+        result.put("busy", lock != null || !activeAll.isEmpty());
+        if (occupying != null) {
+            result.put("taskId", occupying.getId());
+            result.put("operator", occupying.getCreatedByName() == null
+                    ? "system" : occupying.getCreatedByName());
+            result.put("startedAt", occupying.getStartedAt() == null
+                    ? occupying.getCreatedAt() : occupying.getStartedAt());
+        } else if (lock != null) {
+            Long lockedTaskId = lock.getTaskId();
+            MergeTask lockedTask = lockedTaskId == null ? null
+                    : taskRepository.findById(lockedTaskId).orElse(null);
+            // 锁关联任务对当前用户不可见时，仅保留 busy=true，不输出任何占用任务明细
+            if (lockedTask == null || canAccessTaskEnvironment(lockedTask.getEnvironmentId())) {
+                result.put("taskId", lockedTaskId);
+                result.put("operator", lockedTaskId == null ? "system"
+                        : taskRepository.findById(lockedTaskId)
+                                .map(MergeTask::getCreatedByName).orElse("system"));
+                result.put("startedAt", lock.getAcquiredAt());
+            }
         }
+        result.put("queuedCount", queued.size());
+        List<Map<String, Object>> queueItems = new ArrayList<>();
+        for (int i = 0; i < queued.size(); i++) {
+            MergeTask t = queued.get(i);
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("taskId", t.getId());
+            item.put("environmentId", t.getEnvironmentId());
+            item.put("environmentName", t.getEnvironmentId() == null ? null
+                    : environmentRepository.findById(t.getEnvironmentId())
+                            .map(Environment::getName).orElse(null));
+            item.put("createdByName", t.getCreatedByName());
+            item.put("createdAt", t.getCreatedAt());
+            item.put("status", t.getStatus());
+            item.put("queuePosition", i + 1);
+            queueItems.add(item);
+        }
+        result.put("queued", queueItems);
         return result;
+    }
+
+    private boolean isBusy(Long projectId) {
+        return lockRepository.findById(projectId).isPresent()
+                || taskRepository.existsByProjectIdAndStatusIn(projectId, TaskEnums.ACTIVE_STATUSES);
     }
 
     /**
@@ -586,7 +633,7 @@ public class ProjectService {
             Environment environment = environmentRepository
                     .findByIdAndDeletedAtIsNull(config.getEnvironmentId())
                     .orElse(null);
-            if (environment == null) {
+            if (environment == null || !EnvironmentAccess.canAccess(environment, ownerService)) {
                 continue;
             }
             stepCatalogService.ensureBuiltins(config.getId());
@@ -597,6 +644,7 @@ public class ProjectService {
             item.put("envKey", environment.getEnvKey());
             item.put("description", environment.getDescription());
             item.put("environmentEnabled", Boolean.TRUE.equals(environment.getEnabled()));
+            item.put("adminOnly", Boolean.TRUE.equals(environment.getAdminOnly()));
             item.put("configId", config.getId());
             item.put("configEnabled", Boolean.TRUE.equals(config.getEnabled()));
             item.put("stepCount", stepCount);
@@ -629,6 +677,12 @@ public class ProjectService {
      */
     public Map<String, Object> operators(Long id, Long environmentId) {
         getActive(id);
+        if (environmentId != null) {
+            Environment environment = environmentRepository.findById(environmentId).orElse(null);
+            if (environment != null && !EnvironmentAccess.canAccess(environment, ownerService)) {
+                throw ApiException.forbidden("仅管理员可访问该环境");
+            }
+        }
         return operatorsInternal(id, environmentId);
     }
 
@@ -636,14 +690,21 @@ public class ProjectService {
         Map<String, Object> result = new LinkedHashMap<>();
         String selector = deploymentService.selectionUpdatedBy(id, environmentId);
         if (selector == null || selector.isBlank()) {
-            selector = taskRepository
-                    .findFirstByProjectIdAndCreatedByNameIsNotNullOrderByCreatedAtDesc(id)
-                    .map(MergeTask::getCreatedByName).orElse(null);
+            selector = taskRepository.findByProjectIdOrderByIdDesc(id).stream()
+                    .filter(t -> t.getCreatedByName() != null && !t.getCreatedByName().isBlank())
+                    .filter(t -> canAccessTaskEnvironment(t.getEnvironmentId()))
+                    .sorted(java.util.Comparator.comparing(MergeTask::getCreatedAt,
+                            java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder())).reversed())
+                    .map(MergeTask::getCreatedByName)
+                    .findFirst().orElse(null);
         }
         result.put("lastSelector", selector);
         Set<String> people = new LinkedHashSet<>();
         for (MergeTask task : taskRepository
                 .findTop20ByProjectIdAndStatusOrderByFinishedAtDesc(id, STATUS_SUCCESS)) {
+            if (!canAccessTaskEnvironment(task.getEnvironmentId())) {
+                continue;
+            }
             if (task.getCreatedByName() != null && !task.getCreatedByName().isBlank()) {
                 people.add(task.getCreatedByName());
             }
@@ -655,6 +716,14 @@ public class ProjectService {
         return result;
     }
 
+    private boolean canAccessTaskEnvironment(Long environmentId) {
+        if (environmentId == null) {
+            return true;
+        }
+        return EnvironmentAccess.canAccess(
+                environmentRepository.findById(environmentId).orElse(null), ownerService);
+    }
+
     /**
      * 最近一次成功任务的来源分支。
      *
@@ -664,8 +733,10 @@ public class ProjectService {
     public Map<String, Object> lastSelection(Long id) {
         getActive(id);
         List<String> sources = taskRepository
-                .findFirstByProjectIdAndStatusInOrderByFinishedAtDesc(
-                        id, List.of(STATUS_SUCCESS, STATUS_MERGED))
+                .findByProjectIdAndStatusInOrderByFinishedAtDesc(
+                        id, List.of(STATUS_SUCCESS, STATUS_MERGED)).stream()
+                .filter(t -> canAccessTaskEnvironment(t.getEnvironmentId()))
+                .findFirst()
                 .map(MergeTask::getSourceBranches)
                 .map(text -> List.of(text.split(",")))
                 .orElse(List.of());
@@ -1056,8 +1127,11 @@ public class ProjectService {
         map.put("updatedAt", project.getUpdatedAt());
         map.put("ownerId", project.getOwnerId() == null ? OwnerService.SYSTEM_OWNER_ID : project.getOwnerId());
         map.put("ownerName", ownerService.ownerName(project.getOwnerId()));
-        ProjectLock lock = lockRepository.findById(project.getId()).orElse(null);
-        map.put("busy", lock != null);
+        map.put("busy", isBusy(project.getId()));
+        map.put("queuedCount", (int) taskRepository.findByProjectIdAndStatusOrderByIdAsc(
+                project.getId(), TaskEnums.TaskStatus.QUEUED.name()).stream()
+                .filter(t -> canAccessTaskEnvironment(t.getEnvironmentId()))
+                .count());
         return map;
     }
 }

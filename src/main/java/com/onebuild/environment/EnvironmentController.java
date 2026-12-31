@@ -31,7 +31,7 @@ public class EnvironmentController {
     public record EnvironmentRequest(String name, String envKey, String description,
                                      Map<String, String> env, Integer sortNo, String targetHost,
                                      Integer targetPort, String targetUser, Long targetCredentialId,
-                                     String knownHostsPolicy, Boolean enabled) {
+                                     String knownHostsPolicy, Boolean enabled, Boolean adminOnly) {
     }
 
     public record PersonalEnvRequest(Map<String, String> env) {
@@ -46,7 +46,8 @@ public class EnvironmentController {
     public ApiResponse<Environment> create(@RequestBody EnvironmentRequest request) {
         return ApiResponse.ok(service.create(request.name(), request.envKey(), request.description(),
                 request.env(), request.sortNo(), request.targetHost(), request.targetPort(),
-                request.targetUser(), request.targetCredentialId(), request.knownHostsPolicy()));
+                request.targetUser(), request.targetCredentialId(), request.knownHostsPolicy(),
+                request.adminOnly()));
     }
 
     @PutMapping("/{id}")
@@ -55,7 +56,7 @@ public class EnvironmentController {
         return ApiResponse.ok(service.update(id, request.name(), request.envKey(),
                 request.description(), request.env(), request.sortNo(), request.targetHost(),
                 request.targetPort(), request.targetUser(), request.targetCredentialId(),
-                request.knownHostsPolicy(), request.enabled()));
+                request.knownHostsPolicy(), request.enabled(), request.adminOnly()));
     }
 
     @DeleteMapping("/{id}")

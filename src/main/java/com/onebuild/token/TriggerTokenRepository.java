@@ -12,4 +12,6 @@ public interface TriggerTokenRepository extends JpaRepository<TriggerToken, Long
     boolean existsByTokenHash(String tokenHash);
 
     List<TriggerToken> findAllByOrderByCreatedAtDescIdDesc();
+
+    List<TriggerToken> findByScopeTypeAndScopeId(String scopeType, Long scopeId);
 }

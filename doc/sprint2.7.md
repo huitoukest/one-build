@@ -1,6 +1,6 @@
 # Sprint 2.7：权限完善（多级管理员与数据归属，需求已对齐）
 
-> 状态：**需求已对齐（2026-12-30，用户确认）；已实现并通过自动化测试（2026-12-30），待独立验收**；原 2.2 收口硬化已移至 `doc/sprint2.8.md`。
+> 状态：**需求已对齐（2026-12-30，用户确认）；已实现并通过自动化测试（2026-12-30），待独立验收**；原 2.2 收口硬化已移至 `doc/sprint2.8.md`（2.8 的 `sprint27-boundary.mjs` 回归已覆盖 5 分辨率多视口无横向溢出与 console error=0；2.7 独立验收历史状态保留，其权限/归属与多视口回归已由 2.8 收口独立验收复审覆盖（2026-12-31，PASS WITH NOTES，无阻塞项），详见 `doc/sprint2.8.md` §6–§7）。
 > 依据：`doc/需求文档.md` v1.18、`doc/sprint2.md`、`doc/开发规范.md` §14。
 > 依赖：Sprint 2.4–2.6 新增资源已预留 `owner_id` 字段；Sprint 2.6 已交付（342 tests 全绿）。
 
@@ -63,4 +63,4 @@
 - **Pencil 原型规范化**：`doc/pencil/on-build-sprint2.7.epgz` 从 2.6 复制并更新：`00.5-Sprint2.7权限与归属功能与页面规划`（角色/数据/页面按钮/接口边界矩阵）、`10-用户管理`（重写为 SUPER_ADMIN 视角：角色/归属选择、归属列、调整角色/归属、超管只读）、`10.1-用户管理（普通管理员视角）`（仅归属本人 USER、无角色/归属/移交控件）、`06.1-个人设置（超级管理员）`（隐藏改密+配置口令提示）、`01.16-弹窗-移交归属（超管专属）`（按当前归属预选、级联/409/审计提示）；已逐页导出预览检查无重叠/溢出。
 - **自动化验证**：`mvn -q test`（JDK17）退出码 0，**353 tests / 0 failures / 0 errors / 0 skipped（70 个测试类）**，日志 `.code/state/20261230-sprint2.7/fulltest4.log`；关键新增测试：`Sprint27PermissionIntegrationTest`（3 tests：唯一超管配置同步与保护、用户管理范围与用户归属、资源归属隔离/项目移交级联/跨归属引用冲突/任务隔离/审计）、`Sprint27PermissionBoundaryTest`（4 tests：项目/环境/凭证边界、触发配置/步骤/规则/令牌/清理策略边界、任务/日志/强制取消/审计边界、用户管理/超管保护边界，含跨归属引用与 system 保留名）、`SchemaMigrationTest.v7MigrationBackfillsNullAndSuperAdminOwnerToPlaceholderZeroAndIsIdempotent`、`FrontendContractTest`（24 tests，含 `sprint27PermissionFrontendContract` 与 `sprint27PermissionBoundaryFrontendContract` 按钮/接口守卫静态契约）；`node --check` 全部静态 JS 通过；`git diff --check` 通过（仅 LF/CRLF 提示）。
 - **浏览器 E2E 边界验证**：本地 `../test-support/e2e/sprint27-boundary.mjs`（headless Chromium，1280×720，独立数据目录/临时 git 夹具）**37 PASS / 0 FAIL**，日志 `.code/state/20261230-sprint2.7/e2e-boundary2.log`；覆盖超管/普通管理员/其他管理员/普通用户四视角：用户管理角色/归属控件、超管只读提示、个人设置超管隐藏改密、项目/环境/凭证/触发规则/令牌归属与移交按钮可见性、普通管理员/其他管理员数据隔离与直接越权接口 403、普通用户 tab 隐藏/页面重定向/接口 403、1280×720 无横向溢出、console error=0（主动探测越权接口产生的预期 403/404 网络日志已排除）。
-- **未完成/未验证项（不按通过计）**：① 浏览器 E2E 仅覆盖 1280×720 视口，尚未在 1920×1080/2560×1440/2048×1080/3840×2160 全面板回归；② 现有 `run-e2e.mjs` 旧场景未更新重跑；③ 独立验收评审尚未执行。
+- **未完成/未验证项（不按通过计）**：① 本迭代原始 E2E 仅覆盖 1280×720 视口；Sprint 2.8 的 `../test-support/e2e/sprint27-boundary.mjs` 回归（37 PASS / 0 FAIL，日志 `.code/state/20261231-sprint2.8/e2e-sprint27-regression2.log`）与 `sprint28-closure.mjs`（39 PASS / 0 FAIL，日志 `.code/state/20261231-sprint2.8/e2e-sprint28-final.log`）已补充覆盖 1920×1080/2560×1440/2048×1080/3840×2160 多视口无横向溢出、console error=0；② 现有 `run-e2e.mjs` 旧场景未更新重跑；③ 独立验收评审尚未执行。

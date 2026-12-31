@@ -51,6 +51,22 @@ class SvnPathsAndNamingTest {
     }
 
     @Test
+    void isSameOrUnderMatchesLegalSpecialCharsWithoutThrowing() {
+        assertTrue(SvnPaths.isSameOrUnder("/branches/a1/a,b.txt", "/branches/a1"));
+        assertTrue(SvnPaths.isSameOrUnder("/branches/a1/what?.txt", "/branches/a1"));
+        assertTrue(SvnPaths.isSameOrUnder("\\branches\\a1\\a,b.txt", "/branches//a1/"));
+        assertTrue(SvnPaths.isSameOrUnder(" branches/a1/a;b.txt ", "branches/a1"));
+        assertTrue(SvnPaths.isSameOrUnder("/branches/a1/file.txt", "/"));
+        assertFalse(SvnPaths.isSameOrUnder("/branches/a10/a,b.txt", "/branches/a1"));
+        assertFalse(SvnPaths.isSameOrUnder("/trunk/what?.txt", "/branches/a1"));
+        assertFalse(SvnPaths.isSameOrUnder(null, "/branches/a1"));
+        assertFalse(SvnPaths.isSameOrUnder("/branches/a1/file.txt", null));
+        // 用户输入校验保持严格，非法字符仍抛 400
+        assertThrows(ApiException.class, () -> SvnPaths.normalize("/branches/a1/a,b.txt"));
+        assertThrows(ApiException.class, () -> SvnPaths.normalize("/branches/a1/what?.txt"));
+    }
+
+    @Test
     void svnTargetNamingDeterministicAndCollisionExtension() {
         AppProperties props = new AppProperties();
         props.getSvn().setBranchesRoot("/branches");

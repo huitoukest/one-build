@@ -11,6 +11,7 @@ import org.springframework.stereotype.Component;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
@@ -50,21 +51,28 @@ public class TriggerScheduler {
         reload();
     }
 
-    /** 重建全部启用 CRON 规则调度；规则新增/修改/启停/删除后调用。 */
+    /** 重建全部启用 CRON 规则调度；规则新增/修改/启停/删除后调用。查询失败时保留旧调度。 */
     public synchronized void reload() {
+        List<TriggerRule> enabled;
+        try {
+            enabled = ruleRepository.findByEnabledTrueOrderByIdAsc();
+        } catch (Exception e) {
+            log.warn("加载 Cron 触发规则失败，保留现有调度: {}", e.getMessage());
+            return;
+        }
         generation++;
         for (ScheduledFuture<?> future : futures.values()) {
             future.cancel(false);
         }
         futures.clear();
         try {
-            for (TriggerRule rule : ruleRepository.findByEnabledTrueOrderByIdAsc()) {
+            for (TriggerRule rule : enabled) {
                 if (TriggerEventType.CRON.name().equals(rule.getEventType())) {
                     scheduleRule(rule, generation);
                 }
             }
         } catch (Exception e) {
-            log.warn("加载 Cron 触发规则失败（已忽略）: {}", e.getMessage());
+            log.warn("重建 Cron 触发调度失败: {}", e.getMessage());
         }
     }
 

@@ -49,6 +49,9 @@ one-build:
     # 远程持久工作空间根；项目目录名固定 {projectId}_{cleanName20}。空白=>默认；相对=>相对 one-build.home。
     # Windows 下默认根与根相对路径按应用/jar 所在盘解析（不依赖 cwd 盘）；可用 ONE_BUILD_WORKSPACE_ROOT 或此项显式覆盖。
     root: ${ONE_BUILD_WORKSPACE_ROOT:/home/one-build}
+    # 失败工作空间清理：keep-on-failure-days=0 关闭；仅远程 Git/SVN 工作空间，FILE_PATH 源路径永不删除。
+    keep-on-failure-days: 3
+    cleanup-cron: "0 0 4 * * *"
   merge:
     branch-prefix: auto_merge/
     max-branches: 20
@@ -92,6 +95,13 @@ one-build:
   retention:
     task-days: 180
     cleanup-cron: "0 30 3 * * *"
+  task:
+    # 任务线程池与项目级 FIFO 队列（同项目同入口互斥，不同入口排队）
+    core-pool-size: 2
+    max-pool-size: 8
+    queue-capacity: 200
+    project-queue-limit: 20
+    queue-retry-millis: 2000
   id:
     datacenter-id: 0
     worker-id: 0

@@ -16,6 +16,7 @@
 .ev-table td.ev-key { font-family: Consolas, "Courier New", monospace; font-size: var(--fs-sm); }
 .ev-table td.ev-vars { color: var(--ob-muted); font-size: var(--fs-sm); word-break: break-all; max-width: 420px; }
 .ev-table td.ev-desc { max-width: 300px; word-break: break-all; }
+.ev-admin-only { margin-left: 6px; white-space: nowrap; }
 .ev-actions { display: flex; gap: 5px; flex-wrap: wrap; }
 .ev-actions button { font-size: var(--fs-sm); padding: 4px 9px; }
 .ev-pager { margin-top: 12px; justify-content: flex-end; }
@@ -41,6 +42,9 @@
 .ev-form-field input, .ev-form-field textarea { width: 100%; }
 .ev-form-field textarea { min-height: 96px; resize: vertical; }
 .ev-form-field .hint { margin-top: 4px; font-size: var(--fs-sm); }
+.ev-admin-only-field label { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; font-weight: 600; cursor: pointer; }
+.ev-admin-only-field input[type="checkbox"] { width: auto; margin: 0; flex: none; }
+.ev-admin-only-field .hint { margin-left: 22px; font-size: var(--fs-sm); word-break: break-word; }
 .ev-modal-err { color: #B3261E; font-size: var(--fs-sm); min-height: 20px; margin-top: 6px; }
 
 .ev-env-rows { width: 100%; border-collapse: collapse; }

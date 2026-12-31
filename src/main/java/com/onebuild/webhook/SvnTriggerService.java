@@ -14,6 +14,7 @@ import com.onebuild.svn.SvnChangedPath;
 import com.onebuild.svn.SvnPaths;
 import com.onebuild.svn.SvnRevision;
 import com.onebuild.svn.SvnService;
+import com.onebuild.task.TriggerParamsService;
 import com.onebuild.token.TriggerToken;
 import com.onebuild.token.TriggerTokenService;
 import com.onebuild.triggerrule.TriggerEventContext;
@@ -48,12 +49,14 @@ public class SvnTriggerService {
     private final WebhookDeliveryRepository deliveryRepository;
     private final SnowflakeIdGenerator idGenerator;
     private final AppProperties props;
+    private final TriggerParamsService triggerParamsService;
 
     public SvnTriggerService(SvnService svnService, TriggerTokenService tokenService,
                              TriggerRuleRepository ruleRepository, ProjectRepository projectRepository,
                              TriggerHistoryService historyService, TriggerExecutionService executionService,
                              WebhookDeliveryRepository deliveryRepository,
-                             SnowflakeIdGenerator idGenerator, AppProperties props) {
+                             SnowflakeIdGenerator idGenerator, AppProperties props,
+                             TriggerParamsService triggerParamsService) {
         this.svnService = svnService;
         this.tokenService = tokenService;
         this.ruleRepository = ruleRepository;
@@ -63,6 +66,7 @@ public class SvnTriggerService {
         this.deliveryRepository = deliveryRepository;
         this.idGenerator = idGenerator;
         this.props = props;
+        this.triggerParamsService = triggerParamsService;
     }
 
     /** POST /api/webhooks/svn：Bearer 令牌校验 → 项目/修订解析 → 规则匹配/鉴权/去重/执行。 */
@@ -145,6 +149,9 @@ public class SvnTriggerService {
             if (rule.getProjectId() != null && !rule.getProjectId().equals(project.getId())) {
                 continue;
             }
+            if (rule.getProjectId() == null && !TriggerRuleMatcher.unboundRuleAllowed(rule, project)) {
+                continue;
+            }
             if (TriggerRuleMatcher.svnMatches(rule, changedPaths, autoTargetPrefix)) {
                 candidates.add(rule);
             }
@@ -190,8 +197,6 @@ public class SvnTriggerService {
                 duplicate = true;
             }
         }
-        // hook 成功处理时推进轮询基线，避免重复投递（轮询内部共用去重仍为最终保障）
-        advanceLastRevision(project, revisionInfo.revision());
         if (duplicate) {
             TriggerRule first = authorized.get(0);
             TriggerHistory h = historyService.record(first, project.getId(), first.getEnvironmentId(),
@@ -201,9 +206,11 @@ public class SvnTriggerService {
             list.add(historyService.view(h));
             return list;
         }
+        // 基线为 null 时首次 hook 建立基线；此后仅连续修订推进，避免乱序 hook 跳过中间修订；重复投递不推进。
+        advanceLastRevision(project, revisionInfo.revision());
         List<Map<String, Object>> histories = new ArrayList<>();
         String changedPathsJson = changedPathsJson(changedPaths);
-        String paramsJson = JSONUtil.toJsonStr(Map.of(
+        String paramsJson = triggerParamsService.normalize(Map.of(
                 "revision", revisionInfo.revision(),
                 "changedPaths", changedPathsJson == null ? List.of() : changedPaths.stream()
                         .map(SvnChangedPath::path).toList()));
@@ -221,7 +228,7 @@ public class SvnTriggerService {
     private void advanceLastRevision(Project project, long revision) {
         try {
             Long current = project.getSvnLastRevision();
-            if (current == null || revision > current) {
+            if (current == null || revision == current + 1) {
                 project.setSvnLastRevision(revision);
                 projectRepository.save(project);
             }

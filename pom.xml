@@ -89,6 +89,15 @@
                     </excludes>
                 </configuration>
             </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <!-- 测试 JVM 临时目录固定落在项目 .code/tmp 下，避免写入系统临时目录触发安全软件告警；
+                         Maven 自身 java.io.tmpdir 通过运行参数 -Djava.io.tmpdir=<project>/.code/tmp/surefire 指定 -->
+                    <argLine>-Djava.io.tmpdir=${project.basedir}/.code/tmp/surefire</argLine>
+                </configuration>
+            </plugin>
         </plugins>
     </build>
 </project>

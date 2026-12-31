@@ -188,8 +188,10 @@ public class TriggerTokenService {
 
     /** 给定规则目标（项目+环境）解析最具体有效令牌层级：环境 > 项目 > 全局；同级返回全部有效令牌。 */
     public List<TriggerToken> effectiveTokens(Long projectId, Long environmentId) {
+        LocalDateTime now = LocalDateTime.now();
         List<TriggerToken> active = repository.findAll().stream()
-                .filter(t -> statusOf(t, LocalDateTime.now()).equals("ACTIVE"))
+                .filter(t -> statusOf(t, now).equals("ACTIVE"))
+                .filter(this::ownerConsistent)
                 .toList();
         if (environmentId != null) {
             List<TriggerToken> env = active.stream()
@@ -213,6 +215,46 @@ public class TriggerTokenService {
         return active.stream()
                 .filter(t -> TriggerTokenFormat.SCOPE_GLOBAL.equals(t.getScopeType()))
                 .toList();
+    }
+
+    /** 作用域令牌归属一致性：GLOBAL 通过；PROJECT/ENVIRONMENT 仅归属 0 或与资源归属一致才生效。 */
+    private boolean ownerConsistent(TriggerToken token) {
+        if (token == null || token.getScopeType() == null) {
+            return false;
+        }
+        switch (token.getScopeType()) {
+            case TriggerTokenFormat.SCOPE_GLOBAL -> {
+                return true;
+            }
+            case TriggerTokenFormat.SCOPE_PROJECT -> {
+                if (token.getScopeId() == null) {
+                    return false;
+                }
+                Project project = projectRepository.findById(token.getScopeId()).orElse(null);
+                if (project == null) {
+                    return false;
+                }
+                long resourceOwner = project.getOwnerId() == null ? OwnerService.SYSTEM_OWNER_ID : project.getOwnerId();
+                long tokenOwner = token.getOwnerId() == null ? OwnerService.SYSTEM_OWNER_ID : token.getOwnerId();
+                return tokenOwner == OwnerService.SYSTEM_OWNER_ID || tokenOwner == resourceOwner;
+            }
+            case TriggerTokenFormat.SCOPE_ENVIRONMENT -> {
+                if (token.getScopeId() == null) {
+                    return false;
+                }
+                Environment environment = environmentRepository.findById(token.getScopeId()).orElse(null);
+                if (environment == null) {
+                    return false;
+                }
+                long resourceOwner = environment.getOwnerId() == null
+                        ? OwnerService.SYSTEM_OWNER_ID : environment.getOwnerId();
+                long tokenOwner = token.getOwnerId() == null ? OwnerService.SYSTEM_OWNER_ID : token.getOwnerId();
+                return tokenOwner == OwnerService.SYSTEM_OWNER_ID || tokenOwner == resourceOwner;
+            }
+            default -> {
+                return false;
+            }
+        }
     }
 
     public boolean isEffectiveFor(TriggerToken token, Long projectId, Long environmentId) {

@@ -511,6 +511,79 @@ class Sprint27PermissionIntegrationTest {
                 && String.valueOf(projectA).equals(String.valueOf(a.get("targetId")))));
     }
 
+    @Test
+    void unboundRulesAndScopedTokensFollowOwnership() throws Exception {
+        String suffix = String.valueOf(System.nanoTime());
+        MockHttpSession superSession = login("admin", props.getAdmin().getPassword(), "ROLE_SUPER_ADMIN");
+        long adminAId = createUser(superSession, "cl-a-" + suffix, "adminAPass123", "ADMIN", null);
+        long adminBId = createUser(superSession, "cl-b-" + suffix, "adminBPass123", "ADMIN", null);
+        MockHttpSession sessionA = login("cl-a-" + suffix, "adminAPass123", "ROLE_ADMIN");
+        MockHttpSession sessionB = login("cl-b-" + suffix, "adminBPass123", "ROLE_ADMIN");
+
+        long envA = id(postJson(sessionA, "/api/environments",
+                "{\"name\":\"cl-env-a-" + suffix + "\",\"envKey\":\"cl_env_a_" + suffix + "\"}"));
+        long projectA = id(postJson(sessionA, "/api/projects",
+                "{\"name\":\"cl-proj-a-" + suffix + "\",\"repoUrl\":\""
+                        + escape(makeRepo("cl-repo-" + suffix).toString())
+                        + "\",\"repoType\":\"FILE_PATH\",\"baseBranch\":\"master\"}"));
+
+        // P1-1：普通管理员不可创建未绑定项目规则；超管/系统未绑定规则允许
+        mockMvc.perform(post("/api/trigger-rules").with(csrf()).session(sessionA)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"cl-unbound-" + suffix + "\",\"environmentId\":" + envA
+                                + ",\"sourceBranches\":[\"feature/*\"],\"eventType\":\"PUSH\","
+                                + "\"branchFilter\":\"feature/*\",\"enabled\":true}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.message").value("普通管理员创建的触发规则必须绑定归属本人的项目"));
+        long envSys = id(postJson(superSession, "/api/environments",
+                "{\"name\":\"cl-env-sys-" + suffix + "\",\"envKey\":\"cl_env_sys_" + suffix + "\"}"));
+        String unboundRuleJson = postJson(superSession, "/api/trigger-rules",
+                "{\"name\":\"cl-sys-unbound-" + suffix + "\",\"environmentId\":" + envSys
+                        + ",\"sourceBranches\":[\"feature/*\"],\"eventType\":\"PUSH\","
+                        + "\"branchFilter\":\"feature/*\",\"enabled\":true}")
+                .getResponse().getContentAsString(StandardCharsets.UTF_8);
+        long unboundRule = Long.parseLong(JsonPath.<String>read(unboundRuleJson, "$.data.id"));
+        assertEquals(0L, ruleRepository.findById(unboundRule).orElseThrow().getOwnerId());
+
+        // 项目与环境作用域令牌（配置关联环境，确保环境随项目级联移交）
+        id(postJson(sessionA, "/api/trigger-configs",
+                "{\"projectId\":" + projectA + ",\"environmentId\":" + envA + ",\"enabled\":true}"));
+        long projectToken = snowflakeId(postJson(sessionA, "/api/trigger-tokens",
+                "{\"name\":\"cl-tok-p-" + suffix + "\",\"scopeType\":\"PROJECT\",\"scopeId\":" + projectA + "}"));
+        long envToken = snowflakeId(postJson(sessionA, "/api/trigger-tokens",
+                "{\"name\":\"cl-tok-e-" + suffix + "\",\"scopeType\":\"ENVIRONMENT\",\"scopeId\":" + envA + "}"));
+        assertEquals(adminAId, tokenRepository.findById(projectToken).orElseThrow().getOwnerId());
+
+        // P1-2：项目移交至 B，项目与随项目级联环境的令牌归属同步到 B
+        putJson(superSession, "/api/ownership/transfer",
+                "{\"resourceType\":\"PROJECT\",\"resourceId\":" + projectA + ",\"ownerId\":" + adminBId + "}");
+        assertEquals(adminBId, tokenRepository.findById(projectToken).orElseThrow().getOwnerId());
+        assertEquals(adminBId, tokenRepository.findById(envToken).orElseThrow().getOwnerId());
+        assertEquals(adminBId, environmentRepository.findById(envA).orElseThrow().getOwnerId());
+        List<Map<String, Object>> audits = JsonPath.read(
+                mockMvc.perform(get("/api/audit-logs").param("size", "100").session(superSession))
+                        .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8),
+                "$.data.items");
+        assertTrue(audits.stream().anyMatch(a -> "TRANSFER".equals(a.get("action"))
+                && "TRIGGER_TOKEN".equals(a.get("targetType"))
+                && String.valueOf(projectToken).equals(String.valueOf(a.get("targetId")))));
+
+        // P1-2：单独移交项目/环境令牌时目标归属必须与作用域资源一致
+        mockMvc.perform(put("/api/ownership/transfer").with(csrf()).session(superSession)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"resourceType\":\"TRIGGER_TOKEN\",\"resourceId\":" + projectToken
+                                + ",\"ownerId\":" + adminAId + "}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value(409));
+        assertEquals(adminBId, tokenRepository.findById(projectToken).orElseThrow().getOwnerId());
+        mockMvc.perform(put("/api/ownership/transfer").with(csrf()).session(superSession)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"resourceType\":\"TRIGGER_TOKEN\",\"resourceId\":" + projectToken
+                                + ",\"ownerId\":" + adminBId + "}"))
+                .andExpect(status().isOk());
+        assertTrue(sessionB != null && adminAId != adminBId);
+    }
+
     private long createUser(MockHttpSession session, String username, String password,
                             String role, Long ownerId) throws Exception {
         String body = "{\"username\":\"" + username + "\",\"password\":\"" + password + "\""
@@ -544,6 +617,11 @@ class Sprint27PermissionIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(0))
                 .andReturn();
+    }
+
+    private long snowflakeId(MvcResult result) throws Exception {
+        return Long.parseLong(JsonPath.<String>read(result.getResponse().getContentAsString(StandardCharsets.UTF_8),
+                "$.data.id"));
     }
 
     private long id(MvcResult result) throws Exception {

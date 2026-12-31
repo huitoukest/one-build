@@ -3,6 +3,7 @@ package com.onebuild.startup;
 import com.onebuild.task.MergeTask;
 import com.onebuild.task.MergeTaskRepository;
 import com.onebuild.task.ProjectLockRepository;
+import com.onebuild.task.TaskQueueService;
 import com.onebuild.task.TaskStep;
 import com.onebuild.task.TaskStepRepository;
 import org.slf4j.Logger;
@@ -24,12 +25,14 @@ public class StartupRecovery {
     private final MergeTaskRepository taskRepository;
     private final ProjectLockRepository lockRepository;
     private final TaskStepRepository taskStepRepository;
+    private final TaskQueueService taskQueueService;
 
     public StartupRecovery(MergeTaskRepository taskRepository, ProjectLockRepository lockRepository,
-                           TaskStepRepository taskStepRepository) {
+                           TaskStepRepository taskStepRepository, TaskQueueService taskQueueService) {
         this.taskRepository = taskRepository;
         this.lockRepository = lockRepository;
         this.taskStepRepository = taskStepRepository;
+        this.taskQueueService = taskQueueService;
     }
 
     @EventListener(ApplicationReadyEvent.class)
@@ -53,6 +56,11 @@ public class StartupRecovery {
         }
         if (!tasks.isEmpty()) {
             log.warn("启动恢复：{} 个未终态任务标记为 INTERRUPTED，项目锁已清空", tasks.size());
+        }
+        try {
+            taskQueueService.resumeQueuedTasks();
+        } catch (Exception e) {
+            log.warn("启动恢复队列任务派发失败", e);
         }
     }
 }

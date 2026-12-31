@@ -934,10 +934,13 @@ class FrontendContractTest {
         contains(triggers, "--max-time 10", "triggers.js SVN hook 短超时模板");
 
         String requirements = read("doc/需求文档.md");
-        contains(requirements, "> 版本：v1.18", "doc/需求文档.md 版本 v1.18");
+        contains(requirements, "> 版本：v1.19", "doc/需求文档.md 版本 v1.19");
         for (String needle : List.of("SVN_COMMIT", "/api/webhooks/svn", "/branches/auto_merge/",
                 "--password-from-stdin", "svn status --xml", "svn revert -R", "SVN_POLL", "Schema v6",
-                "SUPER_ADMIN", "app_user.owner_id", "Schema v7", "Sprint 2.8")) {
+                "SUPER_ADMIN", "app_user.owner_id", "Schema v7", "Sprint 2.8",
+                "adminOnly", "admin_only", "Schema v8", "QUEUED", "PROJECT_BUSY", "PROJECT_QUEUE_FULL",
+                "keep-on-failure-days", "triggerParams", "OB_TRIGGER_PARAMS", "trigger_params",
+                "BUSY_SKIPPED", "10.14")) {
             contains(requirements, needle, "doc/需求文档.md 口径: " + needle);
         }
         String sprint26 = read("doc/sprint2.6.md");
@@ -949,12 +952,33 @@ class FrontendContractTest {
         contains(sprint27, "SUPER_ADMIN", "doc/sprint2.7.md 唯一超管");
         contains(sprint27, "owner_id", "doc/sprint2.7.md 归属隔离");
         String sprint28 = read("doc/sprint2.8.md");
-        contains(sprint28, "keep-on-failure-days", "doc/sprint2.8.md 收口硬化");
+        for (String needle : List.of("keep-on-failure-days", "adminOnly", "admin_only", "Schema v8",
+                "QUEUED", "PROJECT_BUSY", "PROJECT_QUEUE_FULL", "OB_TRIGGER_PARAMS", "triggerParams",
+                "需求已对齐", "独立验收复审通过", "PASS WITH NOTES", "Sprint 2.8")) {
+            contains(sprint28, needle, "doc/sprint2.8.md 口径: " + needle);
+        }
         String devSpec = read("doc/开发规范.md");
         contains(devSpec, "Sprint 2.6 SVN 固定口径", "doc/开发规范.md SVN 固定口径");
         contains(devSpec, "--password-from-stdin", "doc/开发规范.md SVN 安全注入");
         contains(devSpec, "Sprint 2.7 权限与归属固定口径", "doc/开发规范.md 2.7 固定口径");
         contains(devSpec, "app_user.owner_id", "doc/开发规范.md 2.7 用户归属");
+        for (String needle : List.of("Sprint 2.8 固定口径", "adminOnly", "admin_only", "Schema v8",
+                "QUEUED", "PROJECT_QUEUE_FULL", "keep-on-failure-days", "OB_TRIGGER_PARAMS",
+                "triggerParams", ".code/tmp/surefire", "396 tests")) {
+            contains(devSpec, needle, "doc/开发规范.md 2.8 口径: " + needle);
+        }
+        String readme = read("README.md");
+        for (String needle : List.of("OB_TRIGGER_PARAMS", "PROJECT_BUSY", "QUEUED",
+                "仅管理员可见/可部署", "失败工作空间保留清理")) {
+            contains(readme, needle, "README.md 能力口径: " + needle);
+        }
+        for (String file : List.of("doc/use/功能使用手册_v1.md", "doc/use/后端启动与配置说明.md",
+                "doc/use/前端配置说明.md")) {
+            String text = read(file);
+            for (String needle : List.of("OB_TRIGGER_PARAMS", "QUEUED", "仅管理员")) {
+                contains(text, needle, file + " 2.8 使用口径: " + needle);
+            }
+        }
     }
 
     /** Sprint 2.7 三级角色、唯一超管、用户/资源归属与移交前端契约。 */
@@ -1047,5 +1071,128 @@ class FrontendContractTest {
         // 普通管理员不应看到角色/归属/移交专属按钮的文案或入口
         contains(users, "canManageRow(user)", "users.js 行级可管理判断");
         contains(users, "超管账号由启动配置管理", "users.js 超管账号不可操作提示");
+    }
+
+    /** Sprint 2.8 触发参数与项目队列前端契约：参数校验、QUEUED 进度/队列展示与 ID 防漂移。 */
+    @Test
+    void sprint28QueueAndTriggerParamsFrontendContract() throws IOException {
+        String index = page("index.html");
+        String projects = js("projects.js");
+        String common = js("common.js");
+        String tasks = js("tasks.js");
+        String projectsCss = read(Path.of(STATIC_DIR, "css", "projects.css").toString());
+
+        // 1) 项目页手动触发参数稳定控件（默认隐藏且不写内联 display 阻塞）
+        hasIds(index, "index.html 触发参数与队列锚点",
+                "pjParamsToggle", "pjParamsPanel", "pjTriggerParams",
+                "pjParamsError", "pjParamsClear", "pjQueueInfo");
+        contains(index, "id=\"pjParamsPanel\" class=\"pj-params-panel\" hidden",
+                "index.html 参数面板默认 hidden");
+        contains(index, "触发参数", "index.html 参数切换按钮文案");
+        contains(index, "{\"version\":\"1.2.3\"}", "index.html 参数 JSON 示例");
+        contains(index, "OB_TRIGGER_PARAMS", "index.html 脚本读取变量名说明");
+        contains(index, "脱敏", "index.html 敏感键脱敏说明");
+        contains(projectsCss, ".pj-params-panel[hidden], .pj-queue-info[hidden] { display: none; }",
+                "projects.css hidden 面板显隐控制");
+        contains(projectsCss, ".pj-queue-list", "projects.css 排队队列样式");
+
+        // 2) 参数校验与 POST body.params；保留 4001 忙碌分支与后端 message
+        contains(projects, "function parseTriggerParams", "projects.js 触发参数解析");
+        contains(projects, "JSON.parse(raw)", "projects.js 触发参数 JSON 校验");
+        contains(projects, "Array.isArray(parsed)", "projects.js 拒绝数组参数");
+        contains(projects, "body.params = parsed.params", "projects.js 提交 body.params");
+        contains(projects, "setParamsError(parsed.message)", "projects.js 参数错误提示并中止");
+        contains(projects, "function resetTriggerParams", "projects.js 切换项目清空参数");
+        contains(projects, "e.code === 4001", "projects.js 保留 4001 忙碌判断");
+        contains(projects, "data.taskId", "projects.js 保留 data.taskId 轮询");
+        contains(projects, "e.message || '项目正在部署，请勿重复触发'",
+                "projects.js 忙碌提示优先展示后端 message");
+        absent(projects, "原型说明（非界面元素）", "projects.js 不应渲染原型说明块");
+
+        // 3) QUEUED 进度、排队位置与 availability 队列列表
+        for (String needle : List.of("QUEUED", "queuePosition", "queueLabel", "info.queued",
+                "function renderQueueInfo", "state.queued = Array.isArray(info.queued) ? info.queued : []",
+                "state.queuedCount", "(running ? '忙碌' : '排队')", "排队队列",
+                "项目存在运行中任务，当前环境将排队")) {
+            contains(projects, needle, "projects.js 排队契约: " + needle);
+        }
+        contains(projects, "'/api/projects/' + id + '/availability'", "projects.js availability 接口");
+        contains(projects, "QUEUED: '排队中'", "projects.js 分支状态 QUEUED 文案");
+
+        // 4) 共享徽标与任务页 QUEUED 分组/详情
+        contains(common, "QUEUED: ['排队中', 'info']", "common.js QUEUED 徽标");
+        contains(tasks, "'QUEUED', 'PENDING'", "tasks.js QUEUED 加入运行中分组");
+        contains(tasks, "status === 'QUEUED' ? 'QUEUED' : resultGroup(status)",
+                "tasks.js QUEUED 徽标显示排队中");
+        contains(tasks, "['触发参数', task.triggerParams]", "tasks.js 触发参数详情行");
+        contains(tasks, "['排队位置', '第 ' + task.queuePosition + ' 位']", "tasks.js 排队位置详情行");
+        contains(tasks, "triggerSourceText", "tasks.js 触发来源摘要");
+
+        // 5) el('...') 引用 ID 与对应 HTML 一致（避免新增控件 ID 漂移）
+        for (String[] pair : new String[][] {
+                {"projects.js", "index.html", projects, index},
+                {"tasks.js", "tasks.html", tasks, page("tasks.html")}
+        }) {
+            Matcher matcher = Pattern.compile("\\bel\\('([^']+)'\\)").matcher(pair[2]);
+            Set<String> ids = new HashSet<>();
+            while (matcher.find()) {
+                ids.add(matcher.group(1));
+            }
+            assertFalse(ids.isEmpty(), pair[0] + " 应至少引用一个静态 DOM ID");
+            for (String id : ids) {
+                contains(pair[3], "id=\"" + id + "\"", pair[1] + " 应包含 " + pair[0] + " 引用的 ID " + id);
+            }
+        }
+    }
+
+    /** Sprint 2.8 环境 adminOnly 前端契约：表单/提交/启停保留/列表徽标与项目页 chip 防御过滤。 */
+    @Test
+    void sprint28AdminOnlyEnvironmentFrontendContract() throws IOException {
+        String envHtml = page("environments.html");
+        String envs = js("environments.js");
+        String envCss = read(Path.of(STATIC_DIR, "css", "environments.css").toString());
+        String projects = js("projects.js");
+        String projectsCss = read(Path.of(STATIC_DIR, "css", "projects.css").toString());
+
+        // 1) 环境表单：稳定 ID evAdminOnly、文案与 hint、编辑回填 / 新建默认不勾选
+        contains(envs, "id=\"evAdminOnly\" type=\"checkbox\"", "environments.js 仅管理员复选框");
+        contains(envs, "仅管理员可见/可部署", "environments.js 仅管理员字段标签");
+        contains(envs, "勾选后普通用户不可见、不可部署（如生产环境）", "environments.js 仅管理员 hint");
+        contains(envs, "超管全量可见可管，普通管理员仅可见/可管理归属本人的环境",
+                "environments.js 管理员权限边界 hint");
+        contains(envs, "isEdit && item.adminOnly === true ? ' checked' : ''",
+                "environments.js 编辑回填 adminOnly");
+        contains(envs, "adminOnly: modal.element.querySelector('#evAdminOnly').checked",
+                "environments.js 表单读取 adminOnly");
+        contains(envs, "adminOnly: !!form.adminOnly", "environments.js buildBody 提交 adminOnly");
+        contains(envs, "adminOnly: item.adminOnly === true", "environments.js toggleEnv 保留 adminOnly");
+        contains(envCss, ".ev-admin-only", "environments.css 仅管理员徽标与表单样式");
+        contains(envHtml, "仅管理员可见/可部署", "environments.html 业务规则说明");
+        contains(envHtml, "普通管理员仅可见/可管理归属本人的环境", "environments.html 管理员权限边界说明");
+
+        // 2) 环境列表徽标：仅 adminOnly 显示，列数不变
+        contains(envs, "item.adminOnly === true", "environments.js 列表 adminOnly 判断");
+        contains(envs, "<span class=\"ob-badge warn ev-admin-only\">仅管理员</span>",
+                "environments.js 列表仅管理员徽标");
+        contains(envHtml, "colspan=\"7\"", "environments.html 环境列表保持 7 列");
+
+        // 3) 项目部署环境 chip：仅管理员提示与防御性过滤
+        contains(projects, "const admin = OB.isAdmin();", "projects.js 管理员判断");
+        contains(projects, "if (env.adminOnly && !admin) {", "projects.js adminOnly chip 防御过滤");
+        contains(projects, "(env.adminOnly ? '（仅管理员）' : '')", "projects.js adminOnly chip 文案");
+        contains(projects, "(current.adminOnly && !OB.isAdmin())", "projects.js 当前环境 adminOnly 校验");
+        contains(projects, "!(env.adminOnly && !admin)", "projects.js 默认环境跳过 adminOnly");
+        contains(projectsCss, ".pj-chip.env.admin-only", "projects.css adminOnly chip 样式");
+
+        // 4) environments.js el('...') ID 与 environments.html 一致（弹窗内控件由 querySelector 绑定）
+        Matcher idMatcher = Pattern.compile("\\bel\\('([^']+)'\\)").matcher(envs);
+        Set<String> ids = new HashSet<>();
+        while (idMatcher.find()) {
+            ids.add(idMatcher.group(1));
+        }
+        assertFalse(ids.isEmpty(), "environments.js 应至少引用一个静态 DOM ID");
+        for (String id : ids) {
+            contains(envHtml, "id=\"" + id + "\"", "environments.html 应包含 environments.js 引用的 ID " + id);
+        }
     }
 }

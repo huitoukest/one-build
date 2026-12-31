@@ -5,6 +5,8 @@ import com.onebuild.common.SnowflakeIdGenerator;
 import com.onebuild.config.AppProperties;
 import com.onebuild.project.Project;
 import com.onebuild.project.ProjectRepository;
+import cn.hutool.json.JSONObject;
+import cn.hutool.json.JSONUtil;
 import com.onebuild.token.TriggerToken;
 import com.onebuild.token.TriggerTokenService;
 import com.onebuild.triggerrule.TriggerEventContext;
@@ -61,16 +63,18 @@ public class WebhookService {
         if (!List.of("github", "gitlab", "gitee", "gitea", "generic").contains(provider)) {
             throw ApiException.notFound("不支持的 Webhook 平台");
         }
-        WebhookEvent event = parser.parse(provider, headers, body);
-        if (event.eventType() == null) {
-            return accepted("IGNORED", null, List.of());
+        WebhookEvent event;
+        try {
+            event = parser.parse(provider, headers, body);
+        } catch (ApiException e) {
+            if ("BAD_REQUEST".equals(e.getCode())
+                    && e.getMessage() != null && e.getMessage().contains("触发参数")) {
+                TriggerHistory history = historyService.record(null, parseProjectIdQuietly(body),
+                        null, "WEBHOOK", null, null, null, "ERROR", e.getMessage(), null, null);
+                throw new ApiException(400, "BAD_REQUEST", e.getMessage(), historyService.view(history));
+            }
+            throw e;
         }
-        String prefix = props.getMerge().getBranchPrefix();
-        if (event.branch() != null && ((prefix != null && !prefix.isBlank() && event.branch().startsWith(prefix))
-                || event.branch().startsWith("auto_merge/"))) {
-            return accepted("IGNORED", null, List.of());
-        }
-
         TriggerToken bearer = null;
         if ("generic".equals(provider)) {
             try {
@@ -102,14 +106,32 @@ public class WebhookService {
             return accepted("UNMATCHED", historyService.view(history), List.of(historyService.view(history)));
         }
 
+        List<TriggerRule> enabledRules = ruleRepository.findByEnabledTrueOrderByIdAsc();
+        String prefix = props.getMerge().getBranchPrefix();
+        boolean ignored = event.eventType() == null
+                || (event.branch() != null
+                && ((prefix != null && !prefix.isBlank() && event.branch().startsWith(prefix))
+                || event.branch().startsWith("auto_merge/")));
+        if (ignored) {
+            // 忽略分支/未知事件在解析到项目后仍需完成验签，防止未签名请求绕过鉴权
+            if (!verify(provider, headers, body, bearer, projectEffectiveTokens(project.getId(), enabledRules))) {
+                throw signatureFailed(provider, bearer, project.getId(), event);
+            }
+            return accepted("IGNORED", null, List.of());
+        }
+
         List<TriggerRule> candidates = new ArrayList<>();
-        for (TriggerRule rule : ruleRepository.findByEnabledTrueOrderByIdAsc()) {
+        for (TriggerRule rule : enabledRules) {
             if (!event.eventType().equals(rule.getEventType())) continue;
             if (rule.getProjectId() != null && !rule.getProjectId().equals(project.getId())) continue;
+            if (rule.getProjectId() == null && !TriggerRuleMatcher.unboundRuleAllowed(rule, project)) continue;
             if (!matches(rule, event)) continue;
             candidates.add(rule);
         }
         if (candidates.isEmpty()) {
+            if (!verify(provider, headers, body, bearer, projectEffectiveTokens(project.getId(), enabledRules))) {
+                throw signatureFailed(provider, bearer, project.getId(), event);
+            }
             TriggerHistory history = historyService.record(null, project.getId(), null, "WEBHOOK",
                     event.eventType(), event.summary(), event.deliveryId(), "UNMATCHED",
                     "未匹配到触发规则", null, event.actor());
@@ -123,14 +145,7 @@ public class WebhookService {
             }
         }
         if (authorized.isEmpty()) {
-            String message = "验签或令牌校验失败";
-            TriggerHistory history = historyService.record(null, project.getId(), null, "WEBHOOK",
-                    event.eventType(), event.summary(), event.deliveryId(), "SIGNATURE_FAILED",
-                    message, null, event.actor());
-            if (bearer != null) {
-                throw new ApiException(403, "FORBIDDEN", "令牌作用域或生效层级不符", historyService.view(history));
-            }
-            throw new ApiException(401, "UNAUTHORIZED", message, historyService.view(history));
+            throw signatureFailed(provider, bearer, project.getId(), event);
         }
 
         if (event.deliveryId() != null && !event.deliveryId().isBlank()) {
@@ -176,10 +191,47 @@ public class WebhookService {
         return result;
     }
 
+    private ApiException signatureFailed(String provider, TriggerToken bearer, Long projectId, WebhookEvent event) {
+        String message = "验签或令牌校验失败";
+        TriggerHistory history = historyService.record(null, projectId, null, "WEBHOOK",
+                event.eventType(), event.summary(), event.deliveryId(), "SIGNATURE_FAILED",
+                message, null, event.actor());
+        if (bearer != null) {
+            return new ApiException(403, "FORBIDDEN", "令牌作用域或生效层级不符", historyService.view(history));
+        }
+        return new ApiException(401, "UNAUTHORIZED", message, historyService.view(history));
+    }
+
+    /** 项目相关有效令牌集合：启用规则的各目标环境 effectiveTokens 并集 + 全局/项目层。 */
+    private List<TriggerToken> projectEffectiveTokens(Long projectId, List<TriggerRule> enabledRules) {
+        Map<Long, TriggerToken> union = new LinkedHashMap<>();
+        addTokens(union, tokenService.effectiveTokens(projectId, null));
+        for (TriggerRule rule : enabledRules) {
+            if (rule.getProjectId() != null && !rule.getProjectId().equals(projectId)) {
+                continue;
+            }
+            addTokens(union, tokenService.effectiveTokens(projectId, rule.getEnvironmentId()));
+        }
+        return new ArrayList<>(union.values());
+    }
+
+    private static void addTokens(Map<Long, TriggerToken> union, List<TriggerToken> tokens) {
+        for (TriggerToken token : tokens) {
+            if (token != null && token.getId() != null) {
+                union.putIfAbsent(token.getId(), token);
+            }
+        }
+    }
+
     private boolean authorize(String provider, Map<String, String> headers, String body, TriggerToken bearer,
                               Long projectId, TriggerRule rule, WebhookEvent event) {
-        List<TriggerToken> effective = tokenService.effectiveTokens(projectId, rule.getEnvironmentId());
-        if (effective.isEmpty()) {
+        return verify(provider, headers, body, bearer,
+                tokenService.effectiveTokens(projectId, rule.getEnvironmentId()));
+    }
+
+    private boolean verify(String provider, Map<String, String> headers, String body, TriggerToken bearer,
+                           List<TriggerToken> effective) {
+        if (effective == null || effective.isEmpty()) {
             return false;
         }
         return switch (provider) {
@@ -301,6 +353,23 @@ public class WebhookService {
             }
             default -> false;
         };
+    }
+
+    /** 参数校验失败等早期错误尝试解析 projectId 以便历史归属；不泄露原始 params。 */
+    private static Long parseProjectIdQuietly(String body) {
+        if (body == null || body.isBlank()) {
+            return null;
+        }
+        try {
+            JSONObject root = JSONUtil.parseObj(body);
+            Object pid = root.get("projectId");
+            if (pid == null) {
+                return null;
+            }
+            return Long.parseLong(String.valueOf(pid).trim());
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     private static Map<String, Object> accepted(String status, Object first, List<Map<String, Object>> histories) {

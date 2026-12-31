@@ -50,6 +50,7 @@ class SchemaIdempotencyTest {
         }
         assertTrue(columnExists(jdbcTemplate, "TRIGGER_TOKEN", "ENVIRONMENT_IDS"));
         assertTrue(columnExists(jdbcTemplate, "APP_USER", "OWNER_ID"));
+        assertTrue(columnExists(jdbcTemplate, "ENVIRONMENT", "ADMIN_ONLY"));
         for (String table : List.of("APP_USER", "PROJECT", "ENVIRONMENT", "CREDENTIAL",
                 "TRIGGER_CONFIG", "TRIGGER_STEP", "PROJECT_VERIFY_CONFIG", "BRANCH_CLEANUP_POLICY",
                 "TRIGGER_TOKEN", "TRIGGER_RULE")) {

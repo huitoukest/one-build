@@ -7,6 +7,7 @@ import com.onebuild.common.OwnerService;
 import com.onebuild.common.PageResult;
 import com.onebuild.config.AppProperties;
 import com.onebuild.environment.Environment;
+import com.onebuild.environment.EnvironmentAccess;
 import com.onebuild.environment.EnvironmentRepository;
 import com.onebuild.git.BranchNamingService;
 import com.onebuild.project.Project;
@@ -20,7 +21,6 @@ import com.onebuild.trigger.TriggerStep;
 import com.onebuild.trigger.TriggerStepRepository;
 import com.onebuild.verify.VerificationConfig;
 import jakarta.persistence.criteria.Predicate;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
@@ -38,12 +38,11 @@ import java.util.Set;
 @Service
 public class TaskService {
 
-    private static final Set<String> TERMINAL = Set.of(
-            "MERGED", "SUCCESS", "FAILED", "TIMEOUT", "CONFLICT", "CANCELLED", "INTERRUPTED");
+    private static final Set<String> TERMINAL = TaskEnums.TERMINAL_STATUSES;
 
     /** result 分组别名：status 参数存在时优先，不走分组。 */
     private static final Map<String, Set<String>> RESULT_GROUPS = Map.of(
-            "RUNNING", Set.of("PENDING", "INITIALIZING", "MERGING", "PUSHING", "MERGED",
+            "RUNNING", Set.of("QUEUED", "PENDING", "INITIALIZING", "MERGING", "PUSHING", "MERGED",
                     "PREPARING", "EXECUTING", "VERIFYING"),
             "SUCCESS", Set.of("SUCCESS"),
             "FAILED", Set.of("FAILED", "TIMEOUT", "CONFLICT", "INTERRUPTED"),
@@ -56,11 +55,11 @@ public class TaskService {
     private final StepCatalogService stepCatalogService;
     private final MergeTaskRepository taskRepository;
     private final TaskStepRepository taskStepRepository;
-    private final ProjectLockRepository lockRepository;
     private final TaskLogRepository logRepository;
     private final BranchNamingService branchNamingService;
     private final ProjectLockService projectLockService;
-    private final TaskOrchestrator orchestrator;
+    private final TaskQueueService taskQueueService;
+    private final TriggerParamsService triggerParamsService;
     private final TaskRuntime runtime;
     private final AuditService auditService;
     private final OwnerService ownerService;
@@ -71,9 +70,10 @@ public class TaskService {
                        TriggerConfigRepository configRepository, TriggerStepRepository stepRepository,
                        StepCatalogService stepCatalogService,
                        MergeTaskRepository taskRepository, TaskStepRepository taskStepRepository,
-                       ProjectLockRepository lockRepository, TaskLogRepository logRepository,
+                       TaskLogRepository logRepository,
                        BranchNamingService branchNamingService, ProjectLockService projectLockService,
-                       TaskOrchestrator orchestrator, TaskRuntime runtime,
+                       TaskQueueService taskQueueService, TriggerParamsService triggerParamsService,
+                       TaskRuntime runtime,
                        AuditService auditService, OwnerService ownerService,
                        TaskStateGuard stateGuard, AppProperties props) {
         this.projectRepository = projectRepository;
@@ -83,11 +83,11 @@ public class TaskService {
         this.stepCatalogService = stepCatalogService;
         this.taskRepository = taskRepository;
         this.taskStepRepository = taskStepRepository;
-        this.lockRepository = lockRepository;
         this.logRepository = logRepository;
         this.branchNamingService = branchNamingService;
         this.projectLockService = projectLockService;
-        this.orchestrator = orchestrator;
+        this.taskQueueService = taskQueueService;
+        this.triggerParamsService = triggerParamsService;
         this.runtime = runtime;
         this.auditService = auditService;
         this.ownerService = ownerService;
@@ -113,29 +113,41 @@ public class TaskService {
         Long ownerId = ownerService.currentOwnerId();
         task.setCreatedBy(ownerId == null ? 0L : ownerId);
         task.setCreatedByName(CurrentUser.username());
-        persistWithLock(task, ownerId);
-        orchestrator.runMergeAsync(task.getId());
+        taskQueueService.submit(task, ownerId);
         auditService.record("CREATE", "TASK", String.valueOf(task.getId()),
                 "新建合并任务：项目 " + projectId + "，来源 " + String.join(",", normalized));
         return view(task);
     }
 
     public Map<String, Object> createTriggerTask(Long projectId, Long environmentId, List<String> sources) {
-        return createTriggerTaskInternal(projectId, environmentId, sources, null);
+        return createTriggerTaskInternal(projectId, environmentId, sources, null, null);
+    }
+
+    /** 手动参数化触发：params 为可选 JSON 对象，规范化后入库并注入 OB_TRIGGER_PARAMS。 */
+    public Map<String, Object> createTriggerTask(Long projectId, Long environmentId,
+                                                 List<String> sources, Object params) {
+        return createTriggerTaskInternal(projectId, environmentId, sources, null, params);
     }
 
     /** 由触发规则/事件/开放 API 创建 TRIGGER 任务；ctx 写入任务触发来源并供 OB_TRIGGER_* 注入。 */
     public Map<String, Object> createTriggerTaskFromRule(Long projectId, Long environmentId,
                                                          List<String> sources, TriggerTaskContext ctx) {
-        return createTriggerTaskInternal(projectId, environmentId, sources, ctx);
+        return createTriggerTaskInternal(projectId, environmentId, sources, ctx, null);
     }
 
     private Map<String, Object> createTriggerTaskInternal(Long projectId, Long environmentId,
-                                                           List<String> sources, TriggerTaskContext ctx) {
+                                                           List<String> sources, TriggerTaskContext ctx,
+                                                           Object manualParams) {
         Project project = requireProject(projectId);
         requireAdminProjectAccess(project);
+        String paramsJson = ctx == null
+                ? triggerParamsService.normalize(manualParams)
+                : triggerParamsService.normalize(ctx.paramsJson());
         Environment environment = environmentRepository.findByIdAndDeletedAtIsNull(environmentId)
                 .orElseThrow(() -> ApiException.badRequest("环境不存在"));
+        if (!EnvironmentAccess.canAccess(environment, ownerService)) {
+            throw ApiException.forbidden("仅管理员可部署该环境");
+        }
         if (!Boolean.TRUE.equals(environment.getEnabled())) {
             throw ApiException.badRequest("环境已停用");
         }
@@ -179,8 +191,10 @@ public class TaskService {
         Long ownerId = ownerService.currentOwnerId();
         task.setCreatedBy(ownerId == null ? 0L : ownerId);
         task.setCreatedByName(CurrentUser.username());
+        task.setTriggerParams(paramsJson);
         if (ctx == null) {
             task.setTriggerSource("MANUAL");
+            task.setTriggerActor(CurrentUser.username());
         } else {
             task.setTriggerSource(ctx.source());
             task.setTriggerRuleId(ctx.ruleId());
@@ -192,12 +206,10 @@ public class TaskService {
             task.setTriggerActor(ctx.actor());
             task.setTriggerMrId(ctx.mrId());
             task.setTriggerDeliveryId(ctx.deliveryId());
-            task.setTriggerParams(ctx.paramsJson());
             task.setTriggerRevision(ctx.revision());
             task.setTriggerChangedPaths(ctx.changedPaths());
         }
-        persistWithLock(task, ownerId);
-        orchestrator.runTriggerAsync(task.getId());
+        taskQueueService.submit(task, ownerId);
         auditService.record("CREATE", "TASK", String.valueOf(task.getId()),
                 "新建部署任务：项目 " + projectId + "，环境 " + environmentId + "，来源 "
                         + String.join(",", normalized)
@@ -212,6 +224,10 @@ public class TaskService {
             throw ApiException.badRequest("任务已处于终态，无法取消");
         }
         requireTaskAdminAccess(task);
+        if (TaskEnums.TaskStatus.QUEUED.name().equals(task.getStatus())) {
+            stateGuard.cancelQueued(taskId, LocalDateTime.now());
+            return;
+        }
         runtime.markCancel(taskId);
         runtime.kill(taskId);
     }
@@ -262,6 +278,14 @@ public class TaskService {
         }
         List<Long> projectIds = keywordProjectIds;
         Set<Long> scopeProjectIds = visibleProjectIds;
+        Set<Long> hiddenEnvIds = null;
+        if (!CurrentUser.isAdmin() && !ownerService.isSystemOrSuperAdmin()) {
+            hiddenEnvIds = environmentRepository.findAll().stream()
+                    .filter(e -> Boolean.TRUE.equals(e.getAdminOnly()))
+                    .map(Environment::getId)
+                    .collect(java.util.stream.Collectors.toSet());
+        }
+        Set<Long> hiddenEnvironmentIds = hiddenEnvIds;
         Specification<MergeTask> spec = (root, query, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
             if (scopeProjectIds != null) {
@@ -296,6 +320,10 @@ public class TaskService {
                 predicates.add(cb.or(
                         cb.like(root.get("sourceBranches"), like),
                         cb.like(root.get("autoBranch"), like)));
+            }
+            if (hiddenEnvironmentIds != null && !hiddenEnvironmentIds.isEmpty()) {
+                predicates.add(cb.or(cb.isNull(root.get("environmentId")),
+                        cb.not(root.get("environmentId").in(hiddenEnvironmentIds))));
             }
             return cb.and(predicates.toArray(new Predicate[0]));
         };
@@ -355,6 +383,7 @@ public class TaskService {
             return;
         }
         if (!CurrentUser.isAdmin()) {
+            requireUserTaskEnvironmentVisible(task);
             return;
         }
         if (CurrentUser.username().equals(task.getCreatedByName())) {
@@ -363,6 +392,16 @@ public class TaskService {
         Project project = projectRepository.findById(task.getProjectId()).orElse(null);
         if (project == null || !ownerService.canManageOwned(project.getOwnerId())) {
             throw ApiException.forbidden("无权限访问该任务");
+        }
+    }
+
+    private void requireUserTaskEnvironmentVisible(MergeTask task) {
+        if (task.getEnvironmentId() == null) {
+            return;
+        }
+        Environment environment = environmentRepository.findById(task.getEnvironmentId()).orElse(null);
+        if (environment != null && !EnvironmentAccess.canSee(environment)) {
+            throw ApiException.forbidden("无权限访问该环境任务");
         }
     }
 
@@ -382,6 +421,7 @@ public class TaskService {
             }
             throw ApiException.forbidden("普通管理员仅可取消本人归属项目/任务");
         }
+        requireUserTaskEnvironmentVisible(task);
         if (!ownTask) {
             throw ApiException.forbidden("普通用户只能取消自己发起的任务");
         }
@@ -424,35 +464,6 @@ public class TaskService {
             throw ApiException.badRequest(svn ? "基准路径不能作为来源路径" : "基准分支不能作为来源分支");
         }
         return normalized;
-    }
-
-    private void persistWithLock(MergeTask task) {
-        persistWithLock(task, 0L);
-    }
-
-    private void persistWithLock(MergeTask task, Long operatorId) {
-        long lockOperator = operatorId == null ? 0L : operatorId;
-        for (int attempt = 1; attempt <= 2; attempt++) {
-            try {
-                projectLockService.createWithLock(task, lockOperator);
-                return;
-            } catch (DataIntegrityViolationException e) {
-                ProjectLock lock = lockRepository.findById(task.getProjectId()).orElse(null);
-                if (lock == null && attempt == 1) {
-                    task.setId(null);
-                    continue;
-                }
-                Map<String, Object> data = new LinkedHashMap<>();
-                if (lock != null) {
-                    data.put("taskId", lock.getTaskId());
-                    data.put("operator", lock.getTaskId() == null ? "system"
-                            : taskRepository.findById(lock.getTaskId())
-                                    .map(MergeTask::getCreatedByName).orElse("system"));
-                    data.put("startedAt", lock.getAcquiredAt());
-                }
-                throw ApiException.conflict("PROJECT_BUSY", "项目存在运行中任务", data);
-            }
-        }
     }
 
     private Map<String, Object> view(MergeTask task) {
@@ -507,7 +518,8 @@ public class TaskService {
         map.put("triggerActor", task.getTriggerActor());
         map.put("triggerMrId", task.getTriggerMrId());
         map.put("triggerDeliveryId", task.getTriggerDeliveryId());
-        map.put("triggerParams", task.getTriggerParams());
+        map.put("triggerParams", triggerParamsService.maskedView(task.getTriggerParams()));
+        map.put("queuePosition", taskQueueService.queuePosition(task));
         map.put("verifyAttempts", task.getVerifyAttempts());
         map.put("lastVerifyStatus", task.getLastVerifyStatus());
         map.put("lastVerifyMessage", task.getLastVerifyMessage());

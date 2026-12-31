@@ -5,6 +5,7 @@ import com.onebuild.common.CurrentUser;
 import com.onebuild.common.OwnerService;
 import com.onebuild.config.AppProperties;
 import com.onebuild.environment.Environment;
+import com.onebuild.environment.EnvironmentAccess;
 import com.onebuild.environment.EnvironmentRepository;
 import com.onebuild.task.MergeTask;
 import com.onebuild.task.MergeTaskRepository;
@@ -149,6 +150,7 @@ public class ProjectDeploymentService {
         if (environmentId == null) {
             throw ApiException.badRequest("环境ID不能为空");
         }
+        requireEnvironmentAccess(environmentId);
         return selectionView(environmentId, selectionRepository
                 .findByProjectIdAndEnvironmentId(projectId, environmentId).orElse(null));
     }
@@ -186,6 +188,7 @@ public class ProjectDeploymentService {
         if (environmentId == null) {
             throw ApiException.badRequest("环境ID不能为空");
         }
+        requireEnvironmentAccess(environmentId);
         return lastSuccessView(taskRepository
                 .findFirstByProjectIdAndEnvironmentIdAndStatusOrderByFinishedAtDesc(
                         projectId, environmentId, STATUS_SUCCESS).orElse(null));
@@ -330,7 +333,7 @@ public class ProjectDeploymentService {
                 .findByProjectIdAndDeleteBatchIdOrderByIdAsc(projectId, ACTIVE_BATCH)) {
             Environment environment = environmentRepository
                     .findByIdAndDeletedAtIsNull(config.getEnvironmentId()).orElse(null);
-            if (environment == null) {
+            if (environment == null || !EnvironmentAccess.canAccess(environment, ownerService)) {
                 continue;
             }
             long steps = stepRepository
@@ -350,7 +353,8 @@ public class ProjectDeploymentService {
             Environment environment = environmentRepository
                     .findByIdAndDeletedAtIsNull(config.getEnvironmentId()).orElse(null);
             if (environment == null || !Boolean.TRUE.equals(environment.getEnabled())
-                    || !Boolean.TRUE.equals(config.getEnabled())) {
+                    || !Boolean.TRUE.equals(config.getEnabled())
+                    || !EnvironmentAccess.canAccess(environment, ownerService)) {
                 continue;
             }
             long steps = stepRepository
@@ -369,6 +373,9 @@ public class ProjectDeploymentService {
                 .findByIdAndDeletedAtIsNull(environmentId).orElse(null);
         if (environment == null) {
             throw ApiException.badRequest("环境不存在");
+        }
+        if (!EnvironmentAccess.canAccess(environment, ownerService)) {
+            throw ApiException.forbidden("仅管理员可访问该环境");
         }
         TriggerConfig config = configRepository
                 .findByProjectIdAndEnvironmentIdAndDeleteBatchId(
@@ -404,6 +411,14 @@ public class ProjectDeploymentService {
         }
         requireAdminAccess(project);
         return project;
+    }
+
+    /** 显式环境查询的可见性/归属守卫；环境不存在时保持原空视图语义。 */
+    private void requireEnvironmentAccess(Long environmentId) {
+        Environment environment = environmentRepository.findById(environmentId).orElse(null);
+        if (environment != null && !EnvironmentAccess.canAccess(environment, ownerService)) {
+            throw ApiException.forbidden("仅管理员可访问该环境");
+        }
     }
 
     private void requireAdminAccess(Project project) {

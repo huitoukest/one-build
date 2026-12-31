@@ -23,6 +23,7 @@ public class AppProperties {
     private Verify verify = new Verify();
     private Cleanup cleanup = new Cleanup();
     private Retention retention = new Retention();
+    private Task task = new Task();
     private Id id = new Id();
 
     /** 雪花 ID 配置（2.5）：5 位数据中心 + 5 位工作节点（0..31），单机默认 0/0。 */
@@ -64,6 +65,10 @@ public class AppProperties {
         public static final String DEFAULT_ROOT = "/home/one-build";
         /** 默认 /home/one-build；空白→默认；相对→相对 one-build.home；不做 ~ 展开。 */
         private String root = DEFAULT_ROOT;
+        /** 失败工作空间保留天数（0=关闭清理；仅远程 Git/SVN，FILE_PATH 永不删）。 */
+        private int keepOnFailureDays = 3;
+        /** 失败工作空间定时清理 cron。 */
+        private String cleanupCron = "0 0 4 * * *";
     }
 
     @Data
@@ -157,5 +162,15 @@ public class AppProperties {
     public static class Retention {
         private int taskDays = 180;
         private String cleanupCron = "0 30 3 * * *";
+    }
+
+    /** 任务线程池与按项目 FIFO 队列（2.8）。 */
+    @Data
+    public static class Task {
+        private int corePoolSize = 2;
+        private int maxPoolSize = 8;
+        private int queueCapacity = 200;
+        private int projectQueueLimit = 20;
+        private int queueRetryMillis = 2000;
     }
 }

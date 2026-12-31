@@ -39,7 +39,8 @@ public class DatabaseInitializer implements ApplicationRunner {
     private static final int V5_VERSION = 5;
     private static final int V6_VERSION = 6;
     private static final int V7_VERSION = 7;
-    private static final int SCHEMA_VERSION = V7_VERSION;
+    private static final int V8_VERSION = 8;
+    private static final int SCHEMA_VERSION = V8_VERSION;
     private static final int INIT_TEMP_BASE = -300000;
     private static final List<String> OWNER_TABLES = List.of(
             "project", "environment", "credential", "trigger_config", "trigger_step",
@@ -88,6 +89,7 @@ public class DatabaseInitializer implements ApplicationRunner {
         migrateToV5();
         migrateToV6();
         migrateToV7();
+        migrateToV8();
     }
 
     private void migrateToV3() {
@@ -191,6 +193,26 @@ public class DatabaseInitializer implements ApplicationRunner {
                 throw e;
             }
             log.info("数据库迁移至 schema_version={} 完成", V7_VERSION);
+        });
+    }
+
+    /** v8（Sprint 2.8）：环境仅管理员可见/可部署开关，回填 NULL 并统一 NOT NULL DEFAULT FALSE。 */
+    private void migrateToV8() {
+        txTemplate.executeWithoutResult(status -> {
+            if (versionExists(V8_VERSION)) {
+                return;
+            }
+            try {
+                verifyV8Schema();
+                jdbcTemplate.update("update environment set admin_only = false where admin_only is null");
+                jdbcTemplate.execute("alter table environment alter column admin_only set default false");
+                jdbcTemplate.execute("alter table environment alter column admin_only set not null");
+                jdbcTemplate.update("insert into schema_version(version) values (?)", V8_VERSION);
+            } catch (RuntimeException e) {
+                log.error("v8 结构迁移失败，事务回滚（schema_version 不置 8，下次启动重试）", e);
+                throw e;
+            }
+            log.info("数据库迁移至 schema_version={} 完成", V8_VERSION);
         });
     }
 
@@ -307,6 +329,12 @@ public class DatabaseInitializer implements ApplicationRunner {
             if (count == null || count < 1) {
                 throw new IllegalStateException("缺少 " + index + " 索引，v7 迁移中止");
             }
+        }
+    }
+
+    private void verifyV8Schema() {
+        if (!columnExists("environment", "ADMIN_ONLY")) {
+            throw new IllegalStateException("缺少 environment.admin_only 列，v8 迁移中止");
         }
     }
 

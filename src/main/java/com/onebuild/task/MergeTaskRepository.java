@@ -7,6 +7,7 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -45,4 +46,18 @@ public interface MergeTaskRepository extends JpaRepository<MergeTask, Long>,
 
     List<MergeTask> findTop20ByProjectIdAndTaskTypeAndStatusOrderByFinishedAtDesc(
             Long projectId, String taskType, String status);
+
+    /** 2.8 队列：按项目活跃任务 id 升序（DB 权威顺序）。 */
+    List<MergeTask> findByProjectIdAndStatusInOrderByIdAsc(Long projectId, Collection<String> statuses);
+
+    List<MergeTask> findByProjectIdAndStatusOrderByIdAsc(Long projectId, String status);
+
+    Optional<MergeTask> findFirstByProjectIdAndStatusOrderByIdAsc(Long projectId, String status);
+
+    List<MergeTask> findByStatusOrderByIdAsc(String status);
+
+    boolean existsByProjectIdAndStatusIn(Long projectId, Collection<String> statuses);
+
+    List<MergeTask> findByProjectIdAndStatusInOrderByFinishedAtDesc(
+            Long projectId, Collection<String> statuses);
 }

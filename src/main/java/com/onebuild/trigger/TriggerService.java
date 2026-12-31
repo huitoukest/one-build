@@ -435,7 +435,9 @@ public class TriggerService {
         if (project.getDeletedAt() != null) {
             throw ApiException.badRequest("项目已在回收站");
         }
-        if (lockRepository.findById(project.getId()).isPresent()) {
+        if (lockRepository.findById(project.getId()).isPresent()
+                || mergeTaskRepository.existsByProjectIdAndStatusIn(
+                        project.getId(), TaskEnums.ACTIVE_STATUSES)) {
             throw ApiException.conflict("PROJECT_BUSY", "项目忙碌，无法执行单步测试", null);
         }
         if (verificationService.isVerify(step.getConfigJson())) {

@@ -108,6 +108,7 @@
             description: form.description,
             env: form.env,
             enabled: item ? item.enabled !== false : true,
+            adminOnly: !!form.adminOnly,
             sortNo: item ? item.sortNo : state.environments.length + 1
         };
         if (item) {
@@ -136,7 +137,10 @@
                 const enabled = item.enabled !== false;
                 return '<tr>'
                     + '<td class="ev-key">' + esc(item.envKey) + '</td>'
-                    + '<td>' + esc(item.name) + '</td>'
+                    + '<td>' + esc(item.name)
+                    + (item.adminOnly === true
+                        ? ' <span class="ob-badge warn ev-admin-only">仅管理员</span>' : '')
+                    + '</td>'
                     + '<td class="ev-owner">' + esc(ownerLabel(item))
                     + (OB.isSuperAdmin()
                         ? ' <button type="button" data-act="transfer" data-id="' + id + '">移交</button>' : '')
@@ -284,6 +288,11 @@
                 + '<div class="hint">' + (isEdit ? '环境被引用后 key 不可修改' : '全局唯一，形如 env-dev') + '</div></div>'
                 + '<div class="ev-form-field"><label for="evFName">名称</label>'
                 + '<input id="evFName" type="text" value="' + esc(item ? item.name : '') + '"></div>'
+                + '<div class="ev-form-field ev-admin-only-field">'
+                + '<label for="evAdminOnly"><input id="evAdminOnly" type="checkbox"'
+                + (isEdit && item.adminOnly === true ? ' checked' : '') + '>仅管理员可见/可部署</label>'
+                + '<div class="hint">勾选后普通用户不可见、不可部署（如生产环境）；'
+                + '超管全量可见可管，普通管理员仅可见/可管理归属本人的环境。</div></div>'
                 + '<div class="ev-form-field"><label for="evFDesc">说明</label>'
                 + '<input id="evFDesc" type="text" value="' + esc(item ? item.description : '') + '"></div>'
                 + '<div class="ev-form-field"><label for="evFVars">默认变量（每行 KEY=VALUE）</label>'
@@ -297,7 +306,8 @@
                         name: modal.element.querySelector('#evFName').value.trim(),
                         envKey: modal.element.querySelector('#evFKey').value.trim(),
                         description: modal.element.querySelector('#evFDesc').value.trim(),
-                        env: parseLines(modal.element.querySelector('#evFVars').value)
+                        env: parseLines(modal.element.querySelector('#evFVars').value),
+                        adminOnly: modal.element.querySelector('#evAdminOnly').checked
                     };
                     const errBox = modal.element.querySelector('#evFormErr');
                     if (!form.name || !form.envKey) {
@@ -344,6 +354,7 @@
                     description: item.description,
                     env: parseEnv(item.envJson),
                     enabled: item.enabled === false,
+                    adminOnly: item.adminOnly === true,
                     sortNo: item.sortNo,
                     targetHost: item.targetHost || null,
                     targetPort: item.targetPort || null,

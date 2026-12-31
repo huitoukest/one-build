@@ -67,8 +67,38 @@
 .pj-chip.env { cursor: pointer; }
 .pj-chip.env.active { background: var(--ob-primary); color: #fff; }
 .pj-chip.env.disabled { background: var(--ob-bg); color: #ADB5BD; cursor: not-allowed; }
+.pj-chip.env.admin-only:not(.active):not(.disabled) { border-color: #E0C06A; }
 .pj-ops-line { display: flex; gap: 20px; flex-wrap: wrap; color: var(--ob-muted); font-size: var(--fs-sm); margin: 6px 0; }
 .pj-deploy-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
+
+/* 手动触发参数折叠面板与项目排队队列（Sprint 2.8） */
+.pj-params-panel {
+    margin-top: 10px; padding: 12px; border: 1px solid var(--ob-border);
+    border-radius: 6px; background: var(--ob-bg); min-width: 0;
+}
+.pj-params-panel[hidden], .pj-queue-info[hidden] { display: none; }
+.pj-params-head {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 8px; flex-wrap: wrap; margin-bottom: 8px;
+}
+.pj-params-head label { margin: 0; font-weight: 600; }
+.pj-params-head button { font-size: var(--fs-sm); padding: 3px 10px; }
+.pj-params-panel textarea {
+    width: 100%; max-width: 100%; min-width: 0; resize: vertical;
+    font-family: Consolas, "Courier New", monospace; font-size: var(--fs-sm);
+}
+.pj-params-error { color: #B3261E; font-size: var(--fs-sm); margin-top: 6px; }
+.pj-params-error:empty { display: none; }
+.pj-params-hint { margin-top: 6px; word-break: break-word; }
+
+.pj-queue-info {
+    margin-top: 10px; padding: 10px 12px; background: #FFF8E6;
+    border: 1px solid #F0D692; border-radius: 6px; font-size: var(--fs-sm); min-width: 0;
+}
+.pj-queue-title { font-weight: 600; color: #8A6100; margin-bottom: 6px; }
+.pj-queue-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.pj-queue-list li { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; word-break: break-word; }
+.pj-queue-pos { font-weight: 700; color: #8A6100; }
 
 .pj-progress-card {
     margin-top: 10px; padding: 10px 12px; background: #E7F1FF;

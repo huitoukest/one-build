@@ -253,6 +253,57 @@ class Sprint25WebhookOpenApiIntegrationTest {
         assertEquals("mergesha", mrTasks.get(0).getTriggerCommitSha());
     }
 
+    @Test
+    void earlyExitBranchesRequireValidSignature() throws Exception {
+        Fixture fixture = fixture("gh-early");
+        createRule(fixture, "gh-early-push", List.of(), "PUSH",
+                "feature/*", null, null, null, null);
+        CreatedToken envToken = createToken("gh-early-env", "ENVIRONMENT", fixture.environment.getId());
+
+        String autoBody = githubPushBody(fixture.project, "auto_merge/loop_123", "auto1", "bot");
+        String autoDelivery = "gh-early-auto-" + System.nanoTime();
+        mockMvc.perform(post("/api/webhooks/github")
+                        .contentType(MediaType.APPLICATION_JSON).content(autoBody)
+                        .header("X-GitHub-Event", "push")
+                        .header("X-GitHub-Delivery", autoDelivery))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.data.result").value("SIGNATURE_FAILED"));
+        assertTrue(historyRepository.findAll().stream()
+                .noneMatch(h -> autoDelivery.equals(h.getDeliveryId())
+                        && ("IGNORED".equals(h.getResult()) || "UNMATCHED".equals(h.getResult()))));
+
+        String unmatchedBody = githubPushBody(fixture.project, "other/branch", "u1", "alice");
+        String unmatchedDelivery = "gh-early-miss-" + System.nanoTime();
+        mockMvc.perform(post("/api/webhooks/github")
+                        .contentType(MediaType.APPLICATION_JSON).content(unmatchedBody)
+                        .header("X-GitHub-Event", "push")
+                        .header("X-GitHub-Delivery", unmatchedDelivery)
+                        .header("X-Hub-Signature-256", "sha256=wrong"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.data.result").value("SIGNATURE_FAILED"));
+        assertTrue(historyRepository.findAll().stream()
+                .noneMatch(h -> unmatchedDelivery.equals(h.getDeliveryId())
+                        && "UNMATCHED".equals(h.getResult())));
+
+        // 合法签名时早退分支仍按原语义返回 202
+        mockMvc.perform(post("/api/webhooks/github")
+                        .contentType(MediaType.APPLICATION_JSON).content(autoBody)
+                        .header("X-GitHub-Event", "push")
+                        .header("X-GitHub-Delivery", "gh-early-auto-ok-" + System.nanoTime())
+                        .header("X-Hub-Signature-256",
+                                "sha256=" + WebhookSignatures.hmacSha256Hex(envToken.raw, autoBody)))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.data.status").value("IGNORED"));
+        mockMvc.perform(post("/api/webhooks/github")
+                        .contentType(MediaType.APPLICATION_JSON).content(unmatchedBody)
+                        .header("X-GitHub-Event", "push")
+                        .header("X-GitHub-Delivery", "gh-early-miss-ok-" + System.nanoTime())
+                        .header("X-Hub-Signature-256",
+                                "sha256=" + WebhookSignatures.hmacSha256Hex(envToken.raw, unmatchedBody)))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.data.status").value("UNMATCHED"));
+    }
+
     // ------------------------------------------------------------------ GitLab / Gitee / Gitea / generic
 
     @Test

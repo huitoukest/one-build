@@ -12,6 +12,7 @@ import com.onebuild.environment.EnvironmentRepository;
 import com.onebuild.project.Project;
 import com.onebuild.project.ProjectRepository;
 import com.onebuild.token.TriggerToken;
+import com.onebuild.token.TriggerTokenFormat;
 import com.onebuild.token.TriggerTokenRepository;
 import com.onebuild.trigger.TriggerConfig;
 import com.onebuild.trigger.TriggerConfigRepository;
@@ -140,6 +141,7 @@ public class OwnershipService {
         projectRepository.save(project);
         // 随项目移交的凭证/环境：仅当归属原管理员且未被其他普通管理员资源引用时一并过户
         StringBuilder cascadeDetail = new StringBuilder();
+        java.util.Set<Long> cascadedEnvIds = new java.util.LinkedHashSet<>();
         if (target != OwnerService.SYSTEM_OWNER_ID && project.getCredentialId() != null) {
             Credential cascadedCredential = credentialRepository.findById(project.getCredentialId()).orElse(null);
             if (cascadedCredential != null && normalize(cascadedCredential.getOwnerId()) == from) {
@@ -161,8 +163,15 @@ public class OwnershipService {
                     auditTransfer("ENVIRONMENT", environment.getId(), from, target,
                             "（随项目 #" + id + " 级联移交）");
                     cascadeDetail.append("，级联环境 #").append(environment.getId());
+                    cascadedEnvIds.add(environment.getId());
                 }
             }
+        }
+        int tokenCount = cascadeScopeTokens(TriggerTokenFormat.SCOPE_PROJECT, id, target,
+                "（随项目 #" + id + " 级联移交）", cascadeDetail);
+        for (Long envId : cascadedEnvIds) {
+            tokenCount += cascadeScopeTokens(TriggerTokenFormat.SCOPE_ENVIRONMENT, envId, target,
+                    "（随项目 #" + id + " 级联环境 #" + envId + " 移交）", cascadeDetail);
         }
         int configCount = 0;
         int stepCount = 0;
@@ -191,8 +200,28 @@ public class OwnershipService {
         jdbcTemplate.update("update project_verify_config set owner_id = ? where project_id = ?", target, id);
         auditTransfer("PROJECT", id, from, target,
                 "；级联配置 " + configCount + "、步骤 " + stepCount + "、规则 " + ruleCount
-                        + "、清理策略" + cascadeDetail);
+                        + "、令牌 " + tokenCount + "、清理策略" + cascadeDetail);
         return result("PROJECT", id, from, target);
+    }
+
+    /** 同步作用域令牌归属，避免项目/环境移交后遗留跨归属令牌。 */
+    private int cascadeScopeTokens(String scopeType, Long scopeId, long target, String extra,
+                                   StringBuilder cascadeDetail) {
+        int count = 0;
+        LocalDateTime now = LocalDateTime.now();
+        for (TriggerToken token : tokenRepository.findByScopeTypeAndScopeId(scopeType, scopeId)) {
+            long tokenOwner = normalize(token.getOwnerId());
+            if (tokenOwner == target) {
+                continue;
+            }
+            token.setOwnerId(target);
+            token.setUpdatedAt(now);
+            tokenRepository.save(token);
+            auditTransfer("TRIGGER_TOKEN", token.getId(), tokenOwner, target, extra);
+            cascadeDetail.append("，级联令牌 #").append(token.getId());
+            count++;
+        }
+        return count;
     }
 
     private void ensureCredentialNotSharedOutsideProject(Long credentialId, Long projectId,
@@ -207,7 +236,7 @@ public class OwnershipService {
                 throw ApiException.conflict("OWNER_REFERENCE_CONFLICT",
                         "凭证被其他归属源管理员的项目引用，无法随项目移交", null);
             }
-            if (owner != 0L && owner != targetOwner) {
+            if (owner != targetOwner) {
                 throw ApiException.conflict("OWNER_REFERENCE_CONFLICT",
                         "凭证被其他普通管理员的项目引用，无法随项目移交", null);
             }
@@ -221,7 +250,7 @@ public class OwnershipService {
                 throw ApiException.conflict("OWNER_REFERENCE_CONFLICT",
                         "凭证被其他归属源管理员的环境引用，无法随项目移交", null);
             }
-            if (owner != 0L && owner != targetOwner) {
+            if (owner != targetOwner) {
                 throw ApiException.conflict("OWNER_REFERENCE_CONFLICT",
                         "凭证被其他普通管理员的环境引用，无法随项目移交", null);
             }
@@ -241,7 +270,7 @@ public class OwnershipService {
                 throw ApiException.conflict("OWNER_REFERENCE_CONFLICT",
                         "环境被其他归属源管理员的项目配置引用，无法随项目移交", null);
             }
-            if (owner != 0L && owner != targetOwner) {
+            if (owner != targetOwner) {
                 throw ApiException.conflict("OWNER_REFERENCE_CONFLICT",
                         "环境被其他普通管理员的项目配置引用，无法随项目移交", null);
             }
@@ -255,7 +284,7 @@ public class OwnershipService {
                 throw ApiException.conflict("OWNER_REFERENCE_CONFLICT",
                         "环境被其他归属源管理员的触发规则引用，无法随项目移交", null);
             }
-            if (owner != 0L && owner != targetOwner) {
+            if (owner != targetOwner) {
                 throw ApiException.conflict("OWNER_REFERENCE_CONFLICT",
                         "环境被其他普通管理员的触发规则引用，无法随项目移交", null);
             }
@@ -269,26 +298,28 @@ public class OwnershipService {
                 .findByEnvironmentIdAndDeleteBatchIdOrderByIdAsc(id, 0L)) {
             Project project = projectRepository.findById(config.getProjectId()).orElse(null);
             long owner = project == null ? 0L : normalize(project.getOwnerId());
-            if (owner != 0L && owner != target) {
+            if (owner != target) {
                 throw ApiException.conflict("OWNER_REFERENCE_CONFLICT",
                         "环境被其他普通管理员的项目配置引用，无法移交", null);
             }
         }
         for (TriggerRule rule : ruleRepository.findByEnvironmentId(id)) {
             long owner = normalize(rule.getOwnerId());
-            if (owner != 0L && owner != target) {
+            if (owner != target) {
                 throw ApiException.conflict("OWNER_REFERENCE_CONFLICT",
                         "环境被其他普通管理员的触发规则引用，无法移交", null);
             }
         }
         long from = normalize(environment.getOwnerId());
-        if (from == target) {
-            return result("ENVIRONMENT", id, from, target);
+        if (from != target) {
+            environment.setOwnerId(target);
+            environment.setUpdatedAt(LocalDateTime.now());
+            environmentRepository.save(environment);
+            auditTransfer("ENVIRONMENT", id, from, target);
         }
-        environment.setOwnerId(target);
-        environment.setUpdatedAt(LocalDateTime.now());
-        environmentRepository.save(environment);
-        auditTransfer("ENVIRONMENT", id, from, target);
+        StringBuilder cascadeDetail = new StringBuilder();
+        cascadeScopeTokens(TriggerTokenFormat.SCOPE_ENVIRONMENT, id, target,
+                "（随环境 #" + id + " 级联移交）", cascadeDetail);
         return result("ENVIRONMENT", id, from, target);
     }
 
@@ -297,14 +328,14 @@ public class OwnershipService {
                 .orElseThrow(() -> ApiException.notFound("凭证不存在"));
         for (Project project : projectRepository.findByCredentialIdAndDeletedAtIsNull(id)) {
             long owner = normalize(project.getOwnerId());
-            if (owner != 0L && owner != target) {
+            if (owner != target) {
                 throw ApiException.conflict("OWNER_REFERENCE_CONFLICT",
                         "凭证被其他普通管理员的项目引用，无法移交", null);
             }
         }
         for (Environment environment : environmentRepository.findByTargetCredentialIdAndDeletedAtIsNull(id)) {
             long owner = normalize(environment.getOwnerId());
-            if (owner != 0L && owner != target) {
+            if (owner != target) {
                 throw ApiException.conflict("OWNER_REFERENCE_CONFLICT",
                         "凭证被其他普通管理员的环境引用，无法移交", null);
             }
@@ -353,6 +384,23 @@ public class OwnershipService {
                 .orElseThrow(() -> ApiException.notFound("触发令牌不存在"));
         if ("GLOBAL".equals(token.getScopeType()) && target != OwnerService.SYSTEM_OWNER_ID) {
             throw ApiException.badRequest("全局令牌仅可归属超管/系统");
+        }
+        if (TriggerTokenFormat.SCOPE_PROJECT.equals(token.getScopeType())) {
+            Project scoped = token.getScopeId() == null ? null
+                    : projectRepository.findById(token.getScopeId()).orElse(null);
+            long scopedOwner = scoped == null ? -1L : normalize(scoped.getOwnerId());
+            if (scoped == null || (target != OwnerService.SYSTEM_OWNER_ID && scopedOwner != target)) {
+                throw ApiException.conflict("OWNER_REFERENCE_CONFLICT",
+                        "项目令牌绑定项目不存在或不归属目标管理员，请先移交项目", null);
+            }
+        } else if (TriggerTokenFormat.SCOPE_ENVIRONMENT.equals(token.getScopeType())) {
+            Environment scoped = token.getScopeId() == null ? null
+                    : environmentRepository.findById(token.getScopeId()).orElse(null);
+            long scopedOwner = scoped == null ? -1L : normalize(scoped.getOwnerId());
+            if (scoped == null || (target != OwnerService.SYSTEM_OWNER_ID && scopedOwner != target)) {
+                throw ApiException.conflict("OWNER_REFERENCE_CONFLICT",
+                        "环境令牌绑定环境不存在或不归属目标管理员，请先移交环境", null);
+            }
         }
         long from = normalize(token.getOwnerId());
         if (from == target) {

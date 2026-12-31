@@ -1,16 +1,32 @@
 package com.onebuild.task;
 
+import java.util.Set;
+
 public final class TaskEnums {
 
     private TaskEnums() {
     }
+
+    /** 活跃状态集合（排队中 + 运行中），用于项目级互斥与队列调度。 */
+    public static final Set<String> ACTIVE_STATUSES = Set.of(
+            "QUEUED", "PENDING", "INITIALIZING", "MERGING", "PUSHING",
+            "PREPARING", "EXECUTING", "VERIFYING");
+
+    /** 非排队的活跃状态（真正占用项目锁执行或待执行的任务）。 */
+    public static final Set<String> RUNNING_STATUSES = Set.of(
+            "PENDING", "INITIALIZING", "MERGING", "PUSHING",
+            "PREPARING", "EXECUTING", "VERIFYING");
+
+    /** 终态集合。 */
+    public static final Set<String> TERMINAL_STATUSES = Set.of(
+            "MERGED", "SUCCESS", "FAILED", "TIMEOUT", "CONFLICT", "CANCELLED", "INTERRUPTED");
 
     public enum TaskType {
         MERGE, TRIGGER, REVERIFY
     }
 
     public enum TaskStatus {
-        PENDING, INITIALIZING, MERGING, PUSHING, MERGED, PREPARING, EXECUTING, VERIFYING,
+        QUEUED, PENDING, INITIALIZING, MERGING, PUSHING, MERGED, PREPARING, EXECUTING, VERIFYING,
         SUCCESS, FAILED, TIMEOUT, CONFLICT, CANCELLED, INTERRUPTED
     }
 

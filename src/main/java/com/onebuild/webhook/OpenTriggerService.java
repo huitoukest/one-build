@@ -1,8 +1,8 @@
 package com.onebuild.webhook;
 
-import cn.hutool.json.JSONUtil;
 import com.onebuild.common.ApiException;
 import com.onebuild.project.ProjectRepository;
+import com.onebuild.task.TriggerParamsService;
 import com.onebuild.token.TriggerToken;
 import com.onebuild.token.TriggerTokenService;
 import com.onebuild.triggerrule.TriggerEventContext;
@@ -26,19 +26,21 @@ public class OpenTriggerService {
     private final ProjectRepository projectRepository;
     private final TriggerExecutionService executionService;
     private final TriggerHistoryService historyService;
+    private final TriggerParamsService triggerParamsService;
 
     public OpenTriggerService(TriggerTokenService tokenService, TriggerRuleRepository ruleRepository,
                               ProjectRepository projectRepository, TriggerExecutionService executionService,
-                              TriggerHistoryService historyService) {
+                              TriggerHistoryService historyService, TriggerParamsService triggerParamsService) {
         this.tokenService = tokenService;
         this.ruleRepository = ruleRepository;
         this.projectRepository = projectRepository;
         this.executionService = executionService;
         this.historyService = historyService;
+        this.triggerParamsService = triggerParamsService;
     }
 
     public record OpenRequest(String ruleId, Long projectId, String branch, String tag, String commit,
-                              String actor, String mrId, String deliveryId, Map<String, Object> params) {
+                              String actor, String mrId, String deliveryId, Object params) {
     }
 
     public Map<String, Object> trigger(String authorization, OpenRequest request) {
@@ -103,7 +105,13 @@ public class OpenTriggerService {
         }
         String actor = request.actor() != null && !request.actor().isBlank()
                 ? request.actor().trim() : token.getName();
-        String paramsJson = request.params() == null ? null : JSONUtil.toJsonStr(request.params());
+        String paramsJson;
+        try {
+            paramsJson = triggerParamsService.normalize(request.params());
+        } catch (ApiException e) {
+            throw failure(token, rule, resolvedProjectId, rule.getEnvironmentId(), rule.getEventType(),
+                    request, "ERROR", 400, "BAD_REQUEST", e.getMessage());
+        }
         String summary = openSummary(rule, request, actor);
         TriggerEventContext ctx = new TriggerEventContext(resolvedProjectId, request.branch(), request.tag(),
                 request.commit(), actor, request.mrId(), paramsJson, summary);

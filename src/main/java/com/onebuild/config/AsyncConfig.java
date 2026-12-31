@@ -12,11 +12,15 @@ import java.util.concurrent.Executor;
 public class AsyncConfig {
 
     @Bean(name = "taskExecutor")
-    public Executor taskExecutor() {
+    public Executor taskExecutor(AppProperties props) {
+        AppProperties.Task task = props.getTask() == null ? new AppProperties.Task() : props.getTask();
+        int core = Math.max(1, task.getCorePoolSize());
+        int max = Math.max(core, task.getMaxPoolSize());
+        int queue = Math.max(0, task.getQueueCapacity());
         ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
-        executor.setCorePoolSize(2);
-        executor.setMaxPoolSize(8);
-        executor.setQueueCapacity(200);
+        executor.setCorePoolSize(core);
+        executor.setMaxPoolSize(max);
+        executor.setQueueCapacity(queue);
         executor.setThreadNamePrefix("ob-task-");
         executor.initialize();
         return executor;

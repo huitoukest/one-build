@@ -1,5 +1,6 @@
 package com.onebuild.triggerrule;
 
+import com.onebuild.project.Project;
 import com.onebuild.svn.SvnChangedPath;
 import com.onebuild.svn.SvnPaths;
 
@@ -11,6 +12,21 @@ import java.util.regex.Pattern;
 public final class TriggerRuleMatcher {
 
     private TriggerRuleMatcher() {
+    }
+
+    /**
+     * 未绑定项目的规则是否允许匹配该归属项目：超管/系统（ownerId 空或 0）允许，
+     * 普通管理员未绑定规则仅可匹配归属本人的项目，防止跨归属触发。
+     */
+    public static boolean unboundRuleAllowed(TriggerRule rule, Project project) {
+        if (rule == null || rule.getOwnerId() == null || rule.getOwnerId() == 0L) {
+            return true;
+        }
+        if (project == null) {
+            return false;
+        }
+        long projectOwner = project.getOwnerId() == null ? 0L : project.getOwnerId();
+        return rule.getOwnerId() == projectOwner;
     }
 
     /** 解析规则规范化来源分支/路径集合。 */

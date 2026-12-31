@@ -12,7 +12,7 @@ class TriggerEnvInjectionTest {
     @Test
     void injectsAllObTriggerVariables() {
         TaskOrchestrator orchestrator = new TaskOrchestrator(null, null, null, null, null, null, null,
-                null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+                null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
         MergeTask task = new MergeTask();
         task.setTriggerSource("WEBHOOK");
         task.setTriggerEventType("PUSH");
@@ -49,7 +49,7 @@ class TriggerEnvInjectionTest {
     @Test
     void nullTriggerFieldsBecomeEmptyStrings() {
         TaskOrchestrator orchestrator = new TaskOrchestrator(null, null, null, null, null, null, null,
-                null, null, null, null, null, null, null, null, null, null, null, null, null, null);
+                null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
         Map<String, String> env = new HashMap<>();
         orchestrator.injectTriggerVars(env, new MergeTask());
 

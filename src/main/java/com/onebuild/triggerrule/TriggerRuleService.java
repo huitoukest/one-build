@@ -314,6 +314,9 @@ public class TriggerRuleService {
                 throw ApiException.forbidden("无权限使用该项目");
             }
         }
+        if (project == null && CurrentUser.isAdmin() && !CurrentUser.isSuperAdmin()) {
+            throw ApiException.forbidden("普通管理员创建的触发规则必须绑定归属本人的项目");
+        }
         TriggerEventType type = TriggerEventType.parse(input.eventType());
         boolean svnProject = project != null && RepoType.of(project.getRepoType()) == RepoType.SVN;
         if (type == TriggerEventType.SVN_COMMIT && project != null && !svnProject) {

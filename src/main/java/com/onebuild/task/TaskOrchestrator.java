@@ -30,6 +30,7 @@ import com.onebuild.verify.VerificationConfig;
 import com.onebuild.verify.VerificationService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 
@@ -76,6 +77,7 @@ public class TaskOrchestrator {
     private final BranchCacheService branchCacheService;
     private final TaskStateGuard stateGuard;
     private final AppProperties props;
+    private final ApplicationEventPublisher eventPublisher;
 
     public TaskOrchestrator(MergeTaskRepository taskRepository, TaskStepRepository taskStepRepository,
                             ProjectRepository projectRepository, EnvironmentRepository environmentRepository,
@@ -87,7 +89,8 @@ public class TaskOrchestrator {
                             TaskLogWriter logWriter, ProjectLockService lockService,
                             VerificationService verificationService, HttpProbeClient probeClient,
                             BranchCleanupService cleanupService, BranchCacheService branchCacheService,
-                            TaskStateGuard stateGuard, AppProperties props) {
+                            TaskStateGuard stateGuard, AppProperties props,
+                            ApplicationEventPublisher eventPublisher) {
         this.taskRepository = taskRepository;
         this.taskStepRepository = taskStepRepository;
         this.projectRepository = projectRepository;
@@ -109,6 +112,7 @@ public class TaskOrchestrator {
         this.branchCacheService = branchCacheService;
         this.stateGuard = stateGuard;
         this.props = props;
+        this.eventPublisher = eventPublisher;
     }
 
     @Async("taskExecutor")
@@ -132,6 +136,7 @@ public class TaskOrchestrator {
                     "执行异常: " + Masking.mask(e.getMessage()));
         } finally {
             release(task);
+            publishTerminal(task);
             invalidateBranchCache(taskId);
             runtime.clear(taskId);
             logWriter.clear(taskId);
@@ -177,9 +182,21 @@ public class TaskOrchestrator {
                     task.getStepCurrent(), "执行异常: " + Masking.mask(e.getMessage()));
         } finally {
             release(task);
+            publishTerminal(task);
             invalidateBranchCache(taskId);
             runtime.clear(taskId);
             logWriter.clear(taskId);
+        }
+    }
+
+    private void publishTerminal(MergeTask task) {
+        if (eventPublisher == null || task == null || task.getId() == null || task.getProjectId() == null) {
+            return;
+        }
+        try {
+            eventPublisher.publishEvent(new TaskTerminalEvent(task.getId(), task.getProjectId()));
+        } catch (Exception e) {
+            log.warn("发布任务终态事件失败: task={}", task.getId(), e);
         }
     }
 

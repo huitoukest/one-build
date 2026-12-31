@@ -59,7 +59,7 @@ public class EnvironmentService {
     public Environment create(String name, String envKey, String description,
                               Map<String, String> env, Integer sortNo, String targetHost,
                               Integer targetPort, String targetUser, Long targetCredentialId,
-                              String knownHostsPolicy) {
+                              String knownHostsPolicy, Boolean adminOnly) {
         validateName(name);
         validateKey(envKey);
         if (repository.existsByNameAndDeletedAtIsNull(name)) {
@@ -75,6 +75,7 @@ public class EnvironmentService {
         environment.setEnvJson(toJson(env));
         environment.setSortNo(sortNo == null ? 0 : sortNo);
         environment.setEnabled(true);
+        environment.setAdminOnly(Boolean.TRUE.equals(adminOnly));
         environment.setDeleteBatchId(0L);
         environment.setTargetHost(targetHost);
         environment.setTargetPort(targetPort);
@@ -87,7 +88,8 @@ public class EnvironmentService {
         environment.setUpdatedAt(LocalDateTime.now());
         Environment saved = repository.save(environment);
         auditService.record("CREATE", "ENVIRONMENT", String.valueOf(saved.getId()),
-                "新增环境 " + saved.getName() + "（" + saved.getEnvKey() + "）");
+                "新增环境 " + saved.getName() + "（" + saved.getEnvKey() + "）"
+                        + (Boolean.TRUE.equals(saved.getAdminOnly()) ? "（仅管理员可见）" : ""));
         fillOwnerName(saved);
         return saved;
     }
@@ -95,7 +97,7 @@ public class EnvironmentService {
     public Environment update(Long id, String name, String envKey, String description,
                               Map<String, String> env, Integer sortNo, String targetHost,
                               Integer targetPort, String targetUser, Long targetCredentialId,
-                              String knownHostsPolicy, Boolean enabled) {
+                              String knownHostsPolicy, Boolean enabled, Boolean adminOnly) {
         Environment environment = get(id);
         validateName(name);
         validateKey(envKey);
@@ -119,6 +121,9 @@ public class EnvironmentService {
         if (enabled != null) {
             environment.setEnabled(enabled);
         }
+        if (adminOnly != null) {
+            environment.setAdminOnly(Boolean.TRUE.equals(adminOnly));
+        }
         validateTargetCredential(targetCredentialId);
         environment.setTargetHost(targetHost);
         environment.setTargetPort(targetPort);
@@ -128,7 +133,8 @@ public class EnvironmentService {
         environment.setUpdatedAt(LocalDateTime.now());
         Environment saved = repository.save(environment);
         auditService.record("UPDATE", "ENVIRONMENT", String.valueOf(saved.getId()),
-                "修改环境 " + saved.getName());
+                "修改环境 " + saved.getName()
+                        + (Boolean.TRUE.equals(saved.getAdminOnly()) ? "（仅管理员可见）" : ""));
         fillOwnerName(saved);
         return saved;
     }

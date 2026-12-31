@@ -121,6 +121,16 @@ class SchemaMigrationTest {
                 "select count(*) from schema_version where version = 6", Integer.class));
         assertEquals(1, jdbc.queryForObject(
                 "select count(*) from schema_version where version = 7", Integer.class));
+        assertEquals(1, jdbc.queryForObject(
+                "select count(*) from schema_version where version = 8", Integer.class));
+        assertEquals("NO", jdbc.queryForObject(
+                "select is_nullable from information_schema.columns "
+                        + "where table_schema = 'PUBLIC' and table_name = 'ENVIRONMENT' "
+                        + "and column_name = 'ADMIN_ONLY'", String.class));
+        assertEquals("FALSE", jdbc.queryForObject(
+                "select column_default from information_schema.columns "
+                        + "where table_schema = 'PUBLIC' and table_name = 'ENVIRONMENT' "
+                        + "and column_name = 'ADMIN_ONLY'", String.class));
         assertTrue(jdbc.queryForObject(
                 "select count(*) from information_schema.columns "
                         + "where table_schema = 'PUBLIC' and table_name = 'APP_USER' and column_name = 'OWNER_ID'",
@@ -238,6 +248,34 @@ class SchemaMigrationTest {
         initializer.run(null);
         assertEquals(1, jdbc.queryForObject(
                 "select count(*) from schema_version where version = 7", Integer.class));
+    }
+
+    @Test
+    void v8MigrationBackfillsNullAdminOnlyAndIsIdempotent() {
+        String suffix = String.valueOf(System.nanoTime());
+        String name = "v8-env-" + suffix;
+        jdbc.execute("alter table environment alter column admin_only drop not null");
+        jdbc.update("insert into environment(name, env_key, admin_only) values (?,?,null)",
+                name, "v8_env_" + suffix);
+
+        jdbc.update("delete from schema_version where version = 8");
+        initializer.run(null);
+
+        assertEquals(1, jdbc.queryForObject(
+                "select count(*) from schema_version where version = 8", Integer.class));
+        assertEquals(false, jdbc.queryForObject(
+                "select admin_only from environment where name = ?", Boolean.class, name));
+        assertEquals("NO", jdbc.queryForObject(
+                "select is_nullable from information_schema.columns "
+                        + "where table_schema = 'PUBLIC' and table_name = 'ENVIRONMENT' "
+                        + "and column_name = 'ADMIN_ONLY'", String.class));
+        assertEquals("FALSE", jdbc.queryForObject(
+                "select column_default from information_schema.columns "
+                        + "where table_schema = 'PUBLIC' and table_name = 'ENVIRONMENT' "
+                        + "and column_name = 'ADMIN_ONLY'", String.class));
+        initializer.run(null);
+        assertEquals(1, jdbc.queryForObject(
+                "select count(*) from schema_version where version = 8", Integer.class));
     }
 
     private boolean tableExists(String name) {

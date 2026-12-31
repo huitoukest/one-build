@@ -107,7 +107,8 @@ public class HttpProbeClient {
         return value;
     }
 
-    private String excerpt(String body, List<String> secrets) {
+    /** 响应摘要：先脱敏（精确擦除秘密 + 通用 Masking）再截断至 500 字符。 */
+    public static String excerpt(String body, List<String> secrets) {
         if (body == null) {
             return null;
         }
@@ -116,7 +117,10 @@ public class HttpProbeClient {
                 .replace('\n', ' ')
                 .replace('\r', ' ')
                 .trim();
-        // SecretScrubber 精确擦除全部敏感请求头原值并叠加通用 Masking，截断 500 字符
-        return SecretScrubber.scrub(normalized, secrets);
+        String scrubbed = SecretScrubber.scrub(normalized, secrets);
+        if (scrubbed == null) {
+            return null;
+        }
+        return scrubbed.length() > 500 ? scrubbed.substring(0, 500) : scrubbed;
     }
 }

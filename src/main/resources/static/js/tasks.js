@@ -2,7 +2,7 @@
     'use strict';
 
     const terminal = ['MERGED', 'SUCCESS', 'FAILED', 'TIMEOUT', 'CONFLICT', 'CANCELLED', 'INTERRUPTED'];
-    const RUNNING_STATUSES = ['PENDING', 'INITIALIZING', 'MERGING', 'PUSHING', 'MERGED',
+    const RUNNING_STATUSES = ['QUEUED', 'PENDING', 'INITIALIZING', 'MERGING', 'PUSHING', 'MERGED',
         'PREPARING', 'EXECUTING', 'VERIFYING'];
     const FAILED_STATUSES = ['FAILED', 'TIMEOUT', 'CONFLICT', 'INTERRUPTED'];
     const TRIGGER_SOURCE_LABELS = {
@@ -70,6 +70,11 @@
             return 'CANCELLED';
         }
         return value;
+    }
+
+    /** 状态徽标：QUEUED 归入运行中筛选，但徽标显示「排队中」。 */
+    function statusBadge(status) {
+        return OB.badge(status === 'QUEUED' ? 'QUEUED' : resultGroup(status));
     }
 
     /** 冲突分支：优先结构化字段，兼容仅含 errorMsg 的旧任务。 */
@@ -233,7 +238,7 @@
                     + '<td class="tk-id">#' + esc(task.id) + '</td>'
                     + '<td>' + esc(projectName) + '</td>'
                     + '<td>' + esc(task.environmentName || '—') + '</td>'
-                    + '<td>' + OB.badge(resultGroup(task.status))
+                    + '<td>' + statusBadge(task.status)
                     + (conflictBranch
                         ? '<div class="tk-conflict-branch">冲突' + (isSvnTask(task) ? '来源路径' : '分支')
                             + '：' + esc(conflictBranch) + '</div>'
@@ -333,7 +338,7 @@
 
     function renderDetail(task, steps) {
         el('tkDetailTitle').textContent = '任务运行详情 #' + task.id;
-        el('tkDetailBadge').innerHTML = OB.badge(resultGroup(task.status))
+        el('tkDetailBadge').innerHTML = statusBadge(task.status)
             + (task.forceCancelled ? '<span class="ob-badge bad">强制取消</span>' : '');
         const conflictBranch = conflictBranchOf(task);
         const svn = isSvnTask(task);
@@ -360,6 +365,13 @@
         const triggerText = triggerSourceText(task);
         if (triggerText) {
             rows.push(['触发来源', triggerText]);
+        }
+        if (task.triggerParams) {
+            rows.push(['触发参数', task.triggerParams]);
+        }
+        if (task.status === 'QUEUED' && task.queuePosition !== null
+            && task.queuePosition !== undefined) {
+            rows.push(['排队位置', '第 ' + task.queuePosition + ' 位']);
         }
         rows.push(
             ['步骤进度', done + '/' + total + '（失败步骤 ' + failed
@@ -478,7 +490,9 @@
         el('tkCancelBtn').style.display = canCancel ? '' : 'none';
         el('tkForceCancelBtn').style.display = admin && !isTerminal ? '' : 'none';
         el('tkCancelHint').textContent = isTerminal ? '任务已结束，不可取消'
-            : (!canCancel ? '仅任务发起人或管理员可取消' : '取消将终止当前本地进程');
+            : (!canCancel ? '仅任务发起人或管理员可取消'
+                : (task.status === 'QUEUED' ? '排队中任务可取消，取消后将从队列移除'
+                    : '取消将终止当前本地进程'));
     }
 
     /** 查看日志跳日志详情页，并带统一 0 基 stepIndex 定位。 */

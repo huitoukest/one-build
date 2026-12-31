@@ -16,8 +16,7 @@ import java.util.Set;
 @Component
 public class TaskStateGuard {
 
-    private static final Set<String> TERMINAL = Set.of(
-            "MERGED", "SUCCESS", "FAILED", "TIMEOUT", "CONFLICT", "CANCELLED", "INTERRUPTED");
+    private static final Set<String> TERMINAL = TaskEnums.TERMINAL_STATUSES;
 
     private final MergeTaskRepository taskRepository;
 
@@ -68,6 +67,20 @@ public class TaskStateGuard {
         task.setFinishedAt(finishedAt);
         taskRepository.save(task);
         return new ForceCancelResult(task.getProjectId(), previous);
+    }
+
+    /** 排队中任务直接取消：行锁校验非终态，置 CANCELLED；不触碰运行任务与项目锁。 */
+    @Transactional
+    public void cancelQueued(Long taskId, LocalDateTime finishedAt) {
+        MergeTask task = taskRepository.findByIdForUpdate(taskId)
+                .orElseThrow(() -> ApiException.notFound("任务不存在"));
+        if (TERMINAL.contains(task.getStatus())) {
+            throw ApiException.badRequest("任务已处于终态，无法取消");
+        }
+        task.setStatus(TaskEnums.TaskStatus.CANCELLED.name());
+        task.setMessage("已取消（排队中）");
+        task.setFinishedAt(finishedAt);
+        taskRepository.save(task);
     }
 
     private static boolean isForceCancelled(MergeTask latest) {

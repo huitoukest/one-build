@@ -35,6 +35,8 @@ public class Environment {
     private String envJson;
     private Integer sortNo;
     private Boolean enabled;
+    /** 仅管理员可见/可部署（2.8；普通用户不可见/不可触发，自动化系统上下文仍可执行）。 */
+    private Boolean adminOnly = false;
     private String targetHost;
     private Integer targetPort;
     private String targetUser;

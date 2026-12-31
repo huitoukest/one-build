@@ -374,6 +374,7 @@ window.OB = (function () {
         CANCELLED: ['已取消', 'off'],
         FORCE_CANCELLED: ['强制取消', 'bad'],
         RUNNING: ['运行中', 'info'],
+        QUEUED: ['排队中', 'info'],
         PENDING: ['待执行', 'off'],
         INITIALIZING: ['预处理', 'info'],
         MERGING: ['自动合并', 'info'],

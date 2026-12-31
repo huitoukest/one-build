@@ -32,7 +32,8 @@ public class ApiException extends RuntimeException {
             Map.entry("RESTORE_CONFLICT", 4010),
             Map.entry("BAD_CREDENTIALS", 4011),
             Map.entry("LOGIN_LOCKED", 4012),
-            Map.entry("RULE_EXISTS", 4013));
+            Map.entry("RULE_EXISTS", 4013),
+            Map.entry("PROJECT_QUEUE_FULL", 4014));
 
     public ApiException(int httpStatus, String code, String message) {
         this(httpStatus, code, message, null);
